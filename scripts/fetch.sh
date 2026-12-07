@@ -31,6 +31,7 @@ MAX_ATTEMPTS=2
 MAX_DOWNLOAD_BYTES="${SMART3W_MAX_DOWNLOAD_BYTES:-52428800}"
 MAX_REDIRECTS="${SMART3W_MAX_REDIRECTS:-10}"
 EFFECTIVE_URL_FILE=""
+META_FILE=""
 FETCH_CONTENT_TYPE=""
 DASH_SEPARATOR=0
 
@@ -68,6 +69,9 @@ while [[ $# -gt 0 ]]; do
         --effective-url)
             [[ $# -ge 2 ]] || { echo "--effective-url 需要一个参数" >&2; exit 1; }
             EFFECTIVE_URL_FILE="$2"; shift 2 ;;
+        --meta-out)
+            [[ $# -ge 2 ]] || { echo "--meta-out 需要一个参数" >&2; exit 1; }
+            META_FILE="$2"; shift 2 ;;
         --language|--time-range|--categories|--safesearch|--engines)
             [[ $# -ge 2 ]] || { echo "$1 需要一个参数" >&2; exit 1; }
             REMOTE_ARGS+=("$1" "$2")
@@ -535,6 +539,25 @@ sys.exit(0 if ok else 1)' "$path"; then
     return 1
 }
 
+# 页面元数据：从原始 HTML 提取发布时间，写入 MCP 指定的侧车 JSON。
+# 元数据不是抓取主产物，任何失败都只写 {}，绝不影响正文。
+_extract_page_meta() {
+    local raw="$1"
+    local url="$2"
+    local content_type="$3"
+
+    [[ -n "$META_FILE" ]] || return 0
+    [[ -s "$raw" ]] || return 0
+    command -v "$PYTHON_BIN" >/dev/null 2>&1 || return 0
+
+    mkdir -p "$(dirname "$META_FILE")" 2>/dev/null || true
+    if ! "$PYTHON_BIN" "$SCRIPT_DIR/page_meta.py" "$raw" \
+        --url "$url" --content-type "$content_type" > "$META_FILE" 2>/dev/null; then
+        printf '%s\n' '{}' > "$META_FILE"
+    fi
+    return 0
+}
+
 # 返回 0=已解析为文档，3=不是文档，1=文档解析失败
 _extract_document() {
     local input="$1"
@@ -745,6 +768,9 @@ do_fetch() {
         esac
         return 1
     fi
+
+    # 页面元数据必须在压缩/文档解析前读取原始 HTML；失败不影响正文
+    _extract_page_meta "$temp_raw" "$url" "$FETCH_CONTENT_TYPE"
 
     # 文档解析：PDF/Office 直接转 Markdown，避免把二进制当 HTML 压缩
     if _maybe_document "$temp_raw" "$url" "${FETCH_CONTENT_TYPE:-}"; then

@@ -1,5 +1,6 @@
 """fetch.sh CLI 回归测试（不依赖真实网络）。"""
 
+import json
 import os
 import shutil
 import subprocess
@@ -40,6 +41,23 @@ class _MarkdownHandler(BaseHTTPRequestHandler):
         body = b"# Hello\n\nMarkdown body\n"
         self.send_response(200)
         self.send_header("Content-Type", "text/markdown; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class _PublishedHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args, **kwargs):
+        pass
+
+    def do_GET(self):
+        body = (
+            b"<html><head>"
+            b'<meta property="article:published_time" content="2024-01-02T03:04:05Z">'
+            b"</head><body><p>Hello</p></body></html>"
+        )
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -98,6 +116,18 @@ def _curl_only_python(tmp_path):
     )
     wrapper.chmod(0o755)
     return wrapper
+
+
+@pytest.fixture()
+def published_server():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _PublishedHandler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_port}"
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=5)
 
 
 @pytest.fixture()
@@ -170,6 +200,25 @@ def test_get_uses_python_http_and_skips_markdown_compression(markdown_server, tm
     assert result.returncode == 0, result.stderr
     assert "python-http" in result.stdout
     assert out.read_text(encoding="utf-8") == "# Hello\n\nMarkdown body\n"
+
+
+def test_get_writes_page_metadata_sidecar(published_server, tmp_path):
+    out = tmp_path / "page.html"
+    meta = tmp_path / "page.meta.json"
+    result = _run(
+        "get", published_server, str(out), "--no-compress", "--meta-out", str(meta),
+        extra_env={
+            "SMART3W_PYTHON": sys.executable,
+            "SMART3W_ALLOW_PRIVATE_IPS": "1",
+            "NO_PROXY": "127.0.0.1,localhost",
+        },
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Hello" in out.read_text(encoding="utf-8")
+    data = json.loads(meta.read_text(encoding="utf-8"))
+    assert data["published_at"] == "2024-01-02T03:04:05Z"
+    assert data["published_at_source"] == "meta:article:published_time"
 
 
 def test_curl_fallback_follows_redirect_with_per_hop_policy(redirect_server, tmp_path):

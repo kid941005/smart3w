@@ -25,7 +25,8 @@ def smart3w_extract(
 
     Returns:
         dict: {success, requested, unique, succeeded, failed,
-               results: [{url, success, data?, missing?, error?}]}
+               results: [{url, success, data?, missing?, error?,
+                          published_at?, published_at_source?}]}
     """
     if timeout is None:
         timeout = srv.DEFAULT_TIMEOUT
@@ -116,6 +117,10 @@ def smart3w_extract(
         row = {"url": url, "success": True, **payload}
         if raw.get("effective_url"):
             row["effective_url"] = raw["effective_url"]
+        for key in ("published_at", "published_at_source"):
+            value = raw.get(key)
+            if value:
+                row[key] = value
         return row
 
     results_by_index: dict[int, dict] = {}

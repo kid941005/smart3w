@@ -68,6 +68,10 @@ def _attach_search_content(
                     )
                     if fetched.get("effective_url"):
                         row["effective_url"] = fetched["effective_url"]
+                    for key in ("published_at", "published_at_source"):
+                        value = fetched.get(key)
+                        if value and not row.get(key):
+                            row[key] = value
                     succeeded += 1
                 else:
                     row.update(
@@ -116,6 +120,7 @@ def smart3w_search(
         dict: {success, query, engine, instance, params, results,
                result_count, read_top?, read_succeeded?, read_failed?,
                answers?, corrections?, suggestions?, infoboxes?, cached?, log}
+        每条 results 记录在来源声明发布时间时带 published_at / published_at_source。
     """
     query = (query or "").strip() if isinstance(query, str) else ""
     language = language.strip() if isinstance(language, str) else ""

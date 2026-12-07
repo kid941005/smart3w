@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+from smart3w_dates import normalize_published_at
 from smart3w_url_utils import (
     PolicyRedirectHandler,
     env_flag,
@@ -543,6 +544,22 @@ def _as_engine_list(value):
     return [str(item) for item in _as_list(value)]
 
 
+def _published_fields(result):
+    """从 SearXNG 结果中提取发布时间；部分引擎返回 publishedDate。"""
+    raw = (
+        result.get("publishedDate")
+        or result.get("published_date")
+        or result.get("pubdate")
+        or result.get("date")
+    )
+    if not isinstance(raw, (str, int, float)) or isinstance(raw, bool):
+        return {}
+    published_at = normalize_published_at(raw)
+    if not published_at:
+        return {}
+    return {"published_at": published_at, "published_at_source": "searxng"}
+
+
 def _merge_results(merged, results):
     """按规范化 URL 合并多页/多引擎结果；返回新增条目数。"""
     added = 0
@@ -555,6 +572,7 @@ def _merge_results(merged, results):
         key = normalize_url(raw_url)
         if not key:
             continue
+        published = _published_fields(result)
         if key in merged:
             prev = merged[key]
             prev["engines"] = sorted(
@@ -564,8 +582,10 @@ def _merge_results(merged, results):
             prev["positions"] = list(dict.fromkeys(positions))
             if not prev.get("score") and result.get("score") is not None:
                 prev["score"] = result["score"]
+            if published and not prev.get("published_at"):
+                prev.update(published)
             continue
-        merged[key] = {
+        entry = {
             "title": result.get("title", ""),
             "url": raw_url,
             "snippet": result.get("content", ""),
@@ -573,6 +593,8 @@ def _merge_results(merged, results):
             "engines": sorted(set(_as_engine_list(result.get("engines")))),
             "positions": _as_list(result.get("positions")),
         }
+        entry.update(published)
+        merged[key] = entry
         added += 1
     return added
 

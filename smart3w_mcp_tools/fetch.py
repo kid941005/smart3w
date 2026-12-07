@@ -38,7 +38,8 @@ def smart3w_fetch(
     Returns:
         dict: {success, url, mode, method, content, total_length,
                chars_returned, truncated, cached, cache_age?, log,
-               original_length?, filter?, format?, pages?/sheets?/slides?, document?}
+               original_length?, filter?, format?, pages?/sheets?/slides?, document?,
+               published_at?, published_at_source?}
     """
     if not isinstance(url, str):
         url = ""

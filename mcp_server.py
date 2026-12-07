@@ -413,6 +413,16 @@ def _read_effective_url(path: str) -> str | None:
     return url or None
 
 
+def _read_page_meta(path: str) -> dict:
+    """读取 fetch.sh 写出的页面元数据侧车；缺失/非法时返回空对象。"""
+    try:
+        raw = Path(path).read_text(encoding="utf-8", errors="replace")
+        data = json.loads(raw)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _do_fetch_file(
     url: str,
     mode: str,
@@ -428,12 +438,14 @@ def _do_fetch_file(
     with tempfile.NamedTemporaryFile(mode="w+", suffix=".md", delete=False) as tmp:
         out_path = tmp.name
     effective_path = f"{out_path}.effective"
+    meta_path = f"{out_path}.meta.json"
 
     try:
         args = [
             mode, url, out_path,
             "--timeout", str(timeout), "--retry", str(FETCH_RETRY),
             "--effective-url", effective_path,
+            "--meta-out", meta_path,
         ]
         if not compress:
             args.append("--no-compress")
@@ -487,6 +499,11 @@ def _do_fetch_file(
         }
         if effective_url:
             result["effective_url"] = effective_url
+        page_meta = _read_page_meta(meta_path)
+        for key in ("published_at", "published_at_source"):
+            value = page_meta.get(key)
+            if isinstance(value, str) and value:
+                result[key] = value
         document_match = re.search(r"^__SMART3W_DOCUMENT__\s+(\{.*\})\s*$", log, re.MULTILINE)
         if document_match:
             try:
@@ -503,6 +520,7 @@ def _do_fetch_file(
     finally:
         Path(out_path).unlink(missing_ok=True)
         Path(effective_path).unlink(missing_ok=True)
+        Path(meta_path).unlink(missing_ok=True)
 
 
 def _finalize_fetch_result(

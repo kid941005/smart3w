@@ -174,6 +174,7 @@ def smart3w_crawl(
                invalid?, succeeded, failed, mode, results: [...]}；
               递归模式返回 {success, seed_url, mode: site, unique, succeeded,
                failed, truncated, results: [...]}；
+              每条结果在页面显式声明发布时间时带 published_at / published_at_source；
               run_async=true 时返回 {success, job_id, status}。
     """
     if timeout is None:

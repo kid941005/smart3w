@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.11.2-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.11.3-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -24,6 +24,7 @@
 | 🖱️ **浏览器交互** | `smart3w_interact` 在真实 Chrome 中点击、填写、登录、翻页并保存/复用登录状态 |
 | ✂️ **正文筛选** | `smart3w_fetch(query=..., max_tokens=...)` 只保留相关段落并控制上下文长度 |
 | 🕒 **缓存新鲜度** | `smart3w_fetch(max_age_seconds=...)` 控制缓存年龄，`0` 强制刷新 |
+| 🗓️ **发布时间** | 搜索结果与抓取结果在页面显式声明时附带 `published_at` / `published_at_source`（JSON-LD、meta、time），无声明不猜测 |
 | 🔁 **多实例容灾** | 搜索主实例失败自动切换备用 SearXNG 实例 |
 | 🧠 **去重缓存** | URL 规范化 + TTL 缓存，重复请求秒回 |
 | 🗃️ **搜索缓存** | 搜索结果 TTL 缓存 + 透传 answers/corrections/suggestions/infobox |
@@ -144,8 +145,8 @@ smart3w-mcp
 
 **关键参数**
 
-- `smart3w_search` 新增 `read_top`（0-5，默认 0）与 `content_max_chars`（0-200000，默认 5000）。设置 `read_top>0` 时会直接抓取前 N 条结果正文，返回每条 `content` / `content_truncated` / `content_total_length` / `effective_url` / `read_error` / `read_error_code`，并在顶层返回 `read_top` / `read_succeeded` / `read_failed`。
-- `smart3w_fetch` 会按 Content-Type、URL 扩展名和文件头自动识别 PDF / DOCX / XLSX / PPTX，并解析为 Markdown；成功结果增加 `format` / `pages` / `sheets` / `slides` / `paragraphs` / `tables` / `chars` / `document`。旧版 `.doc/.xls/.ppt` 会明确报错，扫描版 PDF 会提示需要 OCR。
+- `smart3w_search` 新增 `read_top`（0-5，默认 0）与 `content_max_chars`（0-200000，默认 5000）。设置 `read_top>0` 时会直接抓取前 N 条结果正文，返回每条 `content` / `content_truncated` / `content_total_length` / `effective_url` / `read_error` / `read_error_code`，并在顶层返回 `read_top` / `read_succeeded` / `read_failed`。搜索结果在来源声明发布时间时附带 `published_at` / `published_at_source`（SearXNG 结果或页面元数据）。
+- `smart3w_fetch` 会按 Content-Type、URL 扩展名和文件头自动识别 PDF / DOCX / XLSX / PPTX，并解析为 Markdown；成功结果增加 `format` / `pages` / `sheets` / `slides` / `paragraphs` / `tables` / `chars` / `document`。旧版 `.doc/.xls/.ppt` 会明确报错，扫描版 PDF 会提示需要 OCR。页面显式声明发布时间时，成功结果增加 `published_at` / `published_at_source`（来源：JSON-LD、`article:published_time`、`meta[name=date]`、`time[datetime]` 等）；无声明时省略，不猜测。
 - `smart3w_map` 支持 `limit` / `search` / `include_sitemap` / `include_homepage` / `same_domain` / `path_include` / `path_exclude`；返回 `urls: [{url, source}]` 与各来源计数。
 - `smart3w_map` 的 `success` 固定为「至少发现 1 个 URL」：`count > 0` 才是 true；只有 `success=true` 且所有来源无错误、未截断时 `complete=true`；有结果但部分来源失败或结果被截断时 `partial=true`、`complete=false`；一个 URL 都没发现时 `success=false`、`complete=false`、`error_code=MAP_FAILED`。错误来源分别放在 `sitemap_errors` / `homepage_error` / `search_error`。
 - `smart3w_crawl` 递归模式使用 `seed_url`、`max_depth`（1-5）、`max_pages`（1-500）、`same_domain` 与路径过滤；`run_async=true` 返回 `job_id`，用 `smart3w_job(job_id)` 查询、`smart3w_job(job_id, cancel=true)` 取消。后台任务只保存在当前 MCP 进程内，重启后丢失。
@@ -598,16 +599,18 @@ smart3w/
 ├── smart3w_discovery.py    # 站点链接发现 / 路径过滤 / CSS-XPath 结构化抽取
 ├── smart3w_content.py      # 正文相关性筛选：按查询词选段、控制上下文预算
 ├── smart3w_document.py     # PDF / DOCX / XLSX / PPTX → Markdown
+├── smart3w_dates.py        # 页面发布时间元数据提取与 ISO 8601 归一化
 ├── smart3w_interact.py     # 真实浏览器交互：动作白名单 / Cookie / profile / SSRF 请求拦截
 ├── smart3w_fetch_utils.py  # 抓取治理：TTL 缓存 / robots / 限速
 ├── smart3w_url_utils.py    # 公共 URL 工具：规范化 / 追踪参数 / SSRF 检查
 ├── smart3w_rust.py         # Rust 后端桥接（子进程 + JSON 信封，失败回退纯 Python）
 ├── rust/                   # Rust sidecar 源码（HTML→Markdown / PDF / XLSX / CSV）
 ├── .github/workflows/      # CI（lint + 测试 + 打包）与 Docker 发布
-├── tests/                  # 单元测试（pytest，250 例）
+├── tests/                  # 单元测试（pytest，260 例）
 └── scripts/
     ├── fetch.sh            # 统一入口脚本（搜索 / 抓取 / Sitemap）
     ├── document_extract.py # 文档解析 CLI（PDF / Office → Markdown）
+    ├── page_meta.py       # 页面元数据 CLI（发布时间 → JSON 侧车）
     ├── smart3w_http.py     # 轻量 HTTP 抓取：逐跳 SSRF/robots + Accept Markdown + 代理
     ├── scrapling_extract.py # scrapling 浏览器抓取包装器（写出最终 URL 供抓后复检）
     └── smart3w_utils.py    # 共享 Python 逻辑（搜索 / Sitemap / 正文压缩）
@@ -661,6 +664,12 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.11.3
+
+- **新增（发布时间）**：搜索与抓取结果新增 `published_at` / `published_at_source`。搜索侧透传 SearXNG 的 `publishedDate` 等字段；抓取侧从 JSON-LD（`datePublished` / `dateCreated` / `uploadDate`）、OpenGraph/meta（`article:published_time`、`pubdate`、`date`、`dc.date.issued` 等）和 `<time datetime>` 提取，统一为 ISO 8601；无可靠声明时省略字段，不猜测。
+- **传播范围**：`smart3w_fetch`、`smart3w_search(read_top)`、`smart3w_extract` 与 `smart3w_crawl` 结果均可携带发布时间；CLI `fetch.sh` 新增 `--meta-out` 侧车输出，供 MCP 层读取。
+- **测试**：新增发布时间归一化、元数据优先级、JSON-LD `@graph`、`time` 回退、SearXNG 透传、侧车清理与抓取传播测试，共 260 例 Python 测试通过。
 
 ### 2.11.2
 
