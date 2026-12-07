@@ -1,0 +1,508 @@
+{
+  "version": 1,
+  "description": "Smart3W search quality evaluation set (40 queries).",
+  "queries": [
+    {
+      "id": "rust-async-docs",
+      "query": "Rust async runtime Tokio official documentation",
+      "note": "找官方异步运行时文档",
+      "expect_domains": [
+        "tokio.rs",
+        "doc.rust-lang.org",
+        "docs.rs"
+      ],
+      "expect_terms": [
+        "tokio"
+      ],
+      "count": 10
+    },
+    {
+      "id": "python-asyncio",
+      "query": "Python asyncio event loop documentation",
+      "note": "查 asyncio 事件循环用法",
+      "expect_domains": [
+        "docs.python.org"
+      ],
+      "expect_terms": [
+        "asyncio"
+      ],
+      "count": 10
+    },
+    {
+      "id": "mcp-streamable-http",
+      "query": "MCP streamable HTTP transport specification",
+      "note": "确认 MCP 传输规范",
+      "expect_domains": [
+        "modelcontextprotocol.io",
+        "github.com"
+      ],
+      "expect_terms": [
+        "streamable"
+      ],
+      "count": 10
+    },
+    {
+      "id": "searxng-json-api",
+      "query": "SearXNG JSON API search parameters",
+      "note": "查 SearXNG 参数",
+      "expect_domains": [
+        "docs.searxng.org",
+        "github.com"
+      ],
+      "expect_terms": [
+        "searxng"
+      ],
+      "count": 10
+    },
+    {
+      "id": "fastmcp-server",
+      "query": "FastMCP python server documentation",
+      "note": "查 FastMCP 用法",
+      "expect_domains": [
+        "gofastmcp.com",
+        "github.com"
+      ],
+      "expect_terms": [
+        "fastmcp"
+      ],
+      "count": 10
+    },
+    {
+      "id": "docker-multistage-python",
+      "query": "Docker multi stage build Python image",
+      "note": "优化镜像构建",
+      "expect_domains": [
+        "docs.docker.com"
+      ],
+      "expect_terms": [
+        "multi-stage"
+      ],
+      "count": 10
+    },
+    {
+      "id": "github-actions-matrix",
+      "query": "GitHub Actions matrix strategy python versions",
+      "note": "配置 CI 矩阵",
+      "expect_domains": [
+        "docs.github.com"
+      ],
+      "expect_terms": [
+        "matrix"
+      ],
+      "count": 10
+    },
+    {
+      "id": "log4j-cve",
+      "query": "Log4j CVE-2021-44228 NVD",
+      "note": "核实漏洞信息",
+      "expect_domains": [
+        "nvd.nist.gov",
+        "logging.apache.org"
+      ],
+      "expect_terms": [
+        "log4j"
+      ],
+      "count": 10
+    },
+    {
+      "id": "owasp-ssrf",
+      "query": "OWASP SSRF prevention cheat sheet",
+      "note": "制定 SSRF 防护",
+      "expect_domains": [
+        "owasp.org"
+      ],
+      "expect_terms": [
+        "ssrf"
+      ],
+      "count": 10
+    },
+    {
+      "id": "cloudflare-bot",
+      "query": "Cloudflare bot management documentation",
+      "note": "了解反爬机制",
+      "expect_domains": [
+        "developers.cloudflare.com"
+      ],
+      "expect_terms": [
+        "bot"
+      ],
+      "count": 10
+    },
+    {
+      "id": "deepseek-search-api",
+      "query": "DeepSeek search API documentation",
+      "note": "接第三方搜索",
+      "expect_domains": [
+        "api-docs.deepseek.com",
+        "platform.deepseek.com"
+      ],
+      "expect_terms": [
+        "search"
+      ],
+      "count": 10
+    },
+    {
+      "id": "openai-responses-api",
+      "query": "OpenAI Responses API documentation",
+      "note": "查新接口",
+      "expect_domains": [
+        "platform.openai.com"
+      ],
+      "expect_terms": [
+        "responses"
+      ],
+      "count": 10
+    },
+    {
+      "id": "tavily-search-api",
+      "query": "Tavily search API reference",
+      "note": "接 Tavily",
+      "expect_domains": [
+        "docs.tavily.com"
+      ],
+      "expect_terms": [
+        "tavily"
+      ],
+      "count": 10
+    },
+    {
+      "id": "brave-search-api",
+      "query": "Brave Search API web results",
+      "note": "接 Brave",
+      "expect_domains": [
+        "api.search.brave.com",
+        "brave.com"
+      ],
+      "expect_terms": [
+        "brave"
+      ],
+      "count": 10
+    },
+    {
+      "id": "sitemap-protocol",
+      "query": "sitemap protocol XML specification",
+      "note": "解析 sitemap",
+      "expect_domains": [
+        "sitemaps.org",
+        "developers.google.com"
+      ],
+      "expect_terms": [
+        "sitemap"
+      ],
+      "count": 10
+    },
+    {
+      "id": "robots-txt",
+      "query": "robots.txt specification crawling",
+      "note": "遵守 robots",
+      "expect_domains": [
+        "rfc-editor.org",
+        "developers.google.com"
+      ],
+      "expect_terms": [
+        "robots"
+      ],
+      "count": 10
+    },
+    {
+      "id": "jsonld-datepublished",
+      "query": "JSON-LD datePublished schema.org article",
+      "note": "提取发布时间",
+      "expect_domains": [
+        "schema.org",
+        "developers.google.com"
+      ],
+      "expect_terms": [
+        "datepublished"
+      ],
+      "count": 10
+    },
+    {
+      "id": "wechat-article-extract",
+      "query": "微信公众号文章 正文 提取 github",
+      "note": "做公众号解析",
+      "expect_domains": [
+        "github.com",
+        "pypi.org"
+      ],
+      "expect_terms": [
+        "微信"
+      ],
+      "count": 10
+    },
+    {
+      "id": "pdf-text-python",
+      "query": "Python PDF text extraction library",
+      "note": "解析 PDF",
+      "expect_domains": [
+        "pypi.org",
+        "python.org"
+      ],
+      "expect_terms": [
+        "pdf"
+      ],
+      "count": 10
+    },
+    {
+      "id": "openpyxl-read-only",
+      "query": "openpyxl read_only mode large xlsx",
+      "note": "读大表格",
+      "expect_domains": [
+        "openpyxl.readthedocs.io"
+      ],
+      "expect_terms": [
+        "read_only"
+      ],
+      "count": 10
+    },
+    {
+      "id": "pandas-csv-encoding",
+      "query": "pandas read_csv encoding detection",
+      "note": "处理 CSV 编码",
+      "expect_domains": [
+        "pandas.pydata.org"
+      ],
+      "expect_terms": [
+        "encoding"
+      ],
+      "count": 10
+    },
+    {
+      "id": "playwright-route",
+      "query": "Playwright route network requests",
+      "note": "拦截请求",
+      "expect_domains": [
+        "playwright.dev"
+      ],
+      "expect_terms": [
+        "route"
+      ],
+      "count": 10
+    },
+    {
+      "id": "scrapling-dynamic-fetcher",
+      "query": "Scrapling DynamicFetcher documentation",
+      "note": "浏览器抓取",
+      "expect_domains": [
+        "scrapling.readthedocs.io",
+        "github.com"
+      ],
+      "expect_terms": [
+        "dynamicfetcher"
+      ],
+      "count": 10
+    },
+    {
+      "id": "readability-lxml",
+      "query": "readability-lxml extract article text",
+      "note": "正文抽取",
+      "expect_domains": [
+        "github.com",
+        "readability-lxml.readthedocs.io"
+      ],
+      "expect_terms": [
+        "readability"
+      ],
+      "count": 10
+    },
+    {
+      "id": "markdownify-html",
+      "query": "markdownify HTML to Markdown python",
+      "note": "HTML 转 MD",
+      "expect_domains": [
+        "github.com",
+        "pypi.org"
+      ],
+      "expect_terms": [
+        "markdownify"
+      ],
+      "count": 10
+    },
+    {
+      "id": "zhihu-search-api",
+      "query": "知乎 搜索 API 接入",
+      "note": "中文问答检索",
+      "expect_domains": [
+        "zhihu.com",
+        "github.com"
+      ],
+      "expect_terms": [
+        "知乎"
+      ],
+      "count": 10
+    },
+    {
+      "id": "weixin-crawl",
+      "query": "微信公众号 文章 抓取 反爬",
+      "note": "公众号采集",
+      "expect_domains": [
+        "mp.weixin.qq.com",
+        "github.com"
+      ],
+      "expect_terms": [
+        "公众号"
+      ],
+      "count": 10
+    },
+    {
+      "id": "chinese-segmentation",
+      "query": "中文分词 工具 对比 jieba",
+      "note": "中文处理",
+      "expect_domains": [
+        "github.com",
+        "pypi.org"
+      ],
+      "expect_terms": [
+        "jieba"
+      ],
+      "count": 10
+    },
+    {
+      "id": "china-open-data",
+      "query": "国家数据 开放平台 接口",
+      "note": "找开放数据",
+      "expect_domains": [
+        "data.gov.cn",
+        "gov.cn"
+      ],
+      "expect_terms": [
+        "数据"
+      ],
+      "count": 10
+    },
+    {
+      "id": "arxiv-rag-survey",
+      "query": "arXiv retrieval augmented generation survey",
+      "note": "读论文",
+      "expect_domains": [
+        "arxiv.org"
+      ],
+      "expect_terms": [
+        "retrieval"
+      ],
+      "count": 10
+    },
+    {
+      "id": "nist-zero-trust",
+      "query": "NIST zero trust architecture SP 800-207",
+      "note": "安全架构",
+      "expect_domains": [
+        "nist.gov",
+        "cisa.gov"
+      ],
+      "expect_terms": [
+        "zero trust"
+      ],
+      "count": 10
+    },
+    {
+      "id": "rfc9110-http",
+      "query": "RFC 9110 HTTP semantics",
+      "note": "查 HTTP 规范",
+      "expect_domains": [
+        "rfc-editor.org"
+      ],
+      "expect_terms": [
+        "http"
+      ],
+      "count": 10
+    },
+    {
+      "id": "wcag-quickref",
+      "query": "W3C WCAG quick reference",
+      "note": "无障碍检查",
+      "expect_domains": [
+        "w3.org"
+      ],
+      "expect_terms": [
+        "wcag"
+      ],
+      "count": 10
+    },
+    {
+      "id": "kubernetes-ingress",
+      "query": "Kubernetes ingress controller documentation",
+      "note": "部署入口",
+      "expect_domains": [
+        "kubernetes.io"
+      ],
+      "expect_terms": [
+        "ingress"
+      ],
+      "count": 10
+    },
+    {
+      "id": "postgres-index",
+      "query": "PostgreSQL index types documentation",
+      "note": "优化查询",
+      "expect_domains": [
+        "postgresql.org"
+      ],
+      "expect_terms": [
+        "index"
+      ],
+      "count": 10
+    },
+    {
+      "id": "redis-persistence",
+      "query": "Redis persistence RDB AOF",
+      "note": "持久化",
+      "expect_domains": [
+        "redis.io"
+      ],
+      "expect_terms": [
+        "persistence"
+      ],
+      "count": 10
+    },
+    {
+      "id": "nginx-websocket",
+      "query": "nginx reverse proxy websocket configuration",
+      "note": "代理 WebSocket",
+      "expect_domains": [
+        "nginx.org"
+      ],
+      "expect_terms": [
+        "websocket"
+      ],
+      "count": 10
+    },
+    {
+      "id": "github-rate-limit",
+      "query": "GitHub REST API rate limit documentation",
+      "note": "处理限流",
+      "expect_domains": [
+        "docs.github.com"
+      ],
+      "expect_terms": [
+        "rate limit"
+      ],
+      "count": 10
+    },
+    {
+      "id": "python-requests-timeout",
+      "query": "Python requests timeout exception stackoverflow",
+      "note": "处理超时",
+      "expect_domains": [
+        "stackoverflow.com",
+        "requests.readthedocs.io"
+      ],
+      "expect_terms": [
+        "timeout"
+      ],
+      "count": 10
+    },
+    {
+      "id": "mdn-fetch-api",
+      "query": "MDN Fetch API documentation",
+      "note": "前端请求",
+      "expect_domains": [
+        "developer.mozilla.org"
+      ],
+      "expect_terms": [
+        "fetch"
+      ],
+      "count": 10
+    }
+  ]
+}

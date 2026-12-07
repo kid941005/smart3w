@@ -1,0 +1,157 @@
+"""核心 search_web 的 provider 链、契约与 fallback 行为。"""
+
+
+import smart3w_core as core
+from smart3w_search_providers import ProviderError
+
+
+def _clear_search_env(monkeypatch):
+    for name in ("SMART3W_SEARCH_PROVIDER", "SMART3W_SEARCH_FALLBACKS"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_search_web_searxng_outputs_unified_contract(monkeypatch):
+    _clear_search_env(monkeypatch)
+
+    def fake_searxng(*args, **kwargs):
+        return {
+            "success": True,
+            "engine": "searxng",
+            "instance": "https://searx.example",
+            "results": [
+                {
+                    "title": "rust async",
+                    "url": "https://example.com/rust",
+                    "snippet": "rust async runtime",
+                    "publishedDate": "2024-01-02T03:04:05Z",
+                    "engines": ["google", "bing"],
+                }
+            ],
+            "result_count": 1,
+        }
+
+    monkeypatch.setattr(core, "_search_searxng", fake_searxng)
+    out = core.search_web("site:example.com rust async", count=5)
+
+    assert out["success"] is True
+    assert out["provider"] == "searxng"
+    assert out["params"]["operators"]["sites"] == ["example.com"]
+    item = out["results"][0]
+    assert item["published_at"] == "2024-01-02T03:04:05Z"
+    assert 0.0 <= item["rerank_score"] <= 3.0
+    assert item["authority"] >= 1
+
+
+def test_search_web_external_content_survives_merge(monkeypatch):
+    _clear_search_env(monkeypatch)
+    monkeypatch.setattr(
+        core,
+        "resolve_chain",
+        lambda *args, **kwargs: (["deepseek"], []),
+    )
+    monkeypatch.setattr(
+        core,
+        "search_external",
+        lambda *args, **kwargs: [
+            {
+                "title": "T",
+                "url": "https://example.com/a",
+                "snippet": "S",
+                "content": "full body",
+                "summary": "summary",
+                "provider": "deepseek",
+                "provider_rank": 0,
+                "engines": ["deepseek"],
+                "published_at": "2024-01-02T03:04:05Z",
+            }
+        ],
+    )
+
+    out = core.search_web("q", count=5, provider="deepseek", need_content=True)
+    assert out["success"] is True
+    assert out["provider"] == "deepseek"
+    item = out["results"][0]
+    assert item["content"] == "full body"
+    assert item["summary"] == "summary"
+    assert item["provider"] == "deepseek"
+
+
+def test_search_web_falls_back_after_provider_error(monkeypatch):
+    _clear_search_env(monkeypatch)
+    monkeypatch.setattr(
+        core,
+        "resolve_chain",
+        lambda *args, **kwargs: (["deepseek", "searxng"], [{"provider": "tavily", "reason": "未配置 API key"}]),
+    )
+
+    def fake_external(*args, **kwargs):
+        raise ProviderError("rate limited", code="HTTP_429", retryable=True, status=429)
+
+    monkeypatch.setattr(core, "search_external", fake_external)
+    monkeypatch.setattr(
+        core,
+        "_search_searxng",
+        lambda *args, **kwargs: {
+            "success": True,
+            "instance": "https://searx.example",
+            "results": [
+                {"title": "fallback", "url": "https://example.com/f", "snippet": "fallback"}
+            ],
+            "result_count": 1,
+        },
+    )
+
+    out = core.search_web("q", count=5, provider="deepseek")
+    assert out["success"] is True
+    assert out["provider"] == "searxng"
+    assert out["fallback_used"] is True
+    assert out["provider_skipped"] == [{"provider": "tavily", "reason": "未配置 API key"}]
+    assert "deepseek" in out["log"]
+
+
+def test_search_web_reports_no_usable_provider(monkeypatch):
+    _clear_search_env(monkeypatch)
+    monkeypatch.setattr(
+        core,
+        "resolve_chain",
+        lambda *args, **kwargs: ([], [{"provider": "deepseek", "reason": "未配置 API key"}]),
+    )
+    out = core.search_web("q", provider="deepseek")
+    assert out["success"] is False
+    assert out["provider_skipped"] == [{"provider": "deepseek", "reason": "未配置 API key"}]
+
+
+def test_search_web_does_not_fallback_on_non_retryable_error(monkeypatch):
+    _clear_search_env(monkeypatch)
+    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["deepseek", "searxng"], []))
+    monkeypatch.setattr(
+        core,
+        "search_external",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            ProviderError("bad request", code="HTTP_400", retryable=False, status=400)
+        ),
+    )
+    monkeypatch.setattr(core, "_search_searxng", lambda *args, **kwargs: {"success": True, "results": []})
+
+    out = core.search_web("q", provider="deepseek")
+    assert out["success"] is False
+    assert out["providers_tried"] == ["deepseek"]
+    assert "searxng" not in out["providers_tried"]
+
+
+def test_search_web_auto_selection_is_not_reported_as_fallback(monkeypatch):
+    _clear_search_env(monkeypatch)
+    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["searxng"], []))
+    monkeypatch.setattr(
+        core,
+        "_search_searxng",
+        lambda *args, **kwargs: {
+            "success": True,
+            "instance": "https://searx.example",
+            "results": [{"title": "a", "url": "https://example.com/a", "snippet": "a"}],
+            "result_count": 1,
+        },
+    )
+    out = core.search_web("q", provider="auto")
+    assert out["success"] is True
+    assert out["fallback_used"] is False

@@ -1,7 +1,7 @@
 ---
 name: smart3w
-description: 智能网页抓取路由 + SearXNG 搜索，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持多 SearXNG 实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
-version: 2.11.3
+description: 智能网页抓取路由 + SearXNG 搜索，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持 SearXNG / DeepSeek / Tavily / Brave 多 provider、查询操作符（site/lang/after/before/短语/排除词）、统一重排、去重与来源多样性、多实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
+version: 2.11.4
 license: MIT
 ---
 
@@ -167,7 +167,7 @@ cargo build --release --locked
 
 | 工具 | 说明 |
 | --- | --- |
-| `smart3w_search` | SearXNG 搜索（多实例 fallback、去重、TTL 缓存；可选 `read_top` 直接读正文） |
+| `smart3w_search` | 多 provider 搜索（SearXNG / DeepSeek / Tavily / Brave）、查询操作符、统一重排、去重与来源多样性、TTL 缓存；`read_top` 可直接复用正文或抓取前 N 条 |
 | `smart3w_fetch` | 单 URL 抓取（smart/get/fetch/stealthy，缓存 + robots + 限速；自动解析 PDF/Office；可选 `query` 相关段落筛选与 `max_age_seconds` 缓存新鲜度） |
 | `smart3w_crawl` | 批量抓取显式 URL，或用 `seed_url` + `max_depth`/`max_pages` 递归 BFS 抓取；`run_async=true` 提交后台任务 |
 | `smart3w_map` | 站点 URL 发现（sitemap + 首页链接 + 可选搜索） |
@@ -183,7 +183,15 @@ cargo build --release --locked
 > `smart3w_fetch` 的相关段落筛选复用 `smart3w_content.py`；
 > `smart3w_interact` 使用真实 Chrome 执行声明式动作，不执行任意 JavaScript。
 
-**搜索即读**：`smart3w_search(read_top=2, content_max_chars=5000)` 会在搜索后直接抓取前 2 条结果正文；每条结果增加 `content`、`content_truncated`、`content_total_length`、`effective_url`、`read_error`、`read_error_code`，顶层增加 `read_top`、`read_succeeded`、`read_failed`。
+**搜索即读**：`smart3w_search(read_top=2, content_max_chars=5000)` 会在搜索后直接抓取前 2 条结果正文；若 `need_content=true` 且 provider 已返回正文，则按预算截断复用，不重复抓取。每条结果增加 `content`、`content_truncated`、`content_total_length`、`effective_url`、`read_error`、`read_error_code`，顶层增加 `read_top`、`read_succeeded`、`read_failed`、`read_reused`。
+
+### 搜索 provider、操作符与重排
+
+- **provider**：`smart3w_search(provider="searxng|deepseek|tavily|brave|auto")`；默认由 `SMART3W_SEARCH_PROVIDER` 决定（空 = searxng）。`auto` 时站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG，`need_content` 优先 DeepSeek/Tavily。
+- **降级**：`fallback="tavily,searxng"` 或环境变量 `SMART3W_SEARCH_FALLBACKS`；仅 408/409/425/429/5xx/超时/网络错误降级，400 等参数错误立即返回；无 key 的 provider 自动跳过并记录到 `provider_skipped`。
+- **查询操作符**：`site:example.com`、`-site:example.com`、`lang:zh`、`after:2025-01-01`、`before:2025-12-31`、`"exact phrase"`、`-exclude`；解析结果写入顶层 `params.operators`，并在本地按域名/短语/日期过滤。
+- **统一字段**：每条结果含 `rerank_score`（0-3）、`authority`（0-4）、`summary`、`published_at`、`site_name`、`provider`；排序权重为相关性 0.45、权威 0.25、时效 0.15、共识 0.15，并做近重复合并与同域最多 2 条（不足回填）。
+- **评估**：`python scripts/search_eval.py --limit 10 --k 10 --fail-under 0.6`；数据集 `eval/search_queries.json`（40 条），输出 Hit@K、MRR、域名/术语命中率与成功率。
 
 **文档解析**：`smart3w_fetch` 自动把 PDF、DOCX、XLSX、PPTX 解析为 Markdown；结果增加 `format`、`pages`、`sheets`、`slides`、`paragraphs`、`tables`、`chars`、`document`。旧版 Office 文件和扫描版 PDF 会返回明确错误。PDF / XLSX / CSV 在 Rust 后端可用时优先由 `smart3w-rs` 解析，失败自动回退纯 Python。
 
@@ -283,6 +291,11 @@ cargo build --release --locked
 |------|--------|------|
 | `SEARXNG_INSTANCE` | `https://searxng.example.com:59826` | SearXNG 实例地址（示例域名为占位） |
 | `SEARXNG_INSTANCES` | 空 | 备用 SearXNG 实例（逗号分隔），主实例失败时自动兜底 |
+| `SMART3W_SEARCH_PROVIDER` | `searxng` | 默认搜索 provider：`searxng` / `deepseek` / `tavily` / `brave` / `auto`；单次 `provider` 参数优先 |
+| `SMART3W_SEARCH_FALLBACKS` | `searxng` | 降级顺序（逗号分隔）；无 key 的 provider 自动跳过 |
+| `SMART3W_DEEPSEEK_API_KEY` | 空 | DeepSeek Search key（也接受 `DEEPSEEK_API_KEY`） |
+| `SMART3W_TAVILY_API_KEY` | 空 | Tavily key（也接受 `TAVILY_API_KEY`） |
+| `SMART3W_BRAVE_API_KEY` | 空 | Brave key（也接受 `BRAVE_SEARCH_API_KEY` / `BRAVE_API_KEY`） |
 | `SMART3W_SSL_VERIFY` | `1` | 是否校验 TLS 证书；自签证书实例可设为 `0`（不推荐） |
 | `SMART3W_MAX_DOWNLOAD_BYTES` | `52428800` | 单次下载上限（字节）；Python HTTP 与 curl 生效，scrapling/stealthy 无法强制中断 |
 | `SMART3W_MAX_REDIRECTS` | `10` | curl 回退时手动跟随的最大重定向次数；每跳重新做策略校验 |

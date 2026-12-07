@@ -14,10 +14,22 @@ def _attach_search_content(
     enriched: list[dict] = []
     fetch_jobs: list[tuple[int, dict, str]] = []
     failed = 0
+    reused = 0
     for index, item in enumerate(results):
         row = dict(item) if isinstance(item, dict) else {"title": "", "url": "", "snippet": ""}
         enriched.append(row)
         if index >= read_top:
+            continue
+        existing = row.get("content")
+        if isinstance(existing, str) and existing.strip():
+            total_length = len(existing)
+            if content_max_chars and total_length > content_max_chars:
+                row["content"] = existing[:content_max_chars]
+                row["content_truncated"] = True
+            else:
+                row["content_truncated"] = bool(row.get("content_truncated"))
+            row.setdefault("content_total_length", total_length)
+            reused += 1
             continue
         url = row.get("url")
         if not isinstance(url, str) or srv._validate_http_url(url):
@@ -33,7 +45,7 @@ def _attach_search_content(
             continue
         fetch_jobs.append((index, row, url))
 
-    succeeded = 0
+    succeeded = reused
     if fetch_jobs:
         with ThreadPoolExecutor(max_workers=min(3, len(fetch_jobs))) as executor:
             futures = {
@@ -89,6 +101,7 @@ def _attach_search_content(
     out["read_top"] = read_top
     out["read_succeeded"] = succeeded
     out["read_failed"] = failed
+    out["read_reused"] = reused
     return out
 
 
@@ -102,8 +115,14 @@ def smart3w_search(
     engines: str = "",
     read_top: int = 0,
     content_max_chars: int = 5000,
+    provider: str = "",
+    fallback: str = "",
+    intent: str = "",
+    need_content: bool = False,
 ) -> dict[str, object]:
-    """Search the web via SearXNG (多实例 fallback + 结果去重 + TTL 缓存).
+    """Search the web via可切换 provider（SearXNG / DeepSeek / Tavily / Brave）.
+
+    统一输出契约 + 查询操作符 + 轻量重排 + 多实例 fallback + TTL 缓存。
 
     Args:
         query: 搜索关键词
@@ -115,17 +134,25 @@ def smart3w_search(
         engines: 指定引擎，逗号分隔，如 google,bing（空表示 SearXNG 默认）
         read_top: 是否顺带读取前 N 条结果正文（0-5；0 表示不读，默认 0）
         content_max_chars: 每条正文最大字符数（0 表示不截断，默认 5000）
+        provider: 搜索 provider：searxng/deepseek/tavily/brave/auto；留空读 SMART3W_SEARCH_PROVIDER
+        fallback: 逗号分隔的 fallback 链；留空读 SMART3W_SEARCH_FALLBACKS
+        intent: 原始问题/意图，用于重排，不拼进搜索关键词
+        need_content: 让支持正文的 provider 直接返回 content；read_top>0 时自动开启
 
     Returns:
-        dict: {success, query, engine, instance, params, results,
-               result_count, read_top?, read_succeeded?, read_failed?,
+        dict: {success, query, provider, engine, instance, params, results,
+               result_count, read_top?, read_succeeded?, read_failed?, read_reused?,
                answers?, corrections?, suggestions?, infoboxes?, cached?, log}
-        每条 results 记录在来源声明发布时间时带 published_at / published_at_source。
+        每条 results 带 title/url/snippet/summary/score/authority/rerank_score；
+        来源声明发布时间时带 published_at / published_at_source。
     """
     query = (query or "").strip() if isinstance(query, str) else ""
     language = language.strip() if isinstance(language, str) else ""
     categories = categories.strip() if isinstance(categories, str) else ""
     engines = engines.strip() if isinstance(engines, str) else ""
+    provider = provider.strip() if isinstance(provider, str) else provider
+    fallback = fallback.strip() if isinstance(fallback, str) else fallback
+    intent = intent.strip() if isinstance(intent, str) else intent
     if not query:
         return {
             "success": False,
@@ -180,8 +207,57 @@ def smart3w_search(
             "error": "content_max_chars 必须是 0-200000 的整数（0 表示不截断）",
             "error_code": "INVALID_ARGUMENT",
         }
+    if not isinstance(provider, str) or len(provider) > 32:
+        return {
+            "success": False,
+            "query": query,
+            "results": [],
+            "result_count": 0,
+            "error": "provider 必须是长度不超过 32 的字符串",
+            "error_code": "INVALID_ARGUMENT",
+        }
+    if not isinstance(fallback, str) or len(fallback) > 256:
+        return {
+            "success": False,
+            "query": query,
+            "results": [],
+            "result_count": 0,
+            "error": "fallback 必须是长度不超过 256 的字符串",
+            "error_code": "INVALID_ARGUMENT",
+        }
+    if not isinstance(intent, str) or len(intent) > 2000:
+        return {
+            "success": False,
+            "query": query,
+            "results": [],
+            "result_count": 0,
+            "error": "intent 必须是长度不超过 2000 的字符串",
+            "error_code": "INVALID_ARGUMENT",
+        }
+    if not isinstance(need_content, bool):
+        return {
+            "success": False,
+            "query": query,
+            "results": [],
+            "result_count": 0,
+            "error": "need_content 必须是布尔值",
+            "error_code": "INVALID_ARGUMENT",
+        }
+    want_content = need_content or read_top > 0
 
-    cache_key = (query, count, language, time_range, categories, safesearch, engines)
+    cache_key = (
+        query,
+        count,
+        language,
+        time_range,
+        categories,
+        safesearch,
+        engines,
+        provider,
+        fallback,
+        intent,
+        want_content,
+    )
     cached = srv.SEARCH_CACHE.get(cache_key)
     if cached is not None:
         data = {**cached, "cached": True}
@@ -198,6 +274,10 @@ def smart3w_search(
             categories=categories,
             safesearch=safesearch,
             engines=engines,
+            provider=provider,
+            fallback=fallback,
+            intent=intent,
+            need_content=want_content,
         )
     except Exception as exc:
         return {

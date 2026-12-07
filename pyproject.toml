@@ -44,8 +44,8 @@ Homepage = "https://github.com/kid941005/smart3w"
 Issues = "https://github.com/kid941005/smart3w/issues"
 
 [tool.setuptools]
-py-modules = ["mcp_server", "smart3w_content", "smart3w_core", "smart3w_dates", "smart3w_discovery", "smart3w_document", "smart3w_fetch_utils", "smart3w_interact", "smart3w_url_utils", "smart3w_rust", "smart3w_version"]
-packages = ["scripts", "smart3w_mcp_tools"]
+py-modules = ["mcp_server", "smart3w_content", "smart3w_core", "smart3w_dates", "smart3w_discovery", "smart3w_document", "smart3w_eval", "smart3w_fetch_utils", "smart3w_interact", "smart3w_query", "smart3w_rank", "smart3w_rust", "smart3w_search_providers", "smart3w_url_utils", "smart3w_version"]
+packages = ["eval", "scripts", "smart3w_mcp_tools"]
 include-package-data = true
 
 [tool.setuptools.dynamic]
@@ -54,6 +54,7 @@ version = {attr = "smart3w_version.__version__"}
 [tool.setuptools.package-data]
 scripts = ["*.py", "*.sh"]
 smart3w_mcp_tools = ["*.py"]
+eval = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -75,6 +76,10 @@ files = [
     "smart3w_dates.py",
     "smart3w_discovery.py",
     "smart3w_document.py",
+    "smart3w_eval.py",
+    "smart3w_query.py",
+    "smart3w_rank.py",
+    "smart3w_search_providers.py",
     "smart3w_fetch_utils.py",
     "smart3w_interact.py",
     "smart3w_rust.py",

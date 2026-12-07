@@ -17,6 +17,13 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from smart3w_dates import normalize_published_at
+from smart3w_query import parse_query
+from smart3w_rank import finalize_results
+from smart3w_search_providers import (
+    ProviderError,
+    resolve_chain,
+    search_external,
+)
 from smart3w_url_utils import (
     PolicyRedirectHandler,
     env_flag,
@@ -560,8 +567,13 @@ def _published_fields(result):
     return {"published_at": published_at, "published_at_source": "searxng"}
 
 
-def _merge_results(merged, results):
-    """按规范化 URL 合并多页/多引擎结果；返回新增条目数。"""
+def _merge_results(merged, results, provider=""):
+    """按规范化 URL 合并多页/多引擎结果；返回新增条目数。
+
+    provider 为空表示 SearXNG 原始结果：它的 content 是搜索片段，
+    不能当作正文。第三方 provider 的结果带 provider/snippet/content，
+    content 才是可选正文，read_top 可以直接复用。
+    """
     added = 0
     for result in results or []:
         if not isinstance(result, dict):
@@ -572,35 +584,71 @@ def _merge_results(merged, results):
         key = normalize_url(raw_url)
         if not key:
             continue
+        result_provider = result.get("provider") if isinstance(result.get("provider"), str) else provider
+        external = bool(result_provider and result_provider != "searxng")
         published = _published_fields(result)
+        if not published and result.get("published_at"):
+            published = {
+                "published_at": result["published_at"],
+                "published_at_source": result.get("published_at_source") or result_provider,
+            }
         if key in merged:
             prev = merged[key]
             prev["engines"] = sorted(
                 set(prev.get("engines") or []) | set(_as_engine_list(result.get("engines")))
             )
+            if result_provider:
+                providers = set(prev.get("providers") or [])
+                providers.add(result_provider)
+                prev["providers"] = sorted(providers)
             positions = (prev.get("positions") or []) + _as_list(result.get("positions"))
             prev["positions"] = list(dict.fromkeys(positions))
-            if not prev.get("score") and result.get("score") is not None:
+            if prev.get("score") in (None, "") and result.get("score") is not None:
                 prev["score"] = result["score"]
+            if external:
+                if result.get("content") and not prev.get("content"):
+                    prev["content"] = result["content"]
+                if result.get("summary") and not prev.get("summary"):
+                    prev["summary"] = result["summary"]
+                rank = result.get("provider_rank")
+                if isinstance(rank, int) and not isinstance(rank, bool):
+                    current = prev.get("provider_rank")
+                    prev["provider_rank"] = rank if not isinstance(current, int) else min(current, rank)
+                authority = result.get("authority")
+                if isinstance(authority, int) and authority > (prev.get("authority") or 0):
+                    prev["authority"] = authority
             if published and not prev.get("published_at"):
                 prev.update(published)
             continue
         entry = {
             "title": result.get("title", ""),
             "url": raw_url,
-            "snippet": result.get("content", ""),
+            "snippet": result.get("snippet") or result.get("content", ""),
             "score": result.get("score"),
-            "engines": sorted(set(_as_engine_list(result.get("engines")))),
+            "engines": sorted(
+                set(_as_engine_list(result.get("engines")))
+                or ({result_provider} if result_provider else set())
+            ),
             "positions": _as_list(result.get("positions")),
         }
+        if external:
+            entry["provider"] = result_provider
+            entry["providers"] = [result_provider]
+            if result.get("content"):
+                entry["content"] = result["content"]
+            if result.get("summary"):
+                entry["summary"] = result["summary"]
+            for key_name in ("provider_rank", "authority", "site_name"):
+                if result.get(key_name) is not None:
+                    entry[key_name] = result[key_name]
         entry.update(published)
         merged[key] = entry
         added += 1
     return added
 
 
-def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
-               categories="", safesearch=0, engines=""):
+def _search_searxng(query, count=10, instance=None, language="zh-CN", time_range="",
+                   categories="", safesearch=0, engines=""):
     """SearXNG 搜索；多实例 fallback + 结果去重 + 自动翻页，返回结构化 dict。"""
     query = (query or "").strip() if isinstance(query, str) else ""
     out = {"success": False, "query": query, "results": [], "result_count": 0}
@@ -706,6 +754,141 @@ def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
     for key in ("answers", "corrections", "suggestions", "infoboxes"):
         if first_data.get(key):
             out[key] = first_data[key]
+    if errors:
+        out["log"] = "; ".join(errors)
+    return out
+
+
+def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
+               categories="", safesearch=0, engines="", provider="", fallback="",
+               intent="", need_content=False):
+    """统一搜索入口：provider 链 + 查询操作符 + 统一契约 + 轻量重排。
+
+    provider 为空时读取 SMART3W_SEARCH_PROVIDER（默认 searxng）；传 auto 时
+    按查询特征选择 provider。fallback 为空时读取 SMART3W_SEARCH_FALLBACKS。
+    第三方 provider 通过环境变量配置 API key，未配置的会被跳过并记录原因。
+    """
+    query = (query or "").strip() if isinstance(query, str) else ""
+    out = {"success": False, "query": query, "results": [], "result_count": 0}
+    if not query:
+        out["error"] = "query 不能为空"
+        return out
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1 or count > 100:
+        out["error"] = "count 必须是 1-100 的整数"
+        return out
+    if (
+        not isinstance(safesearch, int)
+        or isinstance(safesearch, bool)
+        or safesearch not in (0, 1, 2)
+    ):
+        out["error"] = "safesearch 必须是 0/1/2"
+        return out
+    if time_range not in SEARCH_TIME_RANGES:
+        out["error"] = "time_range 必须是 day/week/month/year 之一或留空"
+        return out
+
+    parsed = parse_query(query)
+    if parsed.language:
+        language = parsed.language
+    if not isinstance(instance, str) or not instance.strip():
+        instance = os.environ.get("SEARXNG_INSTANCE") or DEFAULT_INSTANCE
+    instance = instance.strip()
+
+    requested = (provider or os.environ.get("SMART3W_SEARCH_PROVIDER") or "searxng").strip().lower()
+    chain, skipped = resolve_chain(
+        requested,
+        fallback,
+        parsed,
+        need_content=need_content,
+        engines=engines,
+        categories=categories,
+    )
+    out["provider_requested"] = requested
+    out["provider_skipped"] = skipped
+    if not chain:
+        out["error"] = "没有可用的搜索 provider（请检查 API key 或 provider 配置）"
+        out["log"] = "; ".join(f"{item['provider']}: {item['reason']}" for item in skipped)
+        return out
+
+    errors: list[str] = []
+    merged: dict[str, dict] = {}
+    tried: list[str] = []
+    used_provider: str | None = None
+    first_searxng: dict | None = None
+    external_count = min(50, max(count, count * 2))
+
+    for name in chain:
+        if name == "searxng":
+            tried.append("searxng")
+            data = _search_searxng(
+                query, count, instance, language, time_range, categories, safesearch, engines,
+            )
+            if data.get("success"):
+                first_searxng = data
+                _merge_results(merged, data.get("results"), "searxng")
+                if merged:
+                    used_provider = "searxng"
+                    break
+                errors.append("searxng: 无结果")
+                continue
+            errors.append(f"searxng: {data.get('error') or '搜索失败'}")
+            continue
+
+        tried.append(name)
+        try:
+            rows = search_external(
+                name, query, parsed, external_count, language, time_range, need_content,
+            )
+        except ProviderError as exc:
+            errors.append(f"{name}: {exc}")
+            if not exc.retryable:
+                break
+            continue
+        if rows:
+            _merge_results(merged, rows, name)
+            if merged:
+                used_provider = name
+                break
+        errors.append(f"{name}: 无结果")
+
+    out["providers_tried"] = tried
+    if not used_provider:
+        out["error"] = "; ".join(errors) or "所有搜索 provider 均失败"
+        out["log"] = out["error"]
+        return out
+
+    results = finalize_results(list(merged.values()), parsed, count, intent)
+    out.update({
+        "success": True,
+        "provider": used_provider,
+        "engine": used_provider,
+        "results": results,
+        "result_count": len(results),
+        "params": {
+            "language": language,
+            "time_range": time_range,
+            "categories": categories,
+            "safesearch": safesearch,
+            "engines": engines,
+            "intent": intent,
+            "need_content": bool(need_content),
+            "operators": {
+                "sites": parsed.sites,
+                "exclude_sites": parsed.exclude_sites,
+                "phrases": parsed.phrases,
+                "exclude_phrases": parsed.exclude_phrases,
+                "exclude_terms": parsed.exclude_terms,
+                "after": parsed.after.isoformat() if parsed.after else "",
+                "before": parsed.before.isoformat() if parsed.before else "",
+            },
+        },
+    })
+    out["fallback_used"] = requested not in ("auto", used_provider)
+    if first_searxng is not None and used_provider == "searxng":
+        out["instance"] = first_searxng.get("instance")
+        for key in ("answers", "corrections", "suggestions", "infoboxes"):
+            if first_searxng.get(key):
+                out[key] = first_searxng[key]
     if errors:
         out["log"] = "; ".join(errors)
     return out
