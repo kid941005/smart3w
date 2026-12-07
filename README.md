@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.11.4-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.11.5-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -125,7 +125,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.11.4 commit=unknown build_time=unknown transport=streamable-http endpoint=http://0.0.0.0:50826/mcp python=3.12.11
+2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.11.5 commit=unknown build_time=unknown transport=streamable-http endpoint=http://0.0.0.0:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -678,6 +678,11 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.11.5
+
+- **修复（Docker 镜像构建）**：Dockerfile 的顶层模块 COPY 列表未包含 2.11.4 新增的 `smart3w_query.py`、`smart3w_rank.py`、`smart3w_search_providers.py`、`smart3w_eval.py` 与 `eval/` 目录，导致镜像内 `pip install --no-deps .` 报 `package directory 'eval' does not exist` 并构建失败。改为通配符复制所有 `smart3w_*.py` 并复制 `eval/`，后续新增模块不再需要改 Dockerfile。
+- **说明**：2.11.4 的源码与 wheel/sdist 不受影响；仅 Docker 镜像构建失败，请使用 2.11.5 镜像。
 
 ### 2.11.4
 

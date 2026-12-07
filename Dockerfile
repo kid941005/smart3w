@@ -67,7 +67,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # --------------------------------------------------------------------------
 COPY pyproject.toml README.md MANIFEST.in LICENSE ./
 COPY scripts/ ./scripts/
-COPY mcp_server.py smart3w_content.py smart3w_core.py smart3w_discovery.py smart3w_document.py smart3w_fetch_utils.py smart3w_interact.py smart3w_url_utils.py smart3w_rust.py smart3w_version.py ./
+# 通配符复制所有顶层模块，避免新增 smart3w_*.py 时遗漏导致 pip install . 失败
+COPY mcp_server.py smart3w_*.py ./
+COPY eval/ ./eval/
 COPY smart3w_mcp_tools/ ./smart3w_mcp_tools/
 
 # 从构建阶段复制 Rust 二进制
