@@ -55,6 +55,65 @@ def test_rank_result_fills_contract_and_score():
     assert ranked["site_name"] == "docs.rs"
 
 
+def test_rank_result_treats_invalid_authority_as_unknown():
+    result = {
+        "title": "Example",
+        "url": "https://example.com/post",
+        "snippet": "example",
+        "authority": -1,
+    }
+    rank_result(result, "example")
+    assert result["authority"] == 1
+    assert 0.0 <= result["rerank_score"] <= 3.0
+
+
+def test_rank_result_keeps_zero_authority():
+    result = {
+        "title": "Example",
+        "url": "https://example.com/post",
+        "snippet": "example",
+        "authority": 0,
+    }
+    rank_result(result, "example")
+    assert result["authority"] == 0
+
+
+def test_rank_result_preserves_provider_rerank_and_quality():
+    result = {
+        "title": "Tokio",
+        "url": "https://tokio.rs",
+        "snippet": "async runtime",
+        "provider": "deepseek",
+        "score": 2.6,
+    }
+    rank_result(result, "async runtime")
+    assert result["provider_score"] == 2.6
+    assert result["provider_signal"] == 0.8667
+    assert result["quality"] == "high"
+
+
+def test_finalize_uses_provider_signal_as_tiebreaker():
+    parsed = parse_query("q")
+    low = {
+        "title": "low",
+        "url": "https://same.example/1",
+        "snippet": "q",
+        "provider": "deepseek",
+        "provider_rank": 0,
+        "score": 0.2,
+    }
+    high = {
+        "title": "high",
+        "url": "https://same.example/2",
+        "snippet": "q",
+        "provider": "deepseek",
+        "provider_rank": 0,
+        "score": 2.8,
+    }
+    final = finalize_results([low, high], parsed, 10)
+    assert final[0]["url"] == "https://same.example/2"
+
+
 def test_dedupe_merges_near_duplicates_and_providers():
     first = {
         "title": "Same result title here",

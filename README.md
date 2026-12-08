@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.11.5-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.12.0-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -125,7 +125,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.11.5 commit=unknown build_time=unknown transport=streamable-http endpoint=http://0.0.0.0:50826/mcp python=3.12.11
+2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.12.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://0.0.0.0:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -145,8 +145,8 @@ smart3w-mcp
 
 **关键参数**
 
-- `smart3w_search` 支持 `provider`（`searxng` / `deepseek` / `tavily` / `brave` / `auto`）、`fallback`、`intent` 与 `need_content`。默认 `SMART3W_SEARCH_PROVIDER=searxng`；`auto` 会按查询特征选择（站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG）。首次成功即返回，失败仅对可重试错误降级。
-- `smart3w_search` 支持查询操作符 `site:`、`-site:`、`lang:`、`after:`、`before:`、`"phrase"` 与 `-term`；结果统一输出 `rerank_score`（0-3）、`authority`、`summary`、`published_at`、`site_name`、`provider`，并按相关性、域名权威、时效性与引擎共识重排；同时做近重复合并与同域来源多样性限制。
+- `smart3w_search` 支持 `provider`（`searxng` / `deepseek` / `tavily` / `brave` / `auto`）、`fallback`、`intent` 与 `need_content`。默认 `SMART3W_SEARCH_PROVIDER=searxng`；`auto` 会按查询特征选择（站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG）。首次成功即返回，失败仅对可重试错误降级。`intent` 不拼进关键词，仅用于本地重排；DeepSeek provider 会把它（截断 128 字符）作为 `ori_question` 发送，并把 `language` / `time_range` 映射为 `lang:` / `after:YYYY-MM-DD` 查询操作符（`language` 取主语言代码，如 `zh-CN`→`zh`、`en-US`→`en`），已有同名操作符时不重复；超长 query 会裁剪到 128 字符。
+- `smart3w_search` 支持查询操作符 `site:`、`-site:`、`lang:`、`after:`、`before:`、`"phrase"` 与 `-term`；结果统一输出 `rerank_score`（0-3）、`authority`、`summary`、`published_at`、`site_name`、`provider`，并按相关性、域名权威、时效性与引擎共识重排；同时做近重复合并与同域来源多样性限制。DeepSeek/Tavily 结果额外带 `provider_score`、`provider_signal`（0-1）和 `quality`（high/medium/low）；本地重排权重不变，`provider_signal` 仅作为同分 tiebreaker。`authority=-1`（未知）视为未知并回退域名规则；合法值 0 保留。
 - `smart3w_search` 的 `read_top`（0-5，默认 0）与 `content_max_chars`（0-200000，默认 5000）：若 provider 已返回正文（`need_content=true` 时），直接按预算截断复用并计入 `read_reused`，否则并行抓取前 N 条，返回每条 `content` / `content_truncated` / `content_total_length` / `effective_url` / `read_error` / `read_error_code`，顶层返回 `read_top` / `read_succeeded` / `read_failed` / `read_reused`。来源声明发布时间时附带 `published_at` / `published_at_source`。
 - `smart3w_fetch` 会按 Content-Type、URL 扩展名和文件头自动识别 PDF / DOCX / XLSX / PPTX，并解析为 Markdown；成功结果增加 `format` / `pages` / `sheets` / `slides` / `paragraphs` / `tables` / `chars` / `document`。旧版 `.doc/.xls/.ppt` 会明确报错，扫描版 PDF 会提示需要 OCR。页面显式声明发布时间时，成功结果增加 `published_at` / `published_at_source`（来源：JSON-LD、`article:published_time`、`meta[name=date]`、`time[datetime]` 等）；无声明时省略，不猜测。
 - `smart3w_map` 支持 `limit` / `search` / `include_sitemap` / `include_homepage` / `same_domain` / `path_include` / `path_exclude`；返回 `urls: [{url, source}]` 与各来源计数。
@@ -678,6 +678,12 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.12.0
+
+- **搜索（DeepSeek Search 契约对齐）**：`intent` 作为 `ori_question` 发送（截断 128 字符）；`snippet` / `summary` / `content` 三层文本分别保留；`language` / `time_range` 映射为 `lang:` / `after:YYYY-MM-DD` 操作符，语言取主代码（`zh-CN`→`zh`、`en-US`→`en`）；`authority=-1` 或越界值视为未知并回退域名规则，合法值 `0` 保留；查询总长裁剪到 128 字符，空查询返回 `INVALID_QUERY`。
+- **搜索（provider 信号）**：DeepSeek / Tavily 结果新增 `provider_score`、`provider_signal`（0-1）与 `quality`（high/medium/low），仅作为同分 tiebreaker；原有相关性、权威、时效、共识权重不变。
+- **测试与文档**：新增 provider 契约、语言/时间映射、空查询、authority 边界与同分排序测试，共 303 例通过；README、SKILL.md 与 MCP 工具说明同步更新。
 
 ### 2.11.5
 

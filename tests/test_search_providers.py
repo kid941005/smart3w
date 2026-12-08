@@ -36,6 +36,7 @@ def test_deepseek_maps_contract(monkeypatch):
                     "rerank_score": 2.5,
                     "authority": 3,
                     "date": "2024-01-02T03:04:05Z",
+                    "snippet": "short",
                     "summary": "S",
                     "content": "C",
                     "site_name": "Example",
@@ -52,12 +53,152 @@ def test_deepseek_maps_contract(monkeypatch):
     assert captured["url"] == sp.DEEPSEEK_SEARCH_URL
     assert captured["json_body"]["count"] == 5
     assert captured["json_body"]["need_content"] is True
+    assert captured["json_body"]["query"] == "site:example.com q lang:zh"
     item = rows[0].to_dict()
     assert item["provider"] == "deepseek"
     assert item["published_at"] == "2024-01-02T03:04:05Z"
     assert item["published_at_source"] == "deepseek"
+    assert item["snippet"] == "short"
+    assert item["summary"] == "S"
     assert item["content"] == "C"
     assert item["authority"] == 3
+
+
+def test_deepseek_passes_intent_and_maps_language_time_range(monkeypatch):
+    _clear_keys(monkeypatch)
+    monkeypatch.setenv("SMART3W_DEEPSEEK_API_KEY", "key")
+    captured = {}
+
+    def fake_request(method, url, **kwargs):
+        captured.update({"method": method, "url": url, **kwargs})
+        return 200, {"results": []}
+
+    monkeypatch.setattr(sp, "_request_json", fake_request)
+    sp.PROVIDERS["deepseek"].search(
+        "rust " * 40,
+        parse_query("rust"),
+        5,
+        "en-US",
+        "week",
+        True,
+        intent="如何选择 rust 异步运行时 " * 20,
+    )
+
+    body = captured["json_body"]
+    assert len(body["query"]) <= sp.MAX_DEEPSEEK_QUERY_CHARS
+    assert "lang:en" in body["query"]
+    assert "after:" in body["query"]
+    assert body["ori_question"].startswith("如何选择")
+    assert len(body["ori_question"]) <= sp.MAX_DEEPSEEK_QUERY_CHARS
+
+
+def test_deepseek_rejects_empty_query(monkeypatch):
+    _clear_keys(monkeypatch)
+    monkeypatch.setenv("SMART3W_DEEPSEEK_API_KEY", "key")
+    called = False
+
+    def fake_request(method, url, **kwargs):
+        nonlocal called
+        called = True
+        return 200, {"results": []}
+
+    monkeypatch.setattr(sp, "_request_json", fake_request)
+    with pytest.raises(sp.ProviderError) as exc:
+        sp.PROVIDERS["deepseek"].search(
+            "   ",
+            parse_query(""),
+            5,
+            "zh-CN",
+            "",
+            False,
+        )
+    assert exc.value.code == "INVALID_QUERY"
+    assert not called
+
+
+def test_deepseek_does_not_duplicate_query_operators(monkeypatch):
+    _clear_keys(monkeypatch)
+    monkeypatch.setenv("SMART3W_DEEPSEEK_API_KEY", "key")
+    captured = {}
+
+    def fake_request(method, url, **kwargs):
+        captured.update({"method": method, "url": url, **kwargs})
+        return 200, {"results": []}
+
+    monkeypatch.setattr(sp, "_request_json", fake_request)
+    sp.PROVIDERS["deepseek"].search(
+        "q lang:en after:2024-01-01",
+        parse_query("q"),
+        5,
+        "en",
+        "week",
+        False,
+    )
+
+    query = captured["json_body"]["query"]
+    assert query.count("lang:") == 1
+    assert query.count("after:") == 1
+
+
+def test_deepseek_keeps_snippet_summary_content_and_unknown_authority(monkeypatch):
+    _clear_keys(monkeypatch)
+    monkeypatch.setenv("SMART3W_DEEPSEEK_API_KEY", "key")
+
+    def fake_request(method, url, **kwargs):
+        return 200, {
+            "results": [
+                {
+                    "title": "T",
+                    "url": "https://example.com/a",
+                    "snippet": "short snippet",
+                    "summary": "longer summary",
+                    "content": "full body",
+                    "authority": -1,
+                }
+            ]
+        }
+
+    monkeypatch.setattr(sp, "_request_json", fake_request)
+    rows = sp.PROVIDERS["deepseek"].search(
+        "q",
+        parse_query("q"),
+        5,
+        "zh-CN",
+        "",
+        False,
+    )
+    item = rows[0].to_dict()
+    assert item["snippet"] == "short snippet"
+    assert item["summary"] == "longer summary"
+    assert item["content"] == "full body"
+    assert "authority" not in item
+
+
+def test_deepseek_keeps_zero_authority(monkeypatch):
+    _clear_keys(monkeypatch)
+    monkeypatch.setenv("SMART3W_DEEPSEEK_API_KEY", "key")
+
+    def fake_request(method, url, **kwargs):
+        return 200, {
+            "results": [
+                {
+                    "title": "T",
+                    "url": "https://example.com/a",
+                    "authority": 0,
+                }
+            ]
+        }
+
+    monkeypatch.setattr(sp, "_request_json", fake_request)
+    rows = sp.PROVIDERS["deepseek"].search(
+        "q",
+        parse_query("q"),
+        5,
+        "zh-CN",
+        "",
+        False,
+    )
+    assert rows[0].to_dict()["authority"] == 0
 
 
 def test_tavily_maps_domains_and_content(monkeypatch):

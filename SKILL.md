@@ -1,7 +1,7 @@
 ---
 name: smart3w
 description: 智能网页抓取路由 + SearXNG 搜索，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持 SearXNG / DeepSeek / Tavily / Brave 多 provider、查询操作符（site/lang/after/before/短语/排除词）、统一重排、去重与来源多样性、多实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
-version: 2.11.5
+version: 2.12.0
 license: MIT
 ---
 
@@ -187,10 +187,10 @@ cargo build --release --locked
 
 ### 搜索 provider、操作符与重排
 
-- **provider**：`smart3w_search(provider="searxng|deepseek|tavily|brave|auto")`；默认由 `SMART3W_SEARCH_PROVIDER` 决定（空 = searxng）。`auto` 时站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG，`need_content` 优先 DeepSeek/Tavily。
+- **provider**：`smart3w_search(provider="searxng|deepseek|tavily|brave|auto")`；默认由 `SMART3W_SEARCH_PROVIDER` 决定（空 = searxng）。`auto` 时站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG，`need_content` 优先 DeepSeek/Tavily。`intent` 只用于本地重排；DeepSeek provider 额外将 `intent`（截断 128 字符）作为 `ori_question`，并将 `language`/`time_range` 映射为 `lang:`/`after:` 操作符（`language` 取主语言代码，如 `zh-CN`→`zh`）。
 - **降级**：`fallback="tavily,searxng"` 或环境变量 `SMART3W_SEARCH_FALLBACKS`；仅 408/409/425/429/5xx/超时/网络错误降级，400 等参数错误立即返回；无 key 的 provider 自动跳过并记录到 `provider_skipped`。
 - **查询操作符**：`site:example.com`、`-site:example.com`、`lang:zh`、`after:2025-01-01`、`before:2025-12-31`、`"exact phrase"`、`-exclude`；解析结果写入顶层 `params.operators`，并在本地按域名/短语/日期过滤。
-- **统一字段**：每条结果含 `rerank_score`（0-3）、`authority`（0-4）、`summary`、`published_at`、`site_name`、`provider`；排序权重为相关性 0.45、权威 0.25、时效 0.15、共识 0.15，并做近重复合并与同域最多 2 条（不足回填）。
+- **统一字段**：每条结果含 `rerank_score`（0-3）、`authority`（0-4）、`summary`、`published_at`、`site_name`、`provider`；排序权重为相关性 0.45、权威 0.25、时效 0.15、共识 0.15，并做近重复合并与同域最多 2 条（不足回填）。DeepSeek/Tavily 结果额外带 `provider_score`、`provider_signal`（0-1）、`quality`（high/medium/low），仅作同分 tiebreaker；`authority=-1` 按未知回退域名规则。
 - **评估**：`python scripts/search_eval.py --limit 10 --k 10 --fail-under 0.6`；数据集 `eval/search_queries.json`（40 条），输出 Hit@K、MRR、域名/术语命中率与成功率。
 
 **文档解析**：`smart3w_fetch` 自动把 PDF、DOCX、XLSX、PPTX 解析为 Markdown；结果增加 `format`、`pages`、`sheets`、`slides`、`paragraphs`、`tables`、`chars`、`document`。旧版 Office 文件和扫描版 PDF 会返回明确错误。PDF / XLSX / CSV 在 Rust 后端可用时优先由 `smart3w-rs` 解析，失败自动回退纯 Python。

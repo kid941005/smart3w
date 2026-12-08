@@ -76,6 +76,31 @@ def test_search_web_external_content_survives_merge(monkeypatch):
     assert item["provider"] == "deepseek"
 
 
+def test_search_web_passes_intent_to_external_provider(monkeypatch):
+    _clear_search_env(monkeypatch)
+    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["deepseek"], []))
+    captured = {}
+
+    def fake_external(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return [
+            {
+                "title": "T",
+                "url": "https://example.com/a",
+                "snippet": "q",
+                "provider": "deepseek",
+                "provider_rank": 0,
+                "engines": ["deepseek"],
+            }
+        ]
+
+    monkeypatch.setattr(core, "search_external", fake_external)
+    out = core.search_web("q", count=5, provider="deepseek", intent="rust tokio runtime")
+    assert out["success"] is True
+    assert captured["kwargs"]["intent"] == "rust tokio runtime"
+
+
 def test_search_web_falls_back_after_provider_error(monkeypatch):
     _clear_search_env(monkeypatch)
     monkeypatch.setattr(

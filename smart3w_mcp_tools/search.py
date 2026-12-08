@@ -136,7 +136,7 @@ def smart3w_search(
         content_max_chars: 每条正文最大字符数（0 表示不截断，默认 5000）
         provider: 搜索 provider：searxng/deepseek/tavily/brave/auto；留空读 SMART3W_SEARCH_PROVIDER
         fallback: 逗号分隔的 fallback 链；留空读 SMART3W_SEARCH_FALLBACKS
-        intent: 原始问题/意图，用于重排，不拼进搜索关键词
+        intent: 原始问题/意图，用于本地重排；DeepSeek 会作为 ori_question（截断 128 字符）发送，不拼进搜索关键词
         need_content: 让支持正文的 provider 直接返回 content；read_top>0 时自动开启
 
     Returns:

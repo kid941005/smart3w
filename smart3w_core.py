@@ -838,6 +838,7 @@ def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
         try:
             rows = search_external(
                 name, query, parsed, external_count, language, time_range, need_content,
+                intent=intent,
             )
         except ProviderError as exc:
             errors.append(f"{name}: {exc}")

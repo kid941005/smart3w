@@ -142,6 +142,43 @@ def consensus_score(result: dict) -> float:
     return min(1.0, count / 3.0)
 
 
+_PROVIDER_SCORE_SCALES = {"deepseek": 3.0, "tavily": 1.0}
+
+
+def _provider_quality(provider: str, score: float) -> str:
+    if provider == "deepseek":
+        if score >= 1.5:
+            return "high"
+        if score >= 0.75:
+            return "medium"
+        return "low"
+    if provider == "tavily":
+        if score >= 0.6:
+            return "high"
+        if score >= 0.3:
+            return "medium"
+        return "low"
+    return ""
+
+
+def _provider_signal(result: dict) -> tuple[str, float, float] | None:
+    """返回 (provider, 原始分, 归一化 0-1 信号)；未知 provider/分数时返回 None。"""
+    provider = str(result.get("provider") or "").strip().lower()
+    scale = _PROVIDER_SCORE_SCALES.get(provider)
+    if scale is None:
+        return None
+    raw = result.get("provider_score")
+    if raw is None:
+        raw = result.get("score")
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return provider, value, max(0.0, min(1.0, value / scale))
+
+
 def summarize(result: dict, max_chars: int = 800) -> str:
     """优先使用 provider 摘要；否则用正文/片段生成短摘要，不额外抓取。"""
     for key in ("summary", "content", "snippet"):
@@ -155,13 +192,19 @@ def summarize(result: dict, max_chars: int = 800) -> str:
 def rank_result(result: dict, query: str, intent: str = "", now: datetime | None = None) -> dict:
     """原地补齐统一字段并计算 rerank_score（0-3），返回同一对象。"""
     authority = result.get("authority")
-    if not isinstance(authority, int) or isinstance(authority, bool):
+    if not isinstance(authority, int) or isinstance(authority, bool) or authority < 0 or authority > 4:
         authority = authority_score(str(result.get("url") or ""))
     result["authority"] = authority
     result["freshness"] = round(freshness_score(result.get("published_at"), now), 4)
     result["relevance"] = round(relevance_score(query, intent, result), 4)
     consensus = consensus_score(result)
     result["consensus"] = round(consensus, 4)
+    provider_info = _provider_signal(result)
+    if provider_info is not None:
+        provider, provider_score, provider_signal = provider_info
+        result["provider_score"] = round(provider_score, 4)
+        result["provider_signal"] = round(provider_signal, 4)
+        result["quality"] = _provider_quality(provider, provider_score)
     result["rerank_score"] = round(
         3.0
         * (
@@ -225,7 +268,16 @@ def _merge_duplicate(target: dict, extra: dict) -> None:
         target["summary"] = extra["summary"]
     # 保留更高分条目的 url/title，避免合并后丢失 canonical 信息
     if (extra.get("rerank_score") or 0) > (target.get("rerank_score") or 0):
-        for key in ("url", "title", "snippet", "authority", "rerank_score"):
+        for key in (
+            "url",
+            "title",
+            "snippet",
+            "authority",
+            "rerank_score",
+            "score",
+            "provider_score",
+            "provider",
+        ):
             if extra.get(key) not in (None, ""):
                 target[key] = extra[key]
 
@@ -281,6 +333,7 @@ def finalize_results(
     deduped.sort(
         key=lambda item: (
             -(item.get("rerank_score") or 0.0),
+            -(item.get("provider_signal") or 0.0),
             item.get("provider_rank") or 999,
         )
     )

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.parse
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -26,6 +28,8 @@ MAX_RESULT_TITLE_CHARS = 500
 MAX_RESULT_SNIPPET_CHARS = 1_000
 MAX_RESULT_SUMMARY_CHARS = 2_000
 MAX_RESULT_CONTENT_CHARS = 20_000
+MAX_DEEPSEEK_QUERY_CHARS = 128
+DEEPSEEK_TIME_RANGE_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
 
 
 class ProviderError(RuntimeError):
@@ -54,7 +58,7 @@ class SearchResult:
     provider_rank: int = 0
     published_at: str = ""
     published_at_source: str = ""
-    authority: int = 0
+    authority: int | None = None
     site_name: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -75,7 +79,7 @@ class SearchResult:
         if self.published_at:
             data["published_at"] = self.published_at
             data["published_at_source"] = self.published_at_source or self.provider
-        if self.authority:
+        if self.authority is not None:
             data["authority"] = self.authority
         if self.site_name:
             data["site_name"] = self.site_name
@@ -106,6 +110,7 @@ class SearchProvider:
         language: str,
         time_range: str,
         need_content: bool,
+        intent: str = "",
     ) -> list[SearchResult]:
         raise NotImplementedError
 
@@ -192,20 +197,85 @@ def _published(value: object, source: str) -> tuple[str, str]:
     return normalized, source
 
 
+def _query_has_operator(query: str, operator: str) -> bool:
+    return re.search(rf"(?i)(?:^|\s){re.escape(operator)}:", query) is not None
+
+
+def _deepseek_language(language: str) -> str:
+    """把 BCP-47 值（如 zh-CN/en_US）归一为 DeepSeek lang: 接受的主语言代码。"""
+    value = (language or "").split(",")[0].strip()
+    if not value:
+        return ""
+    return value.replace("_", "-").split("-")[0].lower()
+
+
+def _deepseek_time_after(time_range: str, now: datetime | None = None) -> str:
+    days = DEEPSEEK_TIME_RANGE_DAYS.get((time_range or "").strip().lower())
+    if not days:
+        return ""
+    current = now or datetime.now(timezone.utc)
+    return (current - timedelta(days=days)).date().isoformat()
+
+
+def _deepseek_query(
+    query: str,
+    language: str,
+    time_range: str,
+    now: datetime | None = None,
+) -> str:
+    """把语言/时间范围映射为 DeepSeek 查询操作符，并保证总长不超过 128 字符。"""
+    base = (query or "").strip()
+    if not base:
+        return ""
+    suffixes: list[str] = []
+    lang = _deepseek_language(language)
+    if lang and not _query_has_operator(base, "lang"):
+        suffixes.append(f"lang:{lang}")
+    after = _deepseek_time_after(time_range, now)
+    if after and not _query_has_operator(base, "after") and not _query_has_operator(base, "before"):
+        suffixes.append(f"after:{after}")
+    if not suffixes:
+        return _clip(base, MAX_DEEPSEEK_QUERY_CHARS)
+    suffix = " ".join(suffixes)
+    room = MAX_DEEPSEEK_QUERY_CHARS - len(suffix) - 1
+    if room <= 0:
+        return _clip(base, MAX_DEEPSEEK_QUERY_CHARS)
+    return f"{_clip(base, room).rstrip()} {suffix}"
+
+
+def _authority_value(value: object) -> int | None:
+    """authority 合法范围 0-4；-1 或越界值表示未知，返回 None 交给本地域名规则回退。"""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        score = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if score < 0 or score > 4:
+        return None
+    return int(score)
+
+
 class DeepSeekProvider(SearchProvider):
     name = "deepseek"
     key_envs = ("SMART3W_DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY")
     base_url = DEEPSEEK_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content):
+    def search(self, query, parsed, count, language, time_range, need_content, intent=""):
         key = self.api_key()
         if not key:
             raise ProviderError("未配置 DeepSeek API key", code="MISSING_KEY", retryable=False)
+        search_query = _deepseek_query(query or parsed.cleaned, language, time_range)
+        if not search_query:
+            raise ProviderError("DeepSeek query 不能为空", code="INVALID_QUERY", retryable=False)
         body: dict[str, Any] = {
-            "query": query or parsed.cleaned,
+            "query": search_query,
             "count": max(1, min(50, count)),
             "need_content": bool(need_content),
         }
+        ori_question = _clip((intent or "").strip(), MAX_DEEPSEEK_QUERY_CHARS)
+        if ori_question:
+            body["ori_question"] = ori_question
         _, payload = _request_json(
             "POST",
             self.base_url,
@@ -218,13 +288,14 @@ class DeepSeekProvider(SearchProvider):
             if not url:
                 continue
             published_at, published_source = _published(item.get("date"), "deepseek")
+            snippet = _text(item.get("snippet"))
             summary = _text(item.get("summary"))
             content = _text(item.get("content"))
             rows.append(
                 SearchResult(
                     title=_text(item.get("title")) or url,
                     url=url,
-                    snippet=content or summary,
+                    snippet=snippet or summary or content,
                     summary=summary,
                     content=content,
                     score=_score(item.get("rerank_score")),
@@ -232,7 +303,7 @@ class DeepSeekProvider(SearchProvider):
                     provider_rank=index,
                     published_at=published_at,
                     published_at_source=published_source,
-                    authority=int(_score(item.get("authority"))),
+                    authority=_authority_value(item.get("authority")),
                     site_name=_text(item.get("site_name")),
                 )
             )
@@ -244,7 +315,7 @@ class TavilyProvider(SearchProvider):
     key_envs = ("SMART3W_TAVILY_API_KEY", "TAVILY_API_KEY")
     base_url = TAVILY_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content):
+    def search(self, query, parsed, count, language, time_range, need_content, intent=""):
         key = self.api_key()
         if not key:
             raise ProviderError("未配置 Tavily API key", code="MISSING_KEY", retryable=False)
@@ -294,7 +365,7 @@ class BraveProvider(SearchProvider):
     key_envs = ("SMART3W_BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY", "BRAVE_API_KEY")
     base_url = BRAVE_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content):
+    def search(self, query, parsed, count, language, time_range, need_content, intent=""):
         key = self.api_key()
         if not key:
             raise ProviderError("未配置 Brave Search API key", code="MISSING_KEY", retryable=False)
@@ -437,9 +508,18 @@ def search_external(
     language: str,
     time_range: str,
     need_content: bool,
+    intent: str = "",
 ) -> list[dict[str, Any]]:
     provider = PROVIDERS.get(name)
     if provider is None:
         raise ProviderError(f"未知 provider: {name}", code="UNKNOWN_PROVIDER", retryable=False)
-    rows = provider.search(query, parsed, count, language, time_range, need_content)
+    rows = provider.search(
+        query,
+        parsed,
+        count,
+        language,
+        time_range,
+        need_content,
+        intent=intent,
+    )
     return [row.to_dict() for row in rows]
