@@ -613,8 +613,11 @@ def run_interaction(
                 if context is not None and state_path is not None:
                     try:
                         _save_state(state_path, context.storage_state())
-                    except Exception:
-                        pass
+                        result["profile_saved"] = True
+                    except Exception as exc:  # noqa: BLE001 - 保存失败要如实上报，不能静默
+                        result["profile_saved"] = False
+                        result["profile_save_error"] = str(exc)
+                        result.setdefault("error_code", "PROFILE_SAVE_FAILED")
                 browser.close()
     except InteractionError:
         raise

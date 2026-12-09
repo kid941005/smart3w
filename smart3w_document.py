@@ -212,12 +212,33 @@ def _dimension_size(reference: str) -> tuple[int, int] | None:
     return max(first[0], last[0]), max(first[1], last[1])
 
 
-def _table_to_markdown(table: Any) -> str:
+def _table_to_markdown(table: Any, *, kind: str = "表格") -> str:
+    """把表格渲染成 Markdown，并对行列数/单元格数/文本字节数设硬上限。
+
+    DOCX/PPTX 表格此前不做任何预算，几百 KB 的文档可放大出数百 MB 文本，
+    因此在渲染阶段就按与 XLSX 相同的上限快速失败。
+    """
+    max_rows = _max_table_rows()
+    max_cols = _max_table_columns()
+    max_cells = _max_table_cells()
+    max_text = _max_document_text_bytes()
     rows: list[list[str]] = []
-    for row in table.rows:
+    cell_count = 0
+    text_bytes = 0
+    for row_index, row in enumerate(table.rows, 1):
+        if row_index > max_rows:
+            raise DocumentError(f"{kind}行数超过上限 {max_rows}，已拒绝解析")
         cells = []
-        for cell in row.cells:
+        for col_index, cell in enumerate(row.cells, 1):
+            if col_index > max_cols:
+                raise DocumentError(f"{kind}列数超过上限 {max_cols}，已拒绝解析")
             text = (cell.text or "").strip().replace("|", "\\|").replace("\n", "<br>")
+            cell_count += 1
+            text_bytes += len(text.encode("utf-8", errors="replace"))
+            if cell_count > max_cells:
+                raise DocumentError(f"{kind}单元格数超过上限 {max_cells}，已拒绝解析")
+            if text_bytes > max_text:
+                raise DocumentError(f"{kind}文本超过上限 {max_text} 字节，已拒绝解析")
             cells.append(text)
         if any(cells):
             rows.append(cells)
@@ -264,7 +285,7 @@ def _docx_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
                 blocks.append(text)
         elif tag == "tbl":
             tables += 1
-            markdown = _table_to_markdown(Table(child, document))
+            markdown = _table_to_markdown(Table(child, document), kind="DOCX 表格")
             if markdown:
                 blocks.append(markdown)
     return "\n\n".join(blocks), {"paragraphs": paragraphs, "tables": tables}
@@ -453,7 +474,7 @@ def _pptx_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
                 if text:
                     parts.append(text)
             if getattr(shape, "has_table", False):
-                markdown = _table_to_markdown(shape.table)
+                markdown = _table_to_markdown(shape.table, kind="PPTX 表格")
                 if markdown:
                     parts.append(markdown)
         if slide.has_notes_slide:

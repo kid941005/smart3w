@@ -842,6 +842,12 @@ def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
             )
         except ProviderError as exc:
             errors.append(f"{name}: {exc}")
+            # 鉴权失败（401/403）是配置问题，重试无意义，但不该中断整条 fallback 链
+            if getattr(exc, "status", None) in (401, 403):
+                skipped.append(
+                    {"provider": name, "reason": f"鉴权失败（HTTP {exc.status}），已跳过: {exc}"}
+                )
+                continue
             if not exc.retryable:
                 break
             continue
@@ -1017,12 +1023,8 @@ def collect_sitemap_entries(sitemap_url, max_urls=50, recursive=False):
     return entries[:max_urls], errors, bool(queue) or hit_limit, len(visited)
 
 
-def parse_sitemap(sitemap_url, max_urls=50, recursive=False):
-    """解析 Sitemap，返回格式化文本；支持 index/urlset 与可选递归展开。"""
-    entries, errors, truncated, _ = collect_sitemap_entries(
-        sitemap_url, max_urls, recursive=recursive
-    )
-
+def format_sitemap_text(entries, errors, truncated, max_urls):
+    """把 collect_sitemap_entries 的结果渲染为人类可读文本（CLI 与 MCP 共用）。"""
     lines = [f"✅ 共解析到 {len(entries)} 个URL", ""]
     for index, (lastmod, url_type, url) in enumerate(entries):
         prefix = "📋 " if url_type == "index" else "  "
@@ -1039,6 +1041,14 @@ def parse_sitemap(sitemap_url, max_urls=50, recursive=False):
             detail += f"; ... 共 {len(errors)} 个失败"
         lines.append(f"\n⚠️ 已跳过失败的子 sitemap: {detail}")
     return "\n".join(lines)
+
+
+def parse_sitemap(sitemap_url, max_urls=50, recursive=False):
+    """解析 Sitemap，返回格式化文本；支持 index/urlset 与可选递归展开。"""
+    entries, errors, truncated, _ = collect_sitemap_entries(
+        sitemap_url, max_urls, recursive=recursive
+    )
+    return format_sitemap_text(entries, errors, truncated, max_urls)
 
 
 def cmd_sitemap(sitemap_url, max_urls, recursive=False):

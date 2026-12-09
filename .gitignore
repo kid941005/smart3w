@@ -37,6 +37,9 @@ fetch_result.md
 # Browser interaction profiles (may contain login cookies)
 smart3w_profiles/
 
+# Audit reports (local only)
+.codex-review/
+
 # CodeGraph local index
 .codegraph/
 

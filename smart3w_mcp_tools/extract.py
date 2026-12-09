@@ -1,5 +1,6 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from smart3w_mcp_tools._server import srv
@@ -80,17 +81,30 @@ def smart3w_extract(
             "error_code": "INVALID_ARGUMENT",
         }
 
+    deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
+    budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
+    state = {"budget_exceeded": False}
+
     def _extract_one(url: str) -> dict:
+        if state["budget_exceeded"] or time.monotonic() >= deadline:
+            return {
+                "url": url,
+                "success": False,
+                "error": "请求预算已耗尽，未执行抽取",
+                "error_code": "FETCH_TIMEOUT",
+            }
         try:
+            left = max(1, int(deadline - time.monotonic()) or 1)
             raw = srv._run_fetch_file(
                 url,
                 "get",
                 False,
-                timeout,
+                min(timeout, left),
                 max_length=0,
                 start_index=0,
                 use_cache=True,
                 respect_robots=respect_robots,
+                deadline=deadline,
             )
         except srv.FetchError as exc:
             return {"url": url, "success": False, "error": str(exc), "error_code": exc.error_code}
@@ -102,6 +116,15 @@ def smart3w_extract(
                 "success": False,
                 "error": raw.get("error") or "抓取失败",
                 "error_code": raw.get("error_code", "FETCH_FAILED"),
+            }
+        html_size = len(raw.get("content", "").encode("utf-8", "ignore"))
+        if not budget.reserve(html_size):
+            state["budget_exceeded"] = True
+            return {
+                "url": url,
+                "success": False,
+                "error": "请求总输出超过预算，已停止剩余抽取",
+                "error_code": "BUDGET_EXHAUSTED",
             }
         if raw.get("format"):
             return {
@@ -151,6 +174,8 @@ def smart3w_extract(
     }
     if invalid:
         out["invalid"] = invalid
+    if state["budget_exceeded"]:
+        out["truncated_by_budget"] = True
     if succeeded == 0:
         out["error"] = "所有 URL 抽取失败"
         out["error_code"] = "EXTRACT_FAILED"

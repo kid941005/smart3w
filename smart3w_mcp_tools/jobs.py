@@ -17,9 +17,15 @@ def smart3w_job(job_id: str = "", cancel: bool = False) -> dict[str, object]:
     if not isinstance(cancel, bool):
         return {"success": False, "error": "cancel 必须是布尔值", "error_code": "INVALID_ARGUMENT"}
     job_id = job_id.strip()
+    # 租户隔离：只列出/操作属于当前 owner 的任务
+    owner = srv.current_owner()
     if not job_id:
         with srv.JOBS_LOCK:
-            jobs = sorted(srv.JOBS.values(), key=lambda item: item.get("created_at", 0), reverse=True)
+            jobs = sorted(
+                (item for item in srv.JOBS.values() if item.get("owner", srv.OWNER_LOCAL) == owner),
+                key=lambda item: item.get("created_at", 0),
+                reverse=True,
+            )
             summaries = []
             for job in jobs[:20]:
                 view = srv._job_view(job)
@@ -29,7 +35,8 @@ def smart3w_job(job_id: str = "", cancel: bool = False) -> dict[str, object]:
 
     with srv.JOBS_LOCK:
         job = srv.JOBS.get(job_id)
-        if job is None:
+        # 非本人任务按不存在处理，避免泄露 job 是否存在
+        if job is None or job.get("owner", srv.OWNER_LOCAL) != owner:
             return {
                 "success": False,
                 "job_id": job_id,

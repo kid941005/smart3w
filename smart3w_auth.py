@@ -1,0 +1,220 @@
+"""最小 Bearer 鉴权、调用者身份与请求级资源预算。
+
+设计目标（对应 P0-1 / P0-2）：
+
+- 公网部署（SMART3W_ALLOW_PUBLIC=1 或绑定非回环地址）必须配置
+  `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS`，否则启动直接失败，
+  避免无鉴权实例被暴露。
+- 每个 token 映射为稳定 owner id（sha256 前 12 位十六进制）。后台任务、
+  浏览器 profile 与限流都按 owner 隔离；本地/stdio 调用统一使用 `local`。
+- 鉴权在 ASGI 中间件完成，不依赖 MCP SDK 的 OAuth 设施；中间件同时设置
+  本轮 HTTP 请求的截止时间，工具层据此收紧子进程超时。
+"""
+
+from __future__ import annotations
+
+import contextvars
+import hashlib
+import hmac
+import json
+import os
+import threading
+import time
+from collections import deque
+from typing import Iterable
+
+OWNER_LOCAL = "local"
+MIN_TOKEN_LENGTH = 16
+DEFAULT_RATE_LIMIT = 600  # 每个 token 每分钟请求数
+HEALTH_PATH = "/healthz"
+
+_owner_var: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "smart3w_owner", default=OWNER_LOCAL
+)
+
+
+def token_owner(token: str) -> str:
+    """把 token 映射为不可逆的 owner id（不回显 token 本身）。"""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
+
+
+def current_owner() -> str:
+    """当前调用者 owner；stdio/本地无鉴权模式返回 `local`。"""
+    return _owner_var.get() or OWNER_LOCAL
+
+
+def set_owner(owner: str) -> contextvars.Token[str]:
+    return _owner_var.set(owner)
+
+
+def reset_owner(token: contextvars.Token[str]) -> None:
+    _owner_var.reset(token)
+
+
+def is_loopback_host(host: str) -> bool:
+    value = (host or "").strip().lower()
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    return value in {"127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1"}
+
+
+def read_auth_tokens(environ: dict[str, str] | None = None) -> list[str]:
+    """从环境变量读取 token 列表；空值忽略，保序去重。"""
+    env = os.environ if environ is None else environ
+    raw: list[str] = []
+    single = (env.get("SMART3W_AUTH_TOKEN") or "").strip()
+    if single:
+        raw.append(single)
+    multi = env.get("SMART3W_AUTH_TOKENS") or ""
+    for item in multi.split(","):
+        value = item.strip()
+        if value:
+            raw.append(value)
+    tokens: list[str] = []
+    for token in raw:
+        if token not in tokens:
+            tokens.append(token)
+    return tokens
+
+
+def validate_tokens(tokens: Iterable[str]) -> None:
+    for token in tokens:
+        if len(token) < MIN_TOKEN_LENGTH:
+            raise ValueError(
+                f"SMART3W_AUTH_TOKEN(S) 中有一个 token 长度不足 {MIN_TOKEN_LENGTH} 个字符；"
+                "请使用足够长的随机串（例如 `python -c \"import secrets;print(secrets.token_urlsafe(32))\"`）"
+            )
+
+
+def public_binding_requested(host: str, environ: dict[str, str] | None = None) -> bool:
+    env = os.environ if environ is None else environ
+    if (env.get("SMART3W_ALLOW_PUBLIC") or "").strip().lower() in {"1", "true", "yes", "on"}:
+        return True
+    return not is_loopback_host(host)
+
+
+def validate_binding(host: str, tokens: list[str], environ: dict[str, str] | None = None) -> None:
+    """公网绑定必须有 token；否则抛 RuntimeError 阻止启动（fail-closed）。"""
+    if public_binding_requested(host, environ) and not tokens:
+        raise RuntimeError(
+            "拒绝启动：SMART3W_HOST="
+            f"{host or '(空)'} 对外监听但没有配置鉴权。请设置 SMART3W_AUTH_TOKEN"
+            "（或 SMART3W_AUTH_TOKENS）后重启；仅本机使用请绑定 127.0.0.1。"
+        )
+
+
+class TokenRegistry:
+    """静态 token 表；比较使用常量时间，避免时序侧信道。"""
+
+    def __init__(self, tokens: Iterable[str]):
+        self._owners: dict[str, str] = {}
+        for token in tokens:
+            self._owners[token] = token_owner(token)
+
+    def __len__(self) -> int:
+        return len(self._owners)
+
+    def owner_for(self, token: str) -> str | None:
+        if not token:
+            return None
+        candidate = None
+        for known, owner in self._owners.items():
+            if hmac.compare_digest(known, token):
+                candidate = owner
+        return candidate
+
+
+class AuthRateLimiter:
+    """按 owner 的滑动窗口限流；线程安全，只在 HTTP 中间件里调用。"""
+
+    def __init__(self, limit_per_minute: int = DEFAULT_RATE_LIMIT, window: float = 60.0):
+        self.limit = max(1, limit_per_minute)
+        self.window = window
+        self._events: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, owner: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - self.window
+        with self._lock:
+            events = self._events.setdefault(owner, deque())
+            while events and events[0] < cutoff:
+                events.popleft()
+            if len(events) >= self.limit:
+                return False
+            events.append(now)
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events.clear()
+
+
+def _json_body(payload: dict[str, object]) -> tuple[bytes, list[tuple[bytes, bytes]]]:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = [
+        (b"content-type", b"application/json; charset=utf-8"),
+        (b"content-length", str(len(body)).encode("ascii")),
+        (b"cache-control", b"no-store"),
+    ]
+    return body, headers
+
+
+class BearerAuthMiddleware:
+    """校验 `Authorization: Bearer <token>`，并把 owner 写入 contextvar。
+
+    `/healthz` 不要求鉴权且只返回服务存活信息；其余路径一律 401/429。
+    非 HTTP scope（lifespan）直接透传。
+    """
+
+    def __init__(self, app, registry: TokenRegistry, limiter: AuthRateLimiter | None = None,
+                 health_path: str = HEALTH_PATH, version: str = ""):
+        self.app = app
+        self.registry = registry
+        self.limiter = limiter
+        self.health_path = health_path
+        self.version = version
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or "/"
+        if path.rstrip("/") == self.health_path:
+            body, headers = _json_body({"status": "ok", "version": self.version})
+            await send({"type": "http.response.start", "status": 200, "headers": headers})
+            await send({"type": "http.response.body", "body": body})
+            return
+
+        token = ""
+        for name, value in scope.get("headers") or []:
+            if name.lower() == b"authorization":
+                raw = value.decode("latin-1").strip()
+                if raw.lower().startswith("bearer "):
+                    token = raw[7:].strip()
+                break
+        owner = self.registry.owner_for(token)
+        if owner is None:
+            body, headers = _json_body(
+                {"error": "unauthorized", "error_code": "AUTH_REQUIRED",
+                 "message": "需要 Bearer token（SMART3W_AUTH_TOKEN）"},
+            )
+            headers.append((b"www-authenticate", b'Bearer realm="smart3w"'))
+            await send({"type": "http.response.start", "status": 401, "headers": headers})
+            await send({"type": "http.response.body", "body": body})
+            return
+        if self.limiter is not None and not self.limiter.allow(owner):
+            body, headers = _json_body(
+                {"error": "rate_limited", "error_code": "RATE_LIMITED",
+                 "message": "请求过于频繁，请稍后重试"},
+            )
+            headers.append((b"retry-after", b"60"))
+            await send({"type": "http.response.start", "status": 429, "headers": headers})
+            await send({"type": "http.response.body", "body": body})
+            return
+
+        ctx = _owner_var.set(owner)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _owner_var.reset(ctx)

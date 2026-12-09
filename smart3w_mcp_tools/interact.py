@@ -76,6 +76,11 @@ async def smart3w_interact(
     try:
         normalized_actions = srv.normalize_actions(actions or [])
         profile = srv.validate_profile(profile)
+        # 租户隔离：非本地 owner 的 profile 落盘名加 owner 前缀，避免跨用户读写同一登录态
+        display_profile = profile
+        owner = srv.current_owner()
+        if profile and owner != srv.OWNER_LOCAL:
+            profile = f"{owner}-{profile}"
         normalized_cookies = srv.normalize_cookies(cookies or [])
     except srv.InteractionError as exc:
         return {"success": False, "url": url, "error": str(exc), "error_code": exc.code}
@@ -99,5 +104,8 @@ async def smart3w_interact(
     except Exception as exc:
         return {"success": False, "url": url, "error": f"浏览器交互失败: {exc}", "error_code": "INTERACT_FAILED"}
         # run_interaction 正常返回视为成功；若内部已标记失败则保留其结论
+    # 对外展示用户传入的 profile 名，不暴露内部命名空间前缀
+    if profile and display_profile and "profile" in result:
+        result["profile"] = display_profile
     result.setdefault("success", True)
     return result

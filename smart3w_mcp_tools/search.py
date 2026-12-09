@@ -1,4 +1,5 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from smart3w_mcp_tools._server import srv
@@ -47,21 +48,24 @@ def _attach_search_content(
 
     succeeded = reused
     if fetch_jobs:
+        deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
         with ThreadPoolExecutor(max_workers=min(3, len(fetch_jobs))) as executor:
-            futures = {
-                executor.submit(
+            futures = {}
+            for index, row, url in fetch_jobs:
+                left = max(1, int(deadline - time.monotonic()) or 1)
+                future = executor.submit(
                     srv._run_fetch_file,
                     url,
                     "get",
                     True,
-                    20,
+                    min(20, left),
                     content_max_chars,
                     0,
                     use_cache=True,
                     respect_robots=True,
-                ): (index, row)
-                for index, row, url in fetch_jobs
-            }
+                    deadline=deadline,
+                )
+                futures[future] = (index, row)
             for future in as_completed(futures):
                 index, row = futures[future]
                 try:

@@ -11,7 +11,8 @@ def smart3w_sitemap(url: str, max_urls: int = 50, recursive: bool = False) -> di
         recursive: 是否递归展开 Sitemap Index（最多 2 层）
 
     Returns:
-        dict: {success, output}（output 为格式化文本）或 {success: False, error, error_code}
+        dict: {success, count, urls:[{url,type,lastmod?}], truncated, errors, output}
+        或 {success: False, error, error_code}。output 保留格式化文本以兼容旧调用者。
     """
     if not srv._is_int(max_urls) or max_urls < 1 or max_urls > 10000:
         return {"success": False, "error": "max_urls 必须是 1-10000 的整数", "error_code": "INVALID_ARGUMENT"}
@@ -22,9 +23,25 @@ def smart3w_sitemap(url: str, max_urls: int = 50, recursive: bool = False) -> di
     if url_error:
         return {"success": False, "error": url_error, "error_code": "INVALID_ARGUMENT"}
     try:
-        output = srv.parse_sitemap(url, max_urls, recursive=recursive)
+        entries, errors, truncated, _ = srv.collect_sitemap_entries(
+            url, max_urls, recursive=recursive
+        )
+        output = srv.format_sitemap_text(entries, errors, truncated, max_urls)
     except srv.SitemapError as exc:
         return {"success": False, "error": str(exc), "error_code": "SITEMAP_FAILED"}
     except Exception as exc:
         return {"success": False, "error": f"解析失败: {exc}", "error_code": "SITEMAP_FAILED"}
-    return {"success": True, "output": output.strip()}
+    urls = []
+    for lastmod, url_type, entry_url in entries:
+        item = {"url": entry_url, "type": url_type}
+        if lastmod:
+            item["lastmod"] = lastmod
+        urls.append(item)
+    return {
+        "success": True,
+        "count": len(urls),
+        "urls": urls,
+        "truncated": truncated,
+        "errors": errors,
+        "output": output.strip(),
+    }

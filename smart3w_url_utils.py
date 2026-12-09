@@ -314,10 +314,14 @@ def ssrf_blocked(url: str) -> str | None:
             if allowed and host_is_allowed(host, allowed):
                 return None
             # 代理模式下不能把本地 DNS 失败当成公网目标放行：代理可能自行解析
-            # 到内网地址，形成 SSRF 绕过。仅直连模式才交给抓取层报错。
+            # 到内网地址，形成 SSRF 绕过。
             if proxy_configured() and not host_bypasses_proxy(host):
                 return "目标域名本地解析失败，代理模式下拒绝放行"
-            return None
+            # 直连模式同样默认拒绝（fail-closed）：解析失败可能被后续连接流程
+            # 用不同的解析结果利用。显式设置 SMART3W_ALLOW_UNRESOLVED=1 才放行。
+            if env_flag("SMART3W_ALLOW_UNRESOLVED", False):
+                return None
+            return "目标域名本地解析失败，已拒绝放行（可设置 SMART3W_ALLOW_UNRESOLVED=1 放行）"
         blocked = [ip for ip in ips if is_private_ip(ip)]
         if blocked:
             return f"目标主机解析到内网/保留地址，已拦截: {', '.join(blocked)}"

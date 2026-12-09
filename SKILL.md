@@ -1,7 +1,7 @@
 ---
 name: smart3w
 description: 智能网页抓取路由 + SearXNG 搜索，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持 SearXNG / DeepSeek / Tavily / Brave 多 provider、查询操作符（site/lang/after/before/短语/排除词）、统一重排、去重与来源多样性、多实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
-version: 2.12.0
+version: 2.13.0
 license: MIT
 ---
 
@@ -174,7 +174,7 @@ cargo build --release --locked
 | `smart3w_extract` | 按 CSS / XPath schema 结构化抽取字段 |
 | `smart3w_job` | 查询或取消后台 crawl 任务 |
 | `smart3w_interact` | 真实浏览器交互：点击 / 填写 / 登录 / 翻页，支持 Cookie 与持久化 profile |
-| `smart3w_sitemap` | Sitemap / Sitemap Index 解析（可选 `recursive` 递归展开） |
+| `smart3w_sitemap` | Sitemap / Sitemap Index 解析（可选 `recursive` 递归展开）；返回 `urls`（含 `url`/`type`/`lastmod`）、`count`、`truncated`、`errors` 与兼容的 `output` 文本 |
 | `smart3w_doctor` | 运行依赖与环境自检（含 Rust 加速后端状态） |
 
 > `smart3w_search` / `smart3w_sitemap` 直接调用 `smart3w_core.py`；
@@ -305,7 +305,15 @@ cargo build --release --locked
 | `SMART3W_PROFILE_DIR` | `~/.smart3w/profiles` | 浏览器登录态 profile 存放目录 |
 | `SMART3W_BROWSER_HEADLESS` | `1` | 浏览器是否无头运行 |
 | `SMART3W_BROWSER_NO_SANDBOX` | `0` | 是否给 Chrome 加 `--no-sandbox`；root 容器自动启用。默认镜像为非 root；若容器内核限制 Chrome 沙箱导致交互失败，可设为 `1`（降低隔离） |
-| `SMART3W_HOST` | `0.0.0.0` | MCP HTTP 监听地址 |
+| `SMART3W_HOST` | `127.0.0.1` | MCP HTTP 监听地址；绑定非回环地址时必须配置 `SMART3W_AUTH_TOKEN`，否则拒绝启动 |
+| `SMART3W_AUTH_TOKEN` | 空 | 静态 Bearer token（至少 16 字符）；公网监听必填，每 token 每分钟默认限流 600 次 |
+| `SMART3W_AUTH_TOKENS` | 空 | 多个 token（逗号分隔），每个 token 对应独立 owner；任务与浏览器 profile 按 owner 隔离 |
+| `SMART3W_AUTH_RATE_LIMIT` | `600` | 每 token 每分钟请求数上限 |
+| `SMART3W_ALLOW_PUBLIC` | `0` | 设为 `1` 时即使绑定回环地址也强制要求 token |
+| `SMART3W_REQUEST_BUDGET_SECONDS` | `110` | 单次 MCP 请求总时长预算（秒） |
+| `SMART3W_MAX_CONCURRENT_FETCHES` | `8` | 进程内并发抓取上限 |
+| `SMART3W_MAX_FETCH_OUTPUT_BYTES` | `8388608` | 抓取结果字节预算；crawl/extract 超预算返回 `truncated_by_budget` |
+| `SMART3W_ALLOW_UNRESOLVED` | `0` | 设为 `1` 允许本地 DNS 解析失败的域名放行（默认拒绝） |
 | `SMART3W_PORT` | `50826` | MCP HTTP 服务端口 |
 | `SMART3W_TIMEOUT` | `30` | MCP 层默认请求超时（秒），也是 `fetch` / `crawl` / `extract` 默认单请求超时 |
 | `SMART3W_MAX_FETCH_SECONDS` | `110` | 单次抓取子进程整体墙钟上限（秒） |

@@ -7,6 +7,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from smart3w_mcp_tools._server import srv
 
 
+def _payload_bytes(result: dict) -> int:
+    """估算抓取结果正文的字节数，用于请求级总输出预算。"""
+    content = result.get("content")
+    return len(content.encode("utf-8", "ignore")) if isinstance(content, str) else 0
+
+
 def _crawl_site(
     seed_url: str,
     mode: str,
@@ -37,6 +43,8 @@ def _crawl_site(
     truncated = False
     deadline = time.monotonic() + srv.MAX_CRAWL_SECONDS
     deadline_exceeded = False
+    budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
+    budget_exceeded = False
     while queue and len(results) < max_pages:
         if _cancelled():
             break
@@ -77,6 +85,9 @@ def _crawl_site(
             results.append(srv.apply_window(item, 0, max_length))
             continue
         html = raw.get("content", "")
+        if not budget.reserve(_payload_bytes(raw)):
+            budget_exceeded = True
+            break
         content = html
         if compress and not raw.get("format"):
             if _cancelled():
@@ -117,11 +128,13 @@ def _crawl_site(
         "unique": len(results),
         "succeeded": succeeded,
         "failed": len(results) - succeeded,
-        "truncated": bool(queue) or truncated or deadline_exceeded,
+        "truncated": bool(queue) or truncated or deadline_exceeded or budget_exceeded,
         "results": results,
     }
     if deadline_exceeded:
         out["deadline_exceeded"] = True
+    if budget_exceeded:
+        out["truncated_by_budget"] = True
     if _cancelled():
         out["cancelled"] = True
     if invalid:
@@ -254,6 +267,7 @@ def smart3w_crawl(
                     job["status"] = "failed"
                     job["error"] = f"后台任务启动失败: {exc}"
                     job["finished_at"] = time.time()
+                    srv._persist_jobs_locked()
                 return {
                     "success": False,
                     "job_id": job["job_id"],
@@ -327,19 +341,34 @@ def smart3w_crawl(
             "error_code": "INVALID_ARGUMENT",
         }
 
+    deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
+    budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
+    state = {"budget_exceeded": False}
+
     def _crawl_one(url: str) -> dict:
+        if state["budget_exceeded"] or time.monotonic() >= deadline:
+            return {
+                "success": False,
+                "url": url,
+                "mode": mode,
+                "error": "请求预算已耗尽，未执行抓取",
+                "error_code": "FETCH_TIMEOUT",
+            }
         result: dict = {}
+        page_cap = max_length if max_length > 0 else srv.MAX_FETCH_OUTPUT_BYTES
         for attempt in range(3):
             try:
+                left = max(1, int(deadline - time.monotonic()) or 1)
                 result = srv._run_fetch_file(
                     url,
                     mode,
                     compress,
-                    timeout,
-                    max_length=0,
+                    min(timeout, left),
+                    max_length=page_cap,
                     start_index=0,
                     use_cache=True,
                     respect_robots=respect_robots,
+                    deadline=deadline,
                 )
             except Exception as exc:  # 单个 URL 的意外错误不应中断整批
                 result = {
@@ -352,6 +381,15 @@ def smart3w_crawl(
             if result.get("success") or not srv.is_rate_limited(result.get("error", "")):
                 break
             time.sleep(1 + attempt)
+        if result.get("success") and not budget.reserve(_payload_bytes(result)):
+            state["budget_exceeded"] = True
+            return {
+                "success": False,
+                "url": url,
+                "mode": mode,
+                "error": "请求总输出超过预算，已停止剩余抓取",
+                "error_code": "BUDGET_EXHAUSTED",
+            }
         return result
 
     results_by_index: dict[int, dict] = {}
@@ -379,6 +417,8 @@ def smart3w_crawl(
         "failed": len(results) - succeeded,
         "results": results,
     }
+    if state["budget_exceeded"]:
+        out["truncated_by_budget"] = True
     if succeeded == 0:
         out["error"] = "所有 URL 抓取失败"
         out["error_code"] = "CRAWL_FAILED"

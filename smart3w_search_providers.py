@@ -135,7 +135,7 @@ def _request_json(
     """请求固定 provider endpoint，流式读取并限制响应大小。"""
     chunks: list[bytes] = []
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=True, trust_env=True) as client:
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=True) as client:
             with client.stream(method, url, headers=headers, params=params, json=json_body) as response:
                 status = response.status_code
                 if status < 200 or status >= 300:

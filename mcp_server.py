@@ -17,8 +17,20 @@ import uuid
 from pathlib import Path
 from typing import Any, cast
 
+import uvicorn
 from mcp.server import MCPServer
 
+from smart3w_auth import (
+    OWNER_LOCAL,
+    AuthRateLimiter,
+    BearerAuthMiddleware,
+    TokenRegistry,
+    current_owner,
+    read_auth_tokens,
+    validate_binding,
+    validate_tokens,
+)
+from smart3w_budget import ByteBudget, request_deadline  # noqa: F401 - ByteBudget 供 smart3w_mcp_tools 经 srv 使用
 from smart3w_content import filter_content
 from smart3w_core import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
     DEFAULT_INSTANCE,
@@ -26,6 +38,7 @@ from smart3w_core import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动�
     SEARCH_TIME_RANGES,
     SitemapError,
     collect_sitemap_entries,
+    format_sitemap_text,
     parse_sitemap,
     search_web,
 )
@@ -127,8 +140,13 @@ def _env_int(name: str, default: int) -> int:
 
 DEFAULT_TIMEOUT = max(1, _env_int("SMART3W_TIMEOUT", 30))
 DEFAULT_PORT = min(65535, max(1, _env_int("SMART3W_PORT", 50826)))
-DEFAULT_HOST = (os.environ.get("SMART3W_HOST") or "0.0.0.0").strip() or "0.0.0.0"
+DEFAULT_HOST = (os.environ.get("SMART3W_HOST") or "127.0.0.1").strip() or "127.0.0.1"
 MAX_CACHE_CONTENT_BYTES = 2_000_000
+# 单次 MCP 请求的墙钟预算：crawl/extract/search(read_top) 共用，避免拖过客户端超时
+MAX_REQUEST_BUDGET_SECONDS = max(10, _env_int("SMART3W_REQUEST_BUDGET_SECONDS", 110))
+# 全进程同时运行的抓取子进程上限，防止多租户并发把机器打满
+MAX_CONCURRENT_FETCHES = max(1, _env_int("SMART3W_MAX_CONCURRENT_FETCHES", 8))
+FETCH_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_FETCHES)
 # 单次抓取的墙钟上限：即使 smart 模式内部按策略放大，也不能超过 MCP 客户端超时
 MAX_FETCH_SECONDS = max(10, _env_int("SMART3W_MAX_FETCH_SECONDS", 110))
 # 递归 crawl 的整体墙钟预算，避免宽站/慢站把一次 MCP 调用拖到客户端超时
@@ -201,13 +219,21 @@ def _optional_bool_error(value: object, name: str) -> str | None:
     return None
 
 
-def _fetch_subprocess_timeout(timeout: int, mode: str) -> int:
-    """计算 fetch.sh 子进程超时，覆盖每个策略的尝试次数与 smart 降级链路总时长。"""
+def _fetch_subprocess_timeout(timeout: int, mode: str, deadline: float | None = None) -> int:
+    """计算 fetch.sh 子进程超时，覆盖每个策略的尝试次数与 smart 降级链路总时长。
+
+    `deadline` 为整请求截止时间；剩余时间不足时返回 0，由调用方快速失败。
+    """
     strategies = _STRATEGY_COUNT.get(mode, 1)
     # 每次尝试按 timeout 计（curl --max-time / scrapling timeout），另加建连与进程开销；
     # 乘以尝试次数与策略数后，再留固定余量；最后收口到整体墙钟上限。
-    budget = (timeout + 15) * FETCH_RETRY * strategies + 15
-    return max(10, min(MAX_FETCH_SECONDS, budget))
+    budget: float = float((timeout + 15) * FETCH_RETRY * strategies + 15)
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return 0
+        budget = min(budget, left)
+    return max(1, min(MAX_FETCH_SECONDS, int(budget)))
 
 
 def _terminate_process_tree(proc: subprocess.Popen) -> None:
@@ -315,6 +341,24 @@ def _read_stream_capped(handle) -> str:
     return text
 
 
+def _fetch_process_env(respect_robots: bool | None = None) -> dict[str, str]:
+    """构造 fetch.sh 子进程环境：注入解释器/实例配置，但绝不传递鉴权 token。"""
+    env = {
+        **os.environ,
+        "SEARXNG_INSTANCE": SEARXNG_INSTANCE,
+        # 让 fetch.sh 使用当前 Python 解释器，避免 Windows/venv 下找不到 python3
+        "SMART3W_PYTHON": sys.executable,
+        "PYTHONIOENCODING": "utf-8",
+    }
+    # 让 Python HTTP 抓取器在每个 redirect hop 上检查 robots.txt
+    if respect_robots is not None:
+        env["SMART3W_RESPECT_ROBOTS"] = "1" if respect_robots else "0"
+    # 鉴权 token 只属于 MCP 服务本身，不下发给 fetch.sh/curl/浏览器子进程
+    env.pop("SMART3W_AUTH_TOKEN", None)
+    env.pop("SMART3W_AUTH_TOKENS", None)
+    return env
+
+
 def _run_fetch(
     args: list[str],
     timeout: int = DEFAULT_TIMEOUT,
@@ -335,16 +379,7 @@ def _run_fetch(
     if cancel_event is not None and cancel_event.is_set():
         raise FetchCancelledError("抓取已取消")
 
-    env = {
-        **os.environ,
-        "SEARXNG_INSTANCE": SEARXNG_INSTANCE,
-        # 让 fetch.sh 使用当前 Python 解释器，避免 Windows/venv 下找不到 python3
-        "SMART3W_PYTHON": sys.executable,
-        "PYTHONIOENCODING": "utf-8",
-    }
-    # 让 Python HTTP 抓取器在每个 redirect hop 上检查 robots.txt
-    if respect_robots is not None:
-        env["SMART3W_RESPECT_ROBOTS"] = "1" if respect_robots else "0"
+    env = _fetch_process_env(respect_robots)
 
     command = [_resolve_bash(), str(FETCH_SH), *args]
 
@@ -431,6 +466,7 @@ def _do_fetch_file(
     respect_robots: bool = False,
     cancel_event: threading.Event | None = None,
     accept_html: bool = False,
+    deadline: float | None = None,
 ) -> dict:
     """真正调用 fetch.sh 抓取一个 URL，返回包含完整正文的结构化结果。"""
     if cancel_event is not None and cancel_event.is_set():
@@ -455,10 +491,13 @@ def _do_fetch_file(
         run_kwargs: dict[str, Any] = {"respect_robots": respect_robots}
         if cancel_event is not None:
             run_kwargs["cancel_event"] = cancel_event
+        subprocess_timeout = _fetch_subprocess_timeout(timeout, mode, deadline)
+        if subprocess_timeout <= 0:
+            raise FetchTimeoutError(f"抓取超时（>{timeout}s）")
         try:
             log = _run_fetch(
                 args,
-                _fetch_subprocess_timeout(timeout, mode),
+                subprocess_timeout,
                 **run_kwargs,
             )
         except FetchTimeoutError as exc:
@@ -560,6 +599,7 @@ def _run_fetch_file(
     max_tokens: int = 0,
     cancel_event: threading.Event | None = None,
     accept_html: bool | None = None,
+    deadline: float | None = None,
 ) -> dict:
     """抓取一个 URL：检查 robots.txt、按域名限速、查缓存，最后返回窗口切片结果。
 
@@ -568,6 +608,12 @@ def _run_fetch_file(
     """
     if cancel_event is not None and cancel_event.is_set():
         raise FetchCancelledError("抓取已取消")
+    if deadline is None:
+        deadline = request_deadline(MAX_REQUEST_BUDGET_SECONDS)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise FetchTimeoutError("请求预算已耗尽，抓取已停止")
+    timeout = max(1, min(timeout, int(left) or 1))
     if respect_robots is None:
         respect_robots = DEFAULT_RESPECT_ROBOTS
     if accept_html is None:
@@ -608,12 +654,16 @@ def _run_fetch_file(
         RATE_LIMITER.wait(url)
         if cancel_event is not None and cancel_event.is_set():
             raise FetchCancelledError("抓取已取消")
+        acquired = FETCH_SEMAPHORE.acquire(timeout=min(30.0, max(0.1, deadline - time.monotonic())))
+        if not acquired:
+            raise FetchTimeoutError("抓取并发已满，请稍后重试")
         try:
             result = _do_fetch_file(
                 url, mode, compress, timeout,
                 respect_robots=respect_robots,
                 cancel_event=cancel_event,
                 accept_html=accept_html,
+                deadline=deadline,
             )
         except FetchCancelledError:
             raise
@@ -625,6 +675,8 @@ def _run_fetch_file(
                 "error": str(exc),
                 "error_code": exc.error_code,
             }
+        finally:
+            FETCH_SEMAPHORE.release()
 
         # 单条目过大时不进缓存，避免 64 条大页面把内存撑爆
         if result.get("success") and len(str(result.get("content") or "")) <= MAX_CACHE_CONTENT_BYTES:
@@ -651,7 +703,8 @@ def _compress_html_text(html: str) -> str | None:
         if compress_html(in_path, out_path):
             return Path(out_path).read_text(encoding="utf-8", errors="replace")
         return None
-    except Exception:
+    except Exception as exc:
+        logging.getLogger("smart3w").warning("HTML 压缩失败，已回退原始内容: %s", exc)
         return None
     finally:
         if in_path:
@@ -710,6 +763,7 @@ def _job_view(job: dict, *, persist: bool = False) -> dict:
     """返回可序列化的任务快照，不暴露内部锁/线程对象。"""
     return {
         "job_id": job["job_id"],
+        "owner": job.get("owner", OWNER_LOCAL),
         "status": job["status"],
         "created_at": job["created_at"],
         "started_at": job.get("started_at"),
@@ -771,6 +825,7 @@ def _load_jobs() -> None:
             "started_at": item.get("started_at"),
             "finished_at": item.get("finished_at"),
             "cancel_requested": bool(item.get("cancel_requested")),
+            "owner": item.get("owner") or OWNER_LOCAL,
             "result": item.get("result"),
             "error": item.get("error"),
             "cancel_event": threading.Event(),
@@ -787,10 +842,11 @@ def _load_jobs() -> None:
         _persist_jobs_locked()
 
 
-def _new_job() -> dict[str, Any]:
-    """创建并登记一个后台任务。"""
+def _new_job(owner: str | None = None) -> dict[str, Any]:
+    """创建并登记一个后台任务；owner 用于租户隔离。"""
     job: dict[str, Any] = {
         "job_id": uuid.uuid4().hex,
+        "owner": owner or current_owner(),
         "status": "queued",
         "created_at": time.time(),
         "cancel_requested": False,
@@ -845,8 +901,7 @@ def _run_job(job: dict, target, *args, **kwargs) -> None:
             _persist_jobs_locked()
 
 
-_load_jobs()
-
+# 注意：任务状态在 main() 启动时加载（_load_jobs），避免 import 阶段产生文件副作用。
 
 # ---------------------------------------------------------------------------
 # MCP Tools
@@ -890,6 +945,14 @@ for _tool in (
 # ---------------------------------------------------------------------------
 
 
+def _auth_registry(host: str) -> TokenRegistry:
+    """读取并校验鉴权配置；公网绑定缺 token 时抛 RuntimeError 阻止启动。"""
+    tokens = read_auth_tokens()
+    validate_tokens(tokens)
+    validate_binding(host, tokens)
+    return TokenRegistry(tokens)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="smart3w-mcp", description="Smart3W MCP Server")
     transport = (os.getenv("MCP_TRANSPORT") or "streamable-http").strip().lower()
@@ -904,12 +967,30 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(f"无效的 MCP_TRANSPORT: {args.transport}（可选 stdio/streamable-http）")
     path = (os.getenv("MCP_PATH") or "/mcp").strip() or "/mcp"
     _log_startup(args.transport, DEFAULT_HOST, DEFAULT_PORT, path)
+    _load_jobs()
     if args.transport == "streamable-http":
-        mcp.run(
-            transport="streamable-http",
+        registry = _auth_registry(DEFAULT_HOST)
+        if len(registry):
+            logging.getLogger("smart3w").info(
+                "鉴权已启用：token 数=%d，绑定=%s", len(registry), DEFAULT_HOST
+            )
+        else:
+            logging.getLogger("smart3w").warning(
+                "未配置 SMART3W_AUTH_TOKEN：仅允许本地回环访问（%s）", DEFAULT_HOST
+            )
+        rate_limit = max(1, _env_int("SMART3W_AUTH_RATE_LIMIT", 600))
+        app = mcp.streamable_http_app(streamable_http_path=path, host=DEFAULT_HOST)
+        wrapped = BearerAuthMiddleware(
+            app,
+            registry,
+            AuthRateLimiter(rate_limit),
+            version=__version__,
+        )
+        uvicorn.run(
+            wrapped,
             host=DEFAULT_HOST,
             port=DEFAULT_PORT,
-            streamable_http_path=path,
+            log_level=(os.getenv("SMART3W_LOG_LEVEL") or "info").strip().lower(),
         )
     else:
         mcp.run(transport="stdio")

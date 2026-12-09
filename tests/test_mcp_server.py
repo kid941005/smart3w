@@ -33,19 +33,35 @@ def test_server_uses_mcpserver_api():
     assert isinstance(mcp_server.mcp, MCPServer)
 
 
-def test_main_passes_streamable_http_options(monkeypatch):
+def test_main_starts_uvicorn_with_auth_middleware(monkeypatch):
     captured = {}
-    monkeypatch.setattr(mcp_server.mcp, "run", lambda **kwargs: captured.update(kwargs))
+    app = object()
+
+    def fake_app(**kwargs):
+        captured["app_kwargs"] = kwargs
+        return app
+
+    def fake_run(application, **kwargs):
+        captured["app"] = application
+        captured.update(kwargs)
+
+    monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", fake_app)
+    monkeypatch.setattr(mcp_server.uvicorn, "run", fake_run)
     monkeypatch.setenv("MCP_PATH", "/custom-mcp")
+    monkeypatch.setenv("SMART3W_LOG_LEVEL", "info")
+    monkeypatch.delenv("SMART3W_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("SMART3W_AUTH_TOKENS", raising=False)
 
     mcp_server.main(["--transport", "streamable-http"])
 
-    assert captured == {
-        "transport": "streamable-http",
-        "host": mcp_server.DEFAULT_HOST,
-        "port": mcp_server.DEFAULT_PORT,
+    assert captured["app_kwargs"] == {
         "streamable_http_path": "/custom-mcp",
+        "host": mcp_server.DEFAULT_HOST,
     }
+    assert isinstance(captured["app"], mcp_server.BearerAuthMiddleware)
+    assert captured["host"] == mcp_server.DEFAULT_HOST
+    assert captured["port"] == mcp_server.DEFAULT_PORT
+    assert captured["log_level"] == "info"
 
 
 def test_main_uses_stdio_without_http_options(monkeypatch):
@@ -197,18 +213,30 @@ def test_search_does_not_cache_failures(monkeypatch):
     assert len(calls) == 2
 
 
-def test_sitemap_uses_core_and_reports_errors(monkeypatch):
+def test_sitemap_returns_structured_urls_and_text(monkeypatch):
     calls = []
 
-    def fake_sitemap(url, max_urls, recursive=False):
+    def fake_collect(url, max_urls=50, recursive=False):
         calls.append((url, max_urls, recursive))
-        return "OK"
+        return [
+            ("2026-01-01", "page", "https://example.com/a"),
+            ("", "page", "https://example.com/b"),
+        ], ["https://example.com/bad: timeout"], True, 2
 
-    monkeypatch.setattr(mcp_server, "parse_sitemap", fake_sitemap)
+    monkeypatch.setattr(mcp_server, "collect_sitemap_entries", fake_collect)
     result = mcp_server.smart3w_sitemap("https://example.com/sitemap.xml", 5, recursive=True)
 
-    assert result == {"success": True, "output": "OK"}
     assert calls == [("https://example.com/sitemap.xml", 5, True)]
+    assert result["success"] is True
+    assert result["count"] == 2
+    assert result["truncated"] is True
+    assert result["errors"] == ["https://example.com/bad: timeout"]
+    assert result["urls"] == [
+        {"url": "https://example.com/a", "type": "page", "lastmod": "2026-01-01"},
+        {"url": "https://example.com/b", "type": "page"},
+    ]
+    assert "共解析到 2 个URL" in result["output"]
+    assert "已达到限制" in result["output"]
 
 
 def test_read_effective_url_missing_or_empty(tmp_path):
@@ -839,8 +867,11 @@ def test_main_rejects_invalid_transport_env(monkeypatch):
 
 def test_main_defaults_empty_path_to_mcp(monkeypatch):
     captured = {}
-    monkeypatch.setattr(mcp_server.mcp, "run", lambda **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(mcp_server.uvicorn, "run", lambda app, **kwargs: None)
     monkeypatch.setenv("MCP_PATH", "")
+    monkeypatch.delenv("SMART3W_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("SMART3W_AUTH_TOKENS", raising=False)
     mcp_server.main(["--transport", "streamable-http"])
     assert captured["streamable_http_path"] == "/mcp"
 

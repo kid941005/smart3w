@@ -39,6 +39,10 @@ DASH_SEPARATOR=0
 [[ "$MAX_DOWNLOAD_BYTES" =~ ^[1-9][0-9]*$ ]] || MAX_DOWNLOAD_BYTES=52428800
 [[ "$MAX_REDIRECTS" =~ ^[0-9]+$ ]] || MAX_REDIRECTS=10
 
+# 临时目录：整个脚本共用一个私有目录，EXIT 时统一清理，避免异常退出遗留临时文件
+SMART3W_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/smart3w.XXXXXX" 2>/dev/null || mktemp -d)"
+trap 'rm -rf "$SMART3W_TMP_DIR"' EXIT
+
 # 解析参数
 REMOTE_ARGS=()
 while [[ $# -gt 0 ]]; do
@@ -108,7 +112,20 @@ _ok() {
 
 # 创建唯一临时文件
 _make_temp() {
-    mktemp "${TMPDIR:-/tmp}/smart3w_XXXXXX.html"
+    mktemp "${SMART3W_TMP_DIR}/smart3w_XXXXXX.html"
+}
+
+# 渲染策略失败时把子进程 stderr 的尾部带回日志，避免 Chrome/Playwright 报错被静默吞掉
+_show_render_error() {
+    local label="$1"
+    local errlog="$2"
+    if [[ ! -s "$errlog" ]]; then
+        _warn "$label 失败（子进程无 stderr 输出）"
+        return
+    fi
+    local tail
+    tail=$(tail -n 3 "$errlog" | tr '\n' ' ')
+    _warn "$label 失败: $tail"
 }
 
 # 检查文件是否有效（非空且可读）
@@ -282,11 +299,14 @@ _fetch_by_scrapling() {
     [[ -n "$PROXY_URL" ]] && cmd+=(--proxy "$PROXY_URL")
     [[ -n "$EFFECTIVE_URL_FILE" ]] && rm -f "$EFFECTIVE_URL_FILE"
 
+    local errlog=""
+    errlog=$(_make_temp) || errlog=""
     while [[ $attempt -le $MAX_ATTEMPTS ]]; do
         [[ $attempt -gt 1 ]] && _info "  第 $attempt/$MAX_ATTEMPTS 次尝试..."
 
-        if _run_with_timeout "$TIMEOUT_SCRAPLING" "${cmd[@]}" 2>/dev/null && \
+        if _run_with_timeout "$TIMEOUT_SCRAPLING" "${cmd[@]}" 2>"${errlog:-/dev/null}" && \
            _is_valid_file "$output"; then
+            rm -f "$errlog"
             local eff_rc=0
             _verify_effective_url || eff_rc=$?
             if [[ $eff_rc -ne 0 ]]; then
@@ -303,6 +323,8 @@ _fetch_by_scrapling() {
         [[ $attempt -le $MAX_ATTEMPTS ]] && sleep 1
     done
 
+    _show_render_error "scrapling HTTP" "$errlog"
+    rm -f "$errlog"
     return 1
 }
 
@@ -321,11 +343,14 @@ _fetch_by_stealthy() {
     [[ -n "$PROXY_URL" ]] && cmd+=(--proxy "$PROXY_URL")
     [[ -n "$EFFECTIVE_URL_FILE" ]] && rm -f "$EFFECTIVE_URL_FILE"
 
+    local errlog=""
+    errlog=$(_make_temp) || errlog=""
     while [[ $attempt -le $MAX_ATTEMPTS ]]; do
         [[ $attempt -gt 1 ]] && _info "  第 $attempt/$MAX_ATTEMPTS 次尝试..."
 
-        if _run_with_timeout "$TIMEOUT_STEALTHY" "${cmd[@]}" 2>/dev/null && \
+        if _run_with_timeout "$TIMEOUT_STEALTHY" "${cmd[@]}" 2>"${errlog:-/dev/null}" && \
            _is_valid_file "$output"; then
+            rm -f "$errlog"
             local eff_rc=0
             _verify_effective_url || eff_rc=$?
             if [[ $eff_rc -ne 0 ]]; then
@@ -342,6 +367,8 @@ _fetch_by_stealthy() {
         [[ $attempt -le $MAX_ATTEMPTS ]] && sleep 2
     done
 
+    _show_render_error "scrapling stealthy" "$errlog"
+    rm -f "$errlog"
     return 1
 }
 
