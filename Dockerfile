@@ -76,6 +76,7 @@ COPY smart3w_mcp_tools/ ./smart3w_mcp_tools/
 COPY --from=rustbuild /build/rust/target/release/smart3w-rs /usr/local/bin/smart3w-rs
 
 RUN chmod +x scripts/fetch.sh && pip install --no-cache-dir --no-deps . \
+    && python -c "import mcp_server" \
     && mkdir -p /data/profiles /data/jobs \
     && chown -R smart3w:smart3w /app /data/profiles /data/jobs
 

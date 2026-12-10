@@ -49,6 +49,11 @@ jobs:
           with zipfile.ZipFile(wheel[0]) as zf:
               names = zf.namelist()
               assert "scripts/healthcheck.py" in names, "healthcheck.py missing from wheel"
+              import tomllib
+              pyproject = tomllib.loads(open("pyproject.toml", encoding="utf-8").read())
+              declared = pyproject["tool"]["setuptools"]["py-modules"]
+              for mod in declared:
+                  assert f"{mod}.py" in names, f"{mod}.py missing from wheel"
           print("distribution contents OK")
           PY
 
