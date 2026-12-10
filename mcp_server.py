@@ -26,8 +26,8 @@ from smart3w_auth import (
     BearerAuthMiddleware,
     TokenRegistry,
     current_owner,
+    is_loopback_host,
     read_auth_tokens,
-    validate_binding,
     validate_tokens,
 )
 from smart3w_budget import ByteBudget, request_deadline  # noqa: F401 - ByteBudget 供 smart3w_mcp_tools 经 srv 使用
@@ -945,11 +945,10 @@ for _tool in (
 # ---------------------------------------------------------------------------
 
 
-def _auth_registry(host: str) -> TokenRegistry:
-    """读取并校验鉴权配置；公网绑定缺 token 时抛 RuntimeError 阻止启动。"""
+def _auth_registry() -> TokenRegistry:
+    """读取并校验鉴权配置；未配置 token 时鉴权关闭（记录告警）。"""
     tokens = read_auth_tokens()
     validate_tokens(tokens)
-    validate_binding(host, tokens)
     return TokenRegistry(tokens)
 
 
@@ -969,14 +968,20 @@ def main(argv: list[str] | None = None) -> None:
     _log_startup(args.transport, DEFAULT_HOST, DEFAULT_PORT, path)
     _load_jobs()
     if args.transport == "streamable-http":
-        registry = _auth_registry(DEFAULT_HOST)
+        registry = _auth_registry()
         if len(registry):
             logging.getLogger("smart3w").info(
                 "鉴权已启用：token 数=%d，绑定=%s", len(registry), DEFAULT_HOST
             )
-        else:
+        elif not is_loopback_host(DEFAULT_HOST):
             logging.getLogger("smart3w").warning(
-                "未配置 SMART3W_AUTH_TOKEN：仅允许本地回环访问（%s）", DEFAULT_HOST
+                "未配置 SMART3W_AUTH_TOKEN，但监听 %s：服务对网络开放且无鉴权，"
+                "建议设置 token 或改为绑定 127.0.0.1",
+                DEFAULT_HOST,
+            )
+        else:
+            logging.getLogger("smart3w").info(
+                "未配置 SMART3W_AUTH_TOKEN：鉴权关闭（绑定 %s）", DEFAULT_HOST
             )
         rate_limit = max(1, _env_int("SMART3W_AUTH_RATE_LIMIT", 600))
         app = mcp.streamable_http_app(streamable_http_path=path, host=DEFAULT_HOST)

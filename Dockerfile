@@ -83,8 +83,8 @@ RUN chmod +x scripts/fetch.sh && pip install --no-cache-dir --no-deps . \
 # Runtime
 # --------------------------------------------------------------------------
 ENV SEARXNG_INSTANCE=https://searxng.example.com:59826
-# 容器内必须监听 0.0.0.0 才能被宿主机访问；因此启动时必须提供 SMART3W_AUTH_TOKEN，
-# 否则服务会 fail-closed 拒绝启动（见 README「鉴权」）。
+# 容器内监听 0.0.0.0 才能被宿主机访问。默认无鉴权；如需鉴权请设置 SMART3W_AUTH_TOKEN，
+# 并把请求头带上 Authorization: Bearer <token>（见 README「鉴权」）。
 ENV SMART3W_HOST=0.0.0.0
 ENV SMART3W_PORT=50826
 ENV SMART3W_TIMEOUT=30

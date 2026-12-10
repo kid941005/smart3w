@@ -30,8 +30,8 @@ services:
       # host 网络下实际监听端口，同时用于健康检查
       SMART3W_PORT: ${SMART3W_PORT:-50826}
       SMART3W_TIMEOUT: ${SMART3W_TIMEOUT:-30}
-      # 鉴权：监听非回环地址时必须提供 token，否则服务拒绝启动（至少 16 个字符）
-      SMART3W_AUTH_TOKEN: ${SMART3W_AUTH_TOKEN:?请设置 SMART3W_AUTH_TOKEN（MCP 鉴权 token，至少 16 个字符）}
+      # 鉴权（可选）：不设置时服务无鉴权；设置后请求需带 Authorization: Bearer <token>（至少 16 个字符）
+      SMART3W_AUTH_TOKEN: ${SMART3W_AUTH_TOKEN:-}
       # 可选：多个 token（逗号分隔），每个 token 对应独立 owner，任务与浏览器 profile 相互隔离
       SMART3W_AUTH_TOKENS: ${SMART3W_AUTH_TOKENS:-}
       SMART3W_AUTH_RATE_LIMIT: ${SMART3W_AUTH_RATE_LIMIT:-600}

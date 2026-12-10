@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.13.0-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.13.1-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -125,7 +125,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.13.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.13.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -379,10 +379,9 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `SMART3W_HOST` | `127.0.0.1` | MCP HTTP 监听地址（仅 streamable-http 生效）。默认仅本机；绑定 `0.0.0.0` 等非回环地址时必须配置鉴权 token |
-| `SMART3W_AUTH_TOKEN` | 空 | 静态 Bearer token；监听非回环地址时必填，缺失则服务拒绝启动。长度至少 16 字符 |
+| `SMART3W_AUTH_TOKEN` | 空 | 可选：静态 Bearer token。设置后所有 MCP 请求需带 `Authorization: Bearer <token>`；未设置时服务不鉴权。长度至少 16 字符 |
 | `SMART3W_AUTH_TOKENS` | 空 | 多个 Bearer token（逗号分隔）；每个 token 映射为独立 owner，后台任务与浏览器 profile 相互隔离 |
-| `SMART3W_AUTH_RATE_LIMIT` | `600` | 每个 token 每分钟请求数上限；超限返回 HTTP 429 与 `Retry-After` |
-| `SMART3W_ALLOW_PUBLIC` | `0` | 设为 `1` 时即使绑定回环地址也要求 token（用于反代终止 TLS 的部署） |
+| `SMART3W_AUTH_RATE_LIMIT` | `600` | 启用 token 后每个 token 每分钟请求数上限；超限返回 HTTP 429 与 `Retry-After` |
 | `SMART3W_PYTHON` | 空（使用 `python3`） | `fetch.sh` 调用的 Python 解释器；MCP 服务会自动传入当前解释器 |
 | `SMART3W_CHROME` | 空（自动探测） | `fetch` / `stealthy` 使用的 Chrome 可执行文件路径 |
 | `SMART3W_CHROME_PATH` | 空（自动探测） | `smart3w_interact` 使用的 Chrome 路径；未设置时自动探测 |
@@ -483,7 +482,7 @@ sudo chown -R 10001:10001 ./smart3w_profiles ./smart3w_data
 | 场景 | 配置 | 访问地址 |
 | --- | --- | --- |
 | 默认，仅本机/反向代理访问 | `SMART3W_HOST=127.0.0.1`、`SMART3W_PORT=50826` | `http://127.0.0.1:50826/mcp` |
-| 允许其他主机访问（必须配置 token） | `SMART3W_HOST=0.0.0.0`、`SMART3W_AUTH_TOKEN=<至少16字符>`、`SMART3W_PORT=50826` | `http://<宿主机IP>:50826/mcp` |
+| 允许其他主机访问 | `SMART3W_HOST=0.0.0.0`、`SMART3W_PORT=50826`（建议同时设置 `SMART3W_AUTH_TOKEN`） | `http://<宿主机IP>:50826/mcp` |
 | 仅本机且自定义端口 | `SMART3W_HOST=127.0.0.1`、`SMART3W_PORT=50999` | `http://127.0.0.1:50999/mcp` |
 
 可直接在命令前覆盖，或写入同目录 `.env`（compose 会自动读取）：
@@ -512,10 +511,9 @@ SMART3W_IMAGE_TAG=v2.11.2 docker compose pull
 SMART3W_IMAGE_TAG=v2.11.2 docker compose up -d
 ```
 
-> **安全说明**：MCP 服务默认只监听 `127.0.0.1:50826`，并内置静态 Bearer 鉴权：绑定非回环地址
-> （或设置 `SMART3W_ALLOW_PUBLIC=1`）却未配置 `SMART3W_AUTH_TOKEN` 时，服务会 fail-closed 拒绝启动。
-> **升级提示**：从 2.12.x 升级到 2.13.x 时，若原本直接以 `SMART3W_HOST=0.0.0.0` 启动且没有 token，
-> 需要补上 `SMART3W_AUTH_TOKEN`，否则容器会启动失败。公网部署仍建议在前面加反向代理做账号/配额管理。
+> **安全说明**：MCP 服务默认只监听 `127.0.0.1:50826`。鉴权是可选的：设置 `SMART3W_AUTH_TOKEN` 后
+> 所有请求需带 Bearer token；未设置时服务不鉴权，若同时监听非回环地址，启动会打印一条告警。
+> 公网部署建议启用 token，或在前置反向代理上做账号与限流。
 > MCP 工具层默认开启 SSRF 防护：抓取目标解析到内网/保留地址时会被拦截
 > （`SMART3W_ALLOW_PRIVATE_IPS=1` 可关闭，仅限内网可信环境）；设置 `SMART3W_ALLOWED_HOSTS` 后还会限制可访问主机。
 > `SMART3W_TRUST_PROXY_DNS=1` 会把主机名解析交给代理，属于安全边界转移：代理必须限制可访问的出口目标，
@@ -538,11 +536,12 @@ SMART3W_IMAGE_TAG=v2.11.2 docker compose up -d
 
 ### 公网部署：反向代理 + API Key
 
-MCP 服务内置静态 Bearer 鉴权与按 token 限流，公网部署可直接启用；更严格的环境仍建议只暴露反向代理，
-由代理做账号体系、WAF 与配额管理。服务在 host 网络下直接监听宿主机 `SMART3W_PORT`（默认 50826）；
-若代理与应用同机，建议保持默认 `SMART3W_HOST=127.0.0.1` 仅绑定回环，避免绕过代理直连。
+鉴权为可选能力：不设置 `SMART3W_AUTH_TOKEN` 时服务直接开放，设置后启用内置 Bearer 校验与按 token 限流。
+公网部署建议启用 token，或只暴露反向代理，由代理做账号体系、WAF 与配额管理。
+服务在 host 网络下直接监听宿主机 `SMART3W_PORT`（默认 50826）；若代理与应用同机，建议绑定 `127.0.0.1`，
+避免绕过代理直连。
 
-客户端需在请求头带上 token：
+启用 token 后，客户端需在请求头带上：
 
 ```
 Authorization: Bearer <SMART3W_AUTH_TOKEN>
@@ -639,7 +638,7 @@ smart3w/
 ├── rust/                   # Rust sidecar 源码（HTML→Markdown / PDF / XLSX / CSV）
 ├── .github/workflows/      # CI（lint + 测试 + 打包）与 Docker 发布
 ├── eval/search_queries.json # 40 条搜索质量评估集
-├── tests/                  # 单元测试（pytest，335 例）
+├── tests/                  # 单元测试（pytest，332 例）
 └── scripts/
     ├── fetch.sh            # 统一入口脚本（搜索 / 抓取 / Sitemap）
     ├── document_extract.py # 文档解析 CLI（PDF / Office → Markdown）
@@ -699,6 +698,12 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.13.1
+
+- **鉴权改为可选**：不设置 `SMART3W_AUTH_TOKEN` 时服务不鉴权、直接开放（便于内网/自用部署），设置后仍启用 Bearer 校验与按 token 限流；移除了 2.13.0 的 fail-closed 启动限制与 `SMART3W_ALLOW_PUBLIC` 开关。
+- 监听非回环地址且未配置 token 时，启动仅打印一条告警，不再拒绝启动；`docker compose` 中 `SMART3W_AUTH_TOKEN` 改为可选。
+- 未启用 token 时，后台任务与 profile 归属统一为 `local`（不做多租户隔离）。
 
 ### 2.13.0
 

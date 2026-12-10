@@ -86,23 +86,6 @@ def validate_tokens(tokens: Iterable[str]) -> None:
             )
 
 
-def public_binding_requested(host: str, environ: dict[str, str] | None = None) -> bool:
-    env = os.environ if environ is None else environ
-    if (env.get("SMART3W_ALLOW_PUBLIC") or "").strip().lower() in {"1", "true", "yes", "on"}:
-        return True
-    return not is_loopback_host(host)
-
-
-def validate_binding(host: str, tokens: list[str], environ: dict[str, str] | None = None) -> None:
-    """公网绑定必须有 token；否则抛 RuntimeError 阻止启动（fail-closed）。"""
-    if public_binding_requested(host, environ) and not tokens:
-        raise RuntimeError(
-            "拒绝启动：SMART3W_HOST="
-            f"{host or '(空)'} 对外监听但没有配置鉴权。请设置 SMART3W_AUTH_TOKEN"
-            "（或 SMART3W_AUTH_TOKENS）后重启；仅本机使用请绑定 127.0.0.1。"
-        )
-
-
 class TokenRegistry:
     """静态 token 表；比较使用常量时间，避免时序侧信道。"""
 
@@ -193,6 +176,14 @@ class BearerAuthMiddleware:
                 if raw.lower().startswith("bearer "):
                     token = raw[7:].strip()
                 break
+        if not len(self.registry):
+            ctx = _owner_var.set(OWNER_LOCAL)
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                _owner_var.reset(ctx)
+            return
+
         owner = self.registry.owner_for(token)
         if owner is None:
             body, headers = _json_body(

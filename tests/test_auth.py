@@ -54,20 +54,27 @@ def test_validate_tokens_rejects_short_token():
         auth.validate_tokens(["short"])
 
 
-def test_validate_binding_allows_loopback_without_token():
-    auth.validate_binding("127.0.0.1", [], {})
+def test_is_loopback_host_detection():
+    assert auth.is_loopback_host("127.0.0.1") is True
+    assert auth.is_loopback_host("localhost") is True
+    assert auth.is_loopback_host("0.0.0.0") is False
+    assert auth.is_loopback_host("192.168.1.2") is False
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.2", "example.com"])
-def test_validate_binding_rejects_public_bind_without_token(host):
-    with pytest.raises(RuntimeError):
-        auth.validate_binding(host, [], {})
+def test_middleware_without_tokens_serves_anonymous_requests():
+    seen = {}
 
+    async def app(scope, receive, send):
+        seen["owner"] = auth.current_owner()
+        await _ok_app(scope, receive, send)
 
-def test_validate_binding_allow_public_env_requires_token_even_on_loopback():
-    with pytest.raises(RuntimeError):
-        auth.validate_binding("127.0.0.1", [], {"SMART3W_ALLOW_PUBLIC": "1"})
-    auth.validate_binding("0.0.0.0", [GOOD_TOKEN], {})
+    wrapped = auth.BearerAuthMiddleware(
+        app, auth.TokenRegistry([]), auth.AuthRateLimiter(limit_per_minute=1), version="1.2.3"
+    )
+    client = _client(wrapped)
+    assert client.get("/mcp").status_code == 200
+    assert seen["owner"] == auth.OWNER_LOCAL
+    assert client.get("/healthz").json() == {"status": "ok", "version": "1.2.3"}
 
 
 def test_token_registry_maps_owner_and_rejects_unknown():
