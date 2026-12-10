@@ -112,7 +112,7 @@ def _attach_search_content(
 def smart3w_search(
     query: str,
     count: int = 10,
-    language: str = "zh-CN",
+    language: str = "",
     time_range: str = "",
     categories: str = "",
     safesearch: int = 0,
@@ -262,13 +262,15 @@ def smart3w_search(
         intent,
         want_content,
     )
-    cached = srv.SEARCH_CACHE.get(cache_key)
-    if cached is not None:
-        data = {**cached, "cached": True}
+    cached_entry = srv.SEARCH_CACHE.get_with_age(cache_key)
+    if cached_entry is not None:
+        cached, age = cached_entry
+        data = {**cached, "cached": True, "cache_age_seconds": round(age, 1)}
         return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data
 
         # 直接调用核心模块：不再经过 fetch.sh / 子进程，减少一次进程与 JSON 往返
     try:
+        deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
         data = srv.search_web(
             query,
             count,
@@ -282,6 +284,7 @@ def smart3w_search(
             fallback=fallback,
             intent=intent,
             need_content=want_content,
+            deadline=deadline,
         )
     except Exception as exc:
         return {
@@ -302,5 +305,10 @@ def smart3w_search(
             "error_code": "SEARCH_FAILED",
         }
     if data.get("success"):
-        srv.SEARCH_CACHE.put(cache_key, data)
+        ttl = (
+            srv.SEARCH_CACHE_RECENT_TTL
+            if time_range in ("day", "week")
+            else srv.SEARCH_CACHE_TTL
+        )
+        srv.SEARCH_CACHE.put(cache_key, data, ttl=ttl)
     return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data

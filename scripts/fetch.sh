@@ -482,14 +482,33 @@ PY
     fi
 
     if [[ $check_search -eq 1 ]]; then
-        local -a curl_args=(-fsS --max-time 10)
-        case "${SMART3W_SSL_VERIFY:-1}" in
-            0|false|no|off) curl_args+=("-k") ;;
-        esac
-        if curl "${curl_args[@]}" "$SEARXNG_INSTANCE/search?q=smart3w&format=json" >/dev/null 2>&1; then
-            _ok "SEARXNG_INSTANCE 可连通"
+        # 用 Python 拉一次真实搜索，顺带报告搜索引擎降级（CAPTCHA/限流）原因
+        local search_json
+        search_json=$("$PYTHON_BIN" - "$SEARXNG_INSTANCE" <<'PY'
+import json, os, ssl, sys, urllib.parse, urllib.request
+
+instance = sys.argv[1].rstrip("/")
+query = urllib.parse.urlencode({"q": "smart3w", "format": "json"})
+context = ssl.create_default_context()
+if os.environ.get("SMART3W_SSL_VERIFY", "1").strip().lower() in ("0", "false", "no", "off"):
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+try:
+    with urllib.request.urlopen(f"{instance}/search?{query}", timeout=10, context=context) as resp:
+        data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8"))
+except Exception as exc:
+    print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+    raise SystemExit(0)
+engines = [item for item in (data.get("unresponsive_engines") or [])
+           if isinstance(item, (list, tuple)) and item]
+print(json.dumps({"ok": True, "results": len(data.get("results") or []),
+                  "unresponsive": engines}, ensure_ascii=False))
+PY
+)
+        if [[ "$search_json" == *'"ok": true'* ]]; then
+            _ok "SEARXNG_INSTANCE 可连通（$search_json）"
         else
-            _err "SEARXNG_INSTANCE 不可连通"
+            _err "SEARXNG_INSTANCE 不可连通（$search_json）"
             failed=1
         fi
     fi
@@ -899,7 +918,7 @@ do_search() {
     if (( $# >= 2 )); then shift 2; else shift $#; fi
 
     if [[ -z "$query" ]]; then
-        echo "用法: $0 search <关键词> [数量] [--language zh-CN] [--time-range day|week|month|year] [--categories general,news] [--safesearch 0|1|2] [--engines google,bing]" >&2
+        echo "用法: $0 search <关键词> [数量] [--language zh-CN|en-US] [--time-range day|week|month|year] [--categories general,news] [--safesearch 0|1|2] [--engines google,bing]" >&2
         exit 1
     fi
 
@@ -1003,7 +1022,7 @@ case "$ACTION" in
         echo ""
         echo "用法:"
         echo "  $0 search <关键词> [数量]        SearXNG 搜索"
-        echo "         [--language zh-CN] [--time-range day|week|month|year]"
+        echo "         [--language zh-CN|en-US] [--time-range day|week|month|year]"
         echo "         [--categories general,news] [--safesearch 0|1|2] [--engines google,bing]"
         echo "  $0 get <URL> [输出文件]          轻量 HTTP（Python httpx，失败回退 curl）"
         echo "  $0 fetch <URL> [输出文件]        仅使用 scrapling HTTP/渲染型抓取"

@@ -52,6 +52,24 @@ def test_ttl_cache_expiry(monkeypatch):
     assert cache.get("a") is None
 
 
+def test_ttl_cache_per_key_ttl_overrides_default(monkeypatch):
+    state = {"now": 0.0}
+    monkeypatch.setattr(time, "monotonic", lambda: state["now"])
+    cache = TTLCache(ttl=1000, max_size=4)
+    cache.put("short", 1, ttl=1)
+    cache.put("long", 2)
+    state["now"] = 2.0
+    assert cache.get("short") is None
+    assert cache.get("long") == 2
+
+
+def test_ttl_cache_per_key_zero_skips_entry(monkeypatch):
+    monkeypatch.setattr(time, "monotonic", lambda: 0.0)
+    cache = TTLCache(ttl=1000)
+    cache.put("a", 1, ttl=0)
+    assert cache.get("a") is None
+
+
 def test_ttl_cache_lru_eviction(monkeypatch):
     state = {"now": 0.0}
     monkeypatch.setattr(time, "monotonic", lambda: state["now"])

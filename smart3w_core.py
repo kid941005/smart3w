@@ -40,6 +40,7 @@ SITEMAP_MAX_DEPTH = 2
 SITEMAP_MAX_FETCHES = 100
 SITEMAP_TOTAL_TIMEOUT = 120
 SEARXNG_MAX_PAGES = 10
+# 判断“是否可能还有下一页”时假设的最小页大小；SMART3W_SEARXNG_PAGE_SIZE 可覆盖
 SEARXNG_PAGE_SIZE = 10
 SEARCH_TOTAL_TIMEOUT = 120
 MAX_SEARCH_BYTES = 10 * 1024 * 1024
@@ -93,13 +94,17 @@ class _SearchRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open_search(req):
+def _open_search(req, timeout=SEARCH_TIMEOUT):
     """用带 URL 形状校验的 opener 打开 SearXNG 请求（不做私网拦截）。"""
     opener = urllib.request.build_opener(
         _SearchRedirectHandler(),
         urllib.request.HTTPSHandler(context=_ssl_context()),
     )
-    return opener.open(req, timeout=SEARCH_TIMEOUT)
+    try:
+        requested = float(timeout)
+    except (TypeError, ValueError):
+        requested = float(SEARCH_TIMEOUT)
+    return opener.open(req, timeout=max(1.0, min(float(SEARCH_TIMEOUT), requested)))
 
 
 def _img_markdown(node, attrs=IMAGE_ATTRS):
@@ -513,8 +518,8 @@ def _as_list(value):
 
 
 def _fetch_search(instance, query, count, language, time_range, categories, safesearch,
-                  engines, pageno=1):
-    """请求单个 SearXNG 实例，返回原始 JSON。"""
+                  engines, pageno=1, timeout=SEARCH_TIMEOUT):
+    """请求单个 SearXNG 实例，返回原始 JSON。timeout 受单请求上限约束。"""
     shape_error = url_shape_error(instance, max_length=8192)
     if shape_error:
         raise ValueError(f"实例地址无效: {shape_error}")
@@ -525,8 +530,8 @@ def _fetch_search(instance, query, count, language, time_range, categories, safe
         params["time_range"] = time_range
     if categories:
         params["categories"] = categories
-    if safesearch:
-        params["safesearch"] = str(safesearch)
+    # 显式发送 0，避免不同实例的默认 safesearch 配置改变结果
+    params["safesearch"] = str(safesearch)
     if engines:
         params["engines"] = engines
     if pageno > 1:
@@ -536,7 +541,7 @@ def _fetch_search(instance, query, count, language, time_range, categories, safe
         url,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
     )
-    with _open_search(req) as resp:
+    with _open_search(req, timeout=timeout) as resp:
         try:
             body = resp.read(MAX_SEARCH_BYTES + 1)
         except TypeError:  # 兼容只支持无参 read 的假响应/旧实现
@@ -544,6 +549,40 @@ def _fetch_search(instance, query, count, language, time_range, categories, safe
         if len(body) > MAX_SEARCH_BYTES:
             raise ValueError(f"搜索响应超过大小上限 {MAX_SEARCH_BYTES} 字节")
         return json.loads(body.decode("utf-8"))
+
+
+def _search_page_size_hint():
+    """SMART3W_SEARXNG_PAGE_SIZE：0/未设置表示按首屏实际条数自适应翻页。"""
+    raw = os.environ.get("SMART3W_SEARXNG_PAGE_SIZE", "").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 0
+
+
+def _unresponsive_engines(payload):
+    """把 SearXNG 的 unresponsive_engines 归一化为 [[engine, reason], ...] 并去重。"""
+    entries: list[list[str]] = []
+    raw = payload.get("unresponsive_engines") if isinstance(payload, dict) else None
+    if not isinstance(raw, list):
+        return entries
+    for item in raw:
+        if isinstance(item, (list, tuple)) and item:
+            engine = str(item[0]).strip()
+            reason = str(item[1]).strip() if len(item) > 1 and item[1] else ""
+            pair = [engine, reason]
+        elif isinstance(item, str):
+            pair = [item.strip(), ""]
+        else:
+            continue
+        if pair[0] and pair not in entries:
+            entries.append(pair)
+    return entries
+
+
+def _describe_unresponsive(entries):
+    """把不可用引擎列表压成一行原因，用于错误与日志。"""
+    return "; ".join(f"{engine}: {reason}" if reason else engine for engine, reason in entries)
 
 
 def _as_engine_list(value):
@@ -647,8 +686,8 @@ def _merge_results(merged, results, provider=""):
     return added
 
 
-def _search_searxng(query, count=10, instance=None, language="zh-CN", time_range="",
-                   categories="", safesearch=0, engines=""):
+def _search_searxng(query, count=10, instance=None, language="", time_range="",
+                   categories="", safesearch=0, engines="", deadline=None):
     """SearXNG 搜索；多实例 fallback + 结果去重 + 自动翻页，返回结构化 dict。"""
     query = (query or "").strip() if isinstance(query, str) else ""
     out = {"success": False, "query": query, "results": [], "result_count": 0}
@@ -676,15 +715,20 @@ def _search_searxng(query, count=10, instance=None, language="zh-CN", time_range
     merged: dict[str, dict] = {}
     used_instance = None
     first_data = None
-    deadline = time.monotonic() + SEARCH_TOTAL_TIMEOUT
+    unresponsive: list[list[str]] = []
+    budget_deadline = time.monotonic() + SEARCH_TOTAL_TIMEOUT
+    if isinstance(deadline, (int, float)) and not isinstance(deadline, bool):
+        budget_deadline = min(budget_deadline, float(deadline))
     for inst in _search_instances(instance):
-        if time.monotonic() >= deadline:
+        remaining = budget_deadline - time.monotonic()
+        if remaining <= 0:
             errors.append("搜索总超时")
             break
         try:
             payload = _fetch_search(
                 inst, query, count, language, time_range, categories, safesearch, engines,
                 pageno=1,
+                timeout=min(SEARCH_TIMEOUT, remaining),
             )
         except Exception as exc:
             errors.append(f"{inst}: {exc}")
@@ -692,16 +736,38 @@ def _search_searxng(query, count=10, instance=None, language="zh-CN", time_range
         if not isinstance(payload, dict):
             errors.append(f"{inst}: 返回了非对象 JSON")
             continue
-        used_instance = inst
-        first_data = payload
-        _merge_results(merged, payload.get("results"))
-        break  # 第一个成功的实例即采用；备用实例仅在主实例失败时兜底
+        page_unresponsive = _unresponsive_engines(payload)
+        for entry in page_unresponsive:
+            if entry not in unresponsive:
+                unresponsive.append(entry)
+        added = _merge_results(merged, payload.get("results"))
+        if added:
+            used_instance = inst
+            first_data = payload
+            break
+        # 空结果不再直接采用：继续尝试备用实例，并保留引擎故障原因
+        if first_data is None:
+            first_data = payload
+        if page_unresponsive:
+            errors.append(
+                f"{inst}: 0 条结果（引擎不可用: {_describe_unresponsive(page_unresponsive)}）"
+            )
+        else:
+            errors.append(f"{inst}: 0 条结果")
 
-    if used_instance is None or first_data is None:
+    if used_instance is None:
         out["error"] = "; ".join(errors) or "无可用 SearXNG 实例"
+        if unresponsive:
+            out["unresponsive_engines"] = unresponsive
+            out["error_code"] = "SEARCH_ENGINES_UNAVAILABLE"
+        out["log"] = out["error"]
         return out
 
-    # 单页通常只返回 10 条左右；只有首屏满页时才继续翻页，避免对短结果集做无谓请求
+    if not isinstance(first_data, dict):
+        first_data = {}
+
+    # 翻页策略：优先 number_of_results；没有时按“首页条数 < 目标数量”判断，
+    # 不再假设实例每页固定 10 条（SMART3W_SEARXNG_PAGE_SIZE 可覆盖）。
     page = 1
     first_results = first_data.get("results")
     first_page_size = len(first_results) if isinstance(first_results, list) else 0
@@ -711,28 +777,45 @@ def _search_searxng(query, count=10, instance=None, language="zh-CN", time_range
             reported_total = int(reported_total)
         except ValueError:
             reported_total = None
-    # 有 total 时以 total 为准；没有时退回“首屏满页”判断，兼容不同 SearXNG 页大小
-    should_paginate = (
-        isinstance(reported_total, int) and reported_total > len(merged)
-    ) or first_page_size >= SEARXNG_PAGE_SIZE
+    # 首页不足一页（低于页大小假设）通常说明结果已到末尾，避免每次短结果都空翻一页；
+    # 有 number_of_results 时以它为准，实例页大小更小可用 env 显式覆盖。
+    page_hint = _search_page_size_hint()
+    page_size = page_hint or SEARXNG_PAGE_SIZE
+    should_paginate = len(merged) < count and first_page_size >= page_size
+    if isinstance(reported_total, int):
+        should_paginate = len(merged) < count and reported_total > len(merged)
     while (
         should_paginate
         and len(merged) < count
         and page < SEARXNG_MAX_PAGES
-        and time.monotonic() < deadline
+        and time.monotonic() < budget_deadline
     ):
+        remaining = budget_deadline - time.monotonic()
+        if remaining <= 0:
+            errors.append("搜索总超时")
+            break
         page += 1
         try:
             payload = _fetch_search(
                 used_instance, query, count, language, time_range, categories,
                 safesearch, engines, pageno=page,
+                timeout=min(SEARCH_TIMEOUT, remaining),
             )
         except Exception as exc:
             errors.append(f"{used_instance} page {page}: {exc}")
             break
         if not isinstance(payload, dict):
             break
+        page_unresponsive = _unresponsive_engines(payload)
+        for entry in page_unresponsive:
+            if entry not in unresponsive:
+                unresponsive.append(entry)
         if _merge_results(merged, payload.get("results")) == 0:
+            if page_unresponsive:
+                errors.append(
+                    f"{used_instance} page {page}: 0 条结果"
+                    f"（引擎不可用: {_describe_unresponsive(page_unresponsive)}）"
+                )
             break
 
     results = list(merged.values())[:count]
@@ -750,18 +833,20 @@ def _search_searxng(query, count=10, instance=None, language="zh-CN", time_range
         "results": results,
         "result_count": len(results),
     })
-    # 透传 SearXNG 扩展元数据（仅在存在时附加，避免空字段噪音）
+    # 透传 SearXNG 扩展元数据与引擎故障信息（仅在存在时附加，避免空字段噪音）
     for key in ("answers", "corrections", "suggestions", "infoboxes"):
         if first_data.get(key):
             out[key] = first_data[key]
+    if unresponsive:
+        out["unresponsive_engines"] = unresponsive
     if errors:
         out["log"] = "; ".join(errors)
     return out
 
 
-def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
+def search_web(query, count=10, instance=None, language="", time_range="",
                categories="", safesearch=0, engines="", provider="", fallback="",
-               intent="", need_content=False):
+               intent="", need_content=False, deadline=None):
     """统一搜索入口：provider 链 + 查询操作符 + 统一契约 + 轻量重排。
 
     provider 为空时读取 SMART3W_SEARCH_PROVIDER（默认 searxng）；传 auto 时
@@ -815,6 +900,8 @@ def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
     tried: list[str] = []
     used_provider: str | None = None
     first_searxng: dict | None = None
+    searxng_unresponsive: list = []
+    searxng_error_code: str = ""
     external_count = min(50, max(count, count * 2))
 
     for name in chain:
@@ -822,7 +909,10 @@ def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
             tried.append("searxng")
             data = _search_searxng(
                 query, count, instance, language, time_range, categories, safesearch, engines,
+                deadline=deadline,
             )
+            if isinstance(data.get("unresponsive_engines"), list) and data["unresponsive_engines"]:
+                searxng_unresponsive = data["unresponsive_engines"]
             if data.get("success"):
                 first_searxng = data
                 _merge_results(merged, data.get("results"), "searxng")
@@ -832,6 +922,8 @@ def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
                 errors.append("searxng: 无结果")
                 continue
             errors.append(f"searxng: {data.get('error') or '搜索失败'}")
+            if data.get("error_code"):
+                searxng_error_code = str(data["error_code"])
             continue
 
         tried.append(name)
@@ -861,6 +953,10 @@ def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
     out["providers_tried"] = tried
     if not used_provider:
         out["error"] = "; ".join(errors) or "所有搜索 provider 均失败"
+        if searxng_unresponsive:
+            out["unresponsive_engines"] = searxng_unresponsive
+        if searxng_error_code:
+            out["error_code"] = searxng_error_code
         out["log"] = out["error"]
         return out
 
@@ -896,12 +992,14 @@ def search_web(query, count=10, instance=None, language="zh-CN", time_range="",
         for key in ("answers", "corrections", "suggestions", "infoboxes"):
             if first_searxng.get(key):
                 out[key] = first_searxng[key]
+    if searxng_unresponsive:
+        out["unresponsive_engines"] = searxng_unresponsive
     if errors:
         out["log"] = "; ".join(errors)
     return out
 
 
-def cmd_search(query, count, instance, language="zh-CN", time_range="", categories="",
+def cmd_search(query, count, instance, language="", time_range="", categories="",
                safesearch=0, engines=""):
     """CLI 入口：搜索并输出纯 JSON；返回是否成功，供 CLI 设置退出码。"""
     result = search_web(

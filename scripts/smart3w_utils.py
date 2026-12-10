@@ -40,7 +40,7 @@ def main(argv=None):
     p_search.add_argument("query")
     p_search.add_argument("count", type=int, nargs="?", default=10)
     p_search.add_argument("instance", nargs="?", default=None)
-    p_search.add_argument("--language", default="zh-CN", help="语言，如 zh-CN / en-US（留空表示不指定）")
+    p_search.add_argument("--language", default="", help="语言，如 zh-CN / en-US（留空表示不指定）")
     p_search.add_argument("--time-range", dest="time_range", default="",
                           choices=SEARCH_TIME_RANGES, help="时间范围: day/week/month/year（空表示不限）")
     p_search.add_argument("--categories", default="", help="搜索分类，逗号分隔，如 general,news")

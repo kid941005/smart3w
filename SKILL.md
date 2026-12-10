@@ -1,7 +1,7 @@
 ---
 name: smart3w
 description: 智能网页抓取路由 + SearXNG 搜索，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持 SearXNG / DeepSeek / Tavily / Brave 多 provider、查询操作符（site/lang/after/before/短语/排除词）、统一重排、去重与来源多样性、多实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
-version: 2.13.2
+version: 2.13.3
 license: MIT
 ---
 
@@ -290,7 +290,8 @@ cargo build --release --locked
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `SEARXNG_INSTANCE` | `https://searxng.example.com:59826` | SearXNG 实例地址（示例域名为占位） |
-| `SEARXNG_INSTANCES` | 空 | 备用 SearXNG 实例（逗号分隔），主实例失败时自动兜底 |
+| `SEARXNG_INSTANCES` | 空 | 备用 SearXNG 实例（逗号分隔）；主实例报错或 0 条时自动兜底 |
+| `SMART3W_SEARXNG_PAGE_SIZE` | `0` | 每页条数假设；`0`=按首页自适应，实例页大小小于 10 时显式设置以恢复翻页 |
 | `SMART3W_SEARCH_PROVIDER` | `searxng` | 默认搜索 provider：`searxng` / `deepseek` / `tavily` / `brave` / `auto`；单次 `provider` 参数优先 |
 | `SMART3W_SEARCH_FALLBACKS` | `searxng` | 降级顺序（逗号分隔）；无 key 的 provider 自动跳过 |
 | `SMART3W_DEEPSEEK_API_KEY` | 空 | DeepSeek Search key（也接受 `DEEPSEEK_API_KEY`） |
@@ -325,6 +326,8 @@ cargo build --release --locked
 | `SMART3W_RUST` | `auto` | Rust 加速后端开关：`auto` / `on` / `off` |
 | `SMART3W_RS_BIN` | 空（自动探测） | Rust 二进制路径；Docker 镜像为 `/usr/local/bin/smart3w-rs` |
 | `SMART3W_CACHE_TTL` | `300` | 缓存全局 TTL（秒）；`max_age_seconds=-1` 使用该值；缓存最多保留 7 天以支持显式大值 |
+| `SMART3W_SEARCH_CACHE_TTL` | `300` | 搜索缓存默认 TTL（秒），默认取 `SMART3W_CACHE_TTL` |
+| `SMART3W_SEARCH_RECENT_CACHE_TTL` | `60` | `time_range=day/week` 的搜索缓存 TTL（秒） |
 | `SMART3W_CACHE_SIZE` | `64` | 抓取结果缓存最大条目数（LRU 淘汰） |
 | `SMART3W_RESPECT_ROBOTS` | `0` | 单个 `smart3w_fetch` 是否默认遵守 robots.txt（`smart3w_crawl` 默认开启） |
 | `SMART3W_ROBOTS_TTL` | `3600` | robots.txt 按 origin 缓存时间（秒） |

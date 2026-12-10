@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.13.2-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.13.3-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -125,7 +125,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.13.2 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.13.3 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -145,7 +145,7 @@ smart3w-mcp
 
 **关键参数**
 
-- `smart3w_search` 支持 `provider`（`searxng` / `deepseek` / `tavily` / `brave` / `auto`）、`fallback`、`intent` 与 `need_content`。默认 `SMART3W_SEARCH_PROVIDER=searxng`；`auto` 会按查询特征选择（站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG）。首次成功即返回，失败仅对可重试错误降级。`intent` 不拼进关键词，仅用于本地重排；DeepSeek provider 会把它（截断 128 字符）作为 `ori_question` 发送，并把 `language` / `time_range` 映射为 `lang:` / `after:YYYY-MM-DD` 查询操作符（`language` 取主语言代码，如 `zh-CN`→`zh`、`en-US`→`en`），已有同名操作符时不重复；超长 query 会裁剪到 128 字符。
+- `smart3w_search` 支持 `provider`（`searxng` / `deepseek` / `tavily` / `brave` / `auto`）、`fallback`、`intent` 与 `need_content`。默认 `SMART3W_SEARCH_PROVIDER=searxng`；`auto` 会按查询特征选择（站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG）。首次成功即返回，失败仅对可重试错误降级。`intent` 不拼进关键词，仅用于本地重排；DeepSeek provider 会把它（截断 128 字符）作为 `ori_question` 发送，并把 `language` / `time_range` 映射为 `lang:` / `after:YYYY-MM-DD` 查询操作符（`language` 取主语言代码，如 `zh-CN`→`zh`、`en-US`→`en`），已有同名操作符时不重复；超长 query 会裁剪到 128 字符。`language` 默认不发送，由 SearXNG 按引擎/站点默认决定（需要中文结果时显式传 `language="zh-CN"`）；SearXNG 的 `unresponsive_engines` 会透传，指定 `engines` 且全部不可用时返回 `SEARCH_ENGINES_UNAVAILABLE` 并附具体原因。
 - `smart3w_search` 支持查询操作符 `site:`、`-site:`、`lang:`、`after:`、`before:`、`"phrase"` 与 `-term`；结果统一输出 `rerank_score`（0-3）、`authority`、`summary`、`published_at`、`site_name`、`provider`，并按相关性、域名权威、时效性与引擎共识重排；同时做近重复合并与同域来源多样性限制。DeepSeek/Tavily 结果额外带 `provider_score`、`provider_signal`（0-1）和 `quality`（high/medium/low）；本地重排权重不变，`provider_signal` 仅作为同分 tiebreaker。`authority=-1`（未知）视为未知并回退域名规则；合法值 0 保留。
 - `smart3w_search` 的 `read_top`（0-5，默认 0）与 `content_max_chars`（0-200000，默认 5000）：若 provider 已返回正文（`need_content=true` 时），直接按预算截断复用并计入 `read_reused`，否则并行抓取前 N 条，返回每条 `content` / `content_truncated` / `content_total_length` / `effective_url` / `read_error` / `read_error_code`，顶层返回 `read_top` / `read_succeeded` / `read_failed` / `read_reused`。来源声明发布时间时附带 `published_at` / `published_at_source`。
 - `smart3w_fetch` 会按 Content-Type、URL 扩展名和文件头自动识别 PDF / DOCX / XLSX / PPTX，并解析为 Markdown；成功结果增加 `format` / `pages` / `sheets` / `slides` / `paragraphs` / `tables` / `chars` / `document`。旧版 `.doc/.xls/.ppt` 会明确报错，扫描版 PDF 会提示需要 OCR。页面显式声明发布时间时，成功结果增加 `published_at` / `published_at_source`（来源：JSON-LD、`article:published_time`、`meta[name=date]`、`time[datetime]` 等）；无声明时省略，不猜测。
@@ -297,7 +297,7 @@ CLI 的 `search` 在 `success=false`（参数错误、无可用实例等）时�
 | `--timeout N` | 所有抓取模式的超时时间（秒，正整数；MCP 工具 `smart3w_fetch` 默认为 30） | 15 |
 | `--retry N` | 每个策略的最大尝试次数（正整数；`--attempts` 为同义参数） | 2 |
 | `search <关键词> [数量]` | 搜索结果数量（正整数） | 10 |
-| `search --language <lang>` | 搜索语言，如 zh-CN / en-US（留空表示不指定） | zh-CN |
+| `search --language <lang>` | 搜索语言，如 zh-CN / en-US（默认留空，不向 SearXNG 发送） | 空 |
 | `search --time-range <范围>` | 时间范围：day/week/month/year | 不限 |
 | `search --categories <分类>` | 搜索分类，逗号分隔，如 general,news | 默认 |
 | `search --safesearch <0|1|2>` | 安全搜索：0=关闭 1=中等 2=严格 | 0 |
@@ -390,7 +390,8 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | `SMART3W_BROWSER_HEADLESS` | `1` | 浏览器是否无头运行（`1` / `0`） |
 | `SMART3W_BROWSER_NO_SANDBOX` | `0` | 是否给 Chrome 加 `--no-sandbox`；root 容器会自动启用。默认镜像为非 root；若容器内核限制 Chrome 沙箱导致 `smart3w_interact` 启动失败，可设为 `1`（会降低浏览器隔离） |
 | `SEARXNG_INSTANCE` | `https://searxng.example.com:59826` | SearXNG 地址（主实例；示例域名为占位） |
-| `SEARXNG_INSTANCES` | 空 | 备用 SearXNG 实例（逗号分隔），主实例失败时自动兜底 |
+| `SEARXNG_INSTANCES` | 空 | 备用 SearXNG 实例（逗号分隔）；主实例报错或返回 0 条时自动兜底 |
+| `SMART3W_SEARXNG_PAGE_SIZE` | `0` | SearXNG 实例每页条数的假设值；`0` 表示按首页实际条数自适应（首页不足假设值时不再空翻页）。实例页大小小于 10 时显式设置可恢复翻页 |
 | `SMART3W_SEARCH_PROVIDER` | `searxng` | 默认搜索 provider：`searxng` / `deepseek` / `tavily` / `brave` / `auto`；单次调用 `provider` 参数优先 |
 | `SMART3W_SEARCH_FALLBACKS` | `searxng` | 首个 provider 失败后的降级顺序（逗号分隔）；无 key 的 provider 自动跳过 |
 | `SMART3W_DEEPSEEK_API_KEY` | 空 | DeepSeek Search API key（也接受 `DEEPSEEK_API_KEY`） |
@@ -415,6 +416,8 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | `SMART3W_BUILD_COMMIT` | `unknown` | 启动日志显示的构建 commit；镜像构建时通过 `--build-arg SMART3W_BUILD_COMMIT=...` 注入 |
 | `SMART3W_BUILD_TIME` | `unknown` | 启动日志显示的构建时间（ISO8601）；镜像构建时通过 `--build-arg SMART3W_BUILD_TIME=...` 注入 |
 | `SMART3W_CACHE_TTL` | `300` | 缓存全局 TTL（秒）；`max_age_seconds=-1` 使用该值。抓取缓存最多保留 7 天，以支持显式传入更大的 `max_age_seconds` |
+| `SMART3W_SEARCH_CACHE_TTL` | `300` | 搜索缓存默认 TTL（秒），默认取 `SMART3W_CACHE_TTL` |
+| `SMART3W_SEARCH_RECENT_CACHE_TTL` | `60` | `time_range=day/week` 时效查询的搜索缓存 TTL（秒），避免旧结果被长时间复用 |
 | `SMART3W_CACHE_SIZE` | `64` | 抓取结果缓存最大条目数（LRU 淘汰） |
 | `SMART3W_RESPECT_ROBOTS` | `0` | 单个 `smart3w_fetch` 是否默认遵守 robots.txt（`1` 开启；`smart3w_crawl` 默认开启） |
 | `SMART3W_ROBOTS_TTL` | `3600` | robots.txt 按 origin 缓存时间（秒） |
@@ -638,7 +641,7 @@ smart3w/
 ├── rust/                   # Rust sidecar 源码（HTML→Markdown / PDF / XLSX / CSV）
 ├── .github/workflows/      # CI（lint + 测试 + 打包）与 Docker 发布
 ├── eval/search_queries.json # 40 条搜索质量评估集
-├── tests/                  # 单元测试（pytest，335 例）
+├── tests/                  # 单元测试（pytest，349 例）
 └── scripts/
     ├── fetch.sh            # 统一入口脚本（搜索 / 抓取 / Sitemap）
     ├── document_extract.py # 文档解析 CLI（PDF / Office → Markdown）
@@ -698,6 +701,17 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.13.3
+
+- **搜索（引擎故障可见）**：透传 SearXNG 的 `unresponsive_engines`；指定 `engines` 且全部不可用时返回 `SEARCH_ENGINES_UNAVAILABLE` 并附具体原因（如 `Suspended: CAPTCHA`），不再只报笼统的“无结果”。
+- **搜索（实例兜底）**：主实例返回 0 条时继续尝试 `SEARXNG_INSTANCES` 中的备用实例，不再直接采用空结果；日志保留每个实例的尝试结果。
+- **搜索（翻页）**：首页条数不足一页假设值时不再每次空翻一页；有 `number_of_results` 时以其为准，实例页大小非 10 时可用 `SMART3W_SEARXNG_PAGE_SIZE` 显式指定。
+- **搜索（语言默认）**：`language` 默认改为不发送（MCP 与 CLI 一致），由 SearXNG 按引擎/站点默认决定；中文检索需显式传 `language="zh-CN"`。
+- **搜索（超时预算）**：搜索总预算与 MCP 请求预算（110s）闭合，逐页请求使用剩余预算；deadline 耗尽时立即返回而不是继续请求直到超时。
+- **搜索（排序/缓存）**：SearXNG `score` 与 `positions` 作为同分 tiebreak；`safesearch=0` 显式发送；搜索缓存支持 `SMART3W_SEARCH_CACHE_TTL`（默认取全局 TTL）与时效查询专用 `SMART3W_SEARCH_RECENT_CACHE_TTL`（默认 60s），命中回填 `cache_age_seconds`。
+- **doctor**：`check_search=true` 返回结构化 `search` 摘要（ok/degraded/error、结果数、不可用引擎）；CLI 自检输出真实 JSON 摘要而非仅连通性。
+- **测试**：新增 SearXNG 韧性（引擎故障、实例兜底、自适应翻页、超时预算、排序 tiebreak、doctor 降级）与 per-key TTL 用例，共 349 例通过。
 
 ### 2.13.2
 

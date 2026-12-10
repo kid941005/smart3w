@@ -2,6 +2,27 @@
 from smart3w_mcp_tools._server import srv
 
 
+def _check_search_health() -> dict[str, object]:
+    """真实搜索一次，汇总实例可用性与引擎降级原因（不因引擎 CAPTCHA 让 doctor 失败）。"""
+    try:
+        data = srv.search_web("smart3w", count=3, instance=srv.SEARXNG_INSTANCE)
+    except Exception as exc:  # pragma: no cover - 诊断信息不应导致工具失败
+        return {"status": "error", "success": False, "error": str(exc)}
+    summary: dict[str, object] = {
+        "status": "ok" if data.get("success") else "error",
+        "success": bool(data.get("success")),
+        "instance": data.get("instance") or srv.SEARXNG_INSTANCE,
+        "result_count": data.get("result_count", 0),
+    }
+    unresponsive = data.get("unresponsive_engines")
+    if isinstance(unresponsive, list) and unresponsive:
+        summary["unresponsive_engines"] = unresponsive
+        summary["status"] = "degraded"
+    if not data.get("success"):
+        summary["error"] = data.get("error")
+    return summary
+
+
 def smart3w_doctor(check_search: bool = False) -> dict[str, object]:
     """Check if smart3w dependencies are installed and functional.
 
@@ -18,6 +39,8 @@ def smart3w_doctor(check_search: bool = False) -> dict[str, object]:
     except srv.FetchError as exc:
         return {"success": False, "error": str(exc), "error_code": exc.error_code}
     result: dict[str, object] = {"success": True, "output": output.strip()}
+    if check_search:
+        result["search"] = _check_search_health()
     try:
         import smart3w_rust
 

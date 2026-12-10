@@ -162,6 +162,9 @@ JOB_RESULT_MAX_BYTES = max(262144, _env_int("SMART3W_JOB_RESULT_MAX_BYTES", 4 * 
 # max_age_seconds 允许到 7 天，缓存本身必须能存活 7 天，否则文档承诺失效
 FETCH_CACHE = TTLCache(ttl=max(DEFAULT_CACHE_TTL, 604800))
 SEARCH_CACHE = TTLCache()
+# 搜索缓存按查询时效分级：day/week 这类强时效查询用更短 TTL
+SEARCH_CACHE_TTL = max(0, _env_int("SMART3W_SEARCH_CACHE_TTL", DEFAULT_CACHE_TTL))
+SEARCH_CACHE_RECENT_TTL = max(0, _env_int("SMART3W_SEARCH_RECENT_CACHE_TTL", 60))
 ROBOTS_CHECKER = RobotsChecker()
 RATE_LIMITER = DomainRateLimiter()
 

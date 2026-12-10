@@ -67,20 +67,19 @@ class TTLCache:
     def __init__(self, ttl: int | float = DEFAULT_CACHE_TTL, max_size: int = DEFAULT_CACHE_SIZE):
         self.ttl = max(0.0, float(ttl))
         self.max_size = max(1, int(max_size))
-        self._data: OrderedDict[object, tuple[float, object]] = OrderedDict()
+        # 每个条目存 (写入时间, 值, 该条目的 TTL)；TTL 允许按 key 覆盖
+        self._data: OrderedDict[object, tuple[float, object, float]] = OrderedDict()
         self._lock = threading.Lock()
 
     def get_with_age(self, key: object) -> tuple[object, float] | None:
         """返回 (value, age_seconds)；过期或不存在返回 None。"""
-        if self.ttl <= 0:
-            return None
         with self._lock:
             entry = self._data.get(key)
             if entry is None:
                 return None
-            ts, value = entry
+            ts, value, ttl = entry
             age = time.monotonic() - ts
-            if age > self.ttl:
+            if age > ttl:
                 del self._data[key]
                 return None
             self._data.move_to_end(key)
@@ -90,11 +89,13 @@ class TTLCache:
         entry = self.get_with_age(key)
         return entry[0] if entry is not None else None
 
-    def put(self, key: object, value: object) -> None:
-        if self.ttl <= 0:
+    def put(self, key: object, value: object, ttl: int | float | None = None) -> None:
+        """写入缓存；ttl 省略时用实例默认值，显式传 0 表示不缓存该条。"""
+        effective = self.ttl if ttl is None else max(0.0, float(ttl))
+        if effective <= 0:
             return
         with self._lock:
-            self._data[key] = (time.monotonic(), value)
+            self._data[key] = (time.monotonic(), value, effective)
             self._data.move_to_end(key)
             while len(self._data) > self.max_size:
                 self._data.popitem(last=False)

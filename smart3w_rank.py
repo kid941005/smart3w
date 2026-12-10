@@ -321,6 +321,27 @@ def select_diverse(results: list[dict], count: int, max_per_domain: int = 2) -> 
     return picked[:count]
 
 
+def _searxng_score(item: dict) -> float:
+    """SearXNG 自带 score；仅用于同分 tiebreak（缺失或非法按 0）。"""
+    raw = item.get("score")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 0.0
+    return float(raw)
+
+
+def _searxng_position(item: dict) -> int:
+    """SearXNG positions 的最小值越小越靠前；缺失按 999。"""
+    positions = item.get("positions")
+    if not isinstance(positions, list):
+        return 999
+    values = [
+        int(pos)
+        for pos in positions
+        if isinstance(pos, int) and not isinstance(pos, bool) and pos > 0
+    ]
+    return min(values) if values else 999
+
+
 def finalize_results(
     results: list[dict],
     parsed: ParsedQuery,
@@ -335,6 +356,8 @@ def finalize_results(
             -(item.get("rerank_score") or 0.0),
             -(item.get("provider_signal") or 0.0),
             item.get("provider_rank") or 999,
+            -_searxng_score(item),
+            _searxng_position(item),
         )
     )
     return select_diverse(deduped, count)
