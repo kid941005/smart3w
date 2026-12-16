@@ -46,6 +46,21 @@ SEARCH_TOTAL_TIMEOUT = 120
 MAX_SEARCH_BYTES = 10 * 1024 * 1024
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
+# SearXNG 结果补充字段白名单：通用字段对所有分类生效，其余按 category 选择。
+_SEARXNG_COMMON_EXTRA_FIELDS = ("author", "source")
+_SEARXNG_CATEGORY_EXTRA_FIELDS = {
+    "images": ("img_src", "thumbnail_src", "resolution", "img_format"),
+    "science": (
+        "doi", "pdf_url", "html_url", "journal", "publisher", "authors",
+        "date_of_publication", "issn", "isbn",
+    ),
+    "it": (
+        "package_name", "homepage", "source_code_url", "license_name",
+        "license_url", "maintainer", "tags", "popularity",
+    ),
+}
+_SEARXNG_PUBLISHED_KEYS = ("publishedDate", "published_date", "pubdate", "date")
+
 SEARCH_TIME_RANGES = ("", "day", "week", "month", "year")
 FETCH_MODES = ("smart", "get", "fetch", "stealthy")
 
@@ -592,13 +607,16 @@ def _as_engine_list(value):
 
 def _published_fields(result):
     """从 SearXNG 结果中提取发布时间；部分引擎返回 publishedDate。"""
-    raw = (
-        result.get("publishedDate")
-        or result.get("published_date")
-        or result.get("pubdate")
-        or result.get("date")
-    )
-    if not isinstance(raw, (str, int, float)) or isinstance(raw, bool):
+    raw: str | int | float | None = None
+    for key in _SEARXNG_PUBLISHED_KEYS:
+        candidate = result.get(key)
+        if isinstance(candidate, str) and candidate.strip():
+            raw = candidate.strip()
+            break
+        if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
+            raw = candidate
+            break
+    if raw is None:
         return {}
     published_at = normalize_published_at(raw)
     if not published_at:
@@ -606,12 +624,113 @@ def _published_fields(result):
     return {"published_at": published_at, "published_at_source": "searxng"}
 
 
-def _merge_results(merged, results, provider=""):
+def _published_raw(result):
+    """原始发布时间无法解析时保留字符串，避免信息丢失。"""
+    for key in _SEARXNG_PUBLISHED_KEYS:
+        candidate = result.get(key)
+        if isinstance(candidate, (str, int, float)) and not isinstance(candidate, bool):
+            text = str(candidate).strip()
+            if text:
+                return text
+    existing = result.get("published_raw")
+    if isinstance(existing, str) and existing.strip():
+        return existing.strip()
+    return ""
+
+
+def _searxng_category(result):
+    raw = result.get("category")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _searxng_primary_engine(result):
+    raw = result.get("engine")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _clean_extra_value(value):
+    """只保留短标量或标量列表，去掉空值与嵌套对象。"""
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if isinstance(value, (int, float, bool)):
+        return value
+    if isinstance(value, (list, tuple)):
+        cleaned: list[object] = []
+        for item in value:
+            if isinstance(item, str):
+                text = item.strip()
+                if text:
+                    cleaned.append(text)
+            elif isinstance(item, (int, float, bool)):
+                cleaned.append(item)
+        return cleaned or None
+    return None
+
+
+def _searxng_extra(result, category):
+    """按白名单提取通用/分类专属补充字段，集中到 extra。"""
+    allowed = list(_SEARXNG_COMMON_EXTRA_FIELDS)
+    allowed.extend(_SEARXNG_CATEGORY_EXTRA_FIELDS.get((category or "").lower(), ()))
+    extra = {}
+    existing = result.get("extra")
+    if isinstance(existing, dict):
+        for key, value in existing.items():
+            if key in allowed:
+                cleaned = _clean_extra_value(value)
+                if cleaned is not None:
+                    extra[key] = cleaned
+    for key in allowed:
+        if key not in result:
+            continue
+        cleaned = _clean_extra_value(result.get(key))
+        if cleaned is not None:
+            extra[key] = cleaned
+    return extra
+
+
+def _searxng_engine_positions(result, normalized):
+    """主引擎到原始位置的映射；归一化第二轮只复制，不再从 positions 推断。"""
+    positions = {}
+    existing = result.get("engine_positions")
+    if isinstance(existing, dict):
+        for engine, value in existing.items():
+            if (
+                isinstance(engine, str)
+                and engine.strip()
+                and isinstance(value, int)
+                and not isinstance(value, bool)
+            ):
+                positions[engine.strip()] = value
+    if not positions and not normalized:
+        for engine, value in zip(_as_list(result.get("engines")), _as_list(result.get("positions"))):
+            text = str(engine).strip()
+            if text and isinstance(value, int) and not isinstance(value, bool):
+                positions.setdefault(text, value)
+    return positions
+
+
+def _merge_engine_positions(current, incoming):
+    merged = dict(current) if isinstance(current, dict) else {}
+    for engine, value in (incoming or {}).items():
+        if not isinstance(value, int) or isinstance(value, bool):
+            continue
+        previous = merged.get(engine)
+        if not isinstance(previous, int) or isinstance(previous, bool):
+            merged[engine] = value
+        else:
+            merged[engine] = min(previous, value)
+    return merged
+
+
+def _merge_results(merged, results, provider="", include_raw=False, normalized=False):
     """按规范化 URL 合并多页/多引擎结果；返回新增条目数。
 
     provider 为空表示 SearXNG 原始结果：它的 content 是搜索片段，
     不能当作正文。第三方 provider 的结果带 provider/snippet/content，
     content 才是可选正文，read_top 可以直接复用。
+    normalized=True 表示传入的是已经过本函数第一轮归一化的结果（search_web
+    二次合并），此时只保留/合并补充字段，不从 positions 重新推断 raw。
     """
     added = 0
     for result in results or []:
@@ -625,12 +744,33 @@ def _merge_results(merged, results, provider=""):
             continue
         result_provider = result.get("provider") if isinstance(result.get("provider"), str) else provider
         external = bool(result_provider and result_provider != "searxng")
+        category = ""
+        engine_name = ""
+        extra = {}
+        engine_positions = {}
+        raw_payload = None
+        if not external:
+            category = _searxng_category(result)
+            engine_name = _searxng_primary_engine(result)
+            extra = _searxng_extra(result, category)
+            engine_positions = _searxng_engine_positions(result, normalized)
+            if include_raw:
+                if normalized:
+                    existing_raw = result.get("raw")
+                    if isinstance(existing_raw, dict):
+                        raw_payload = existing_raw
+                else:
+                    raw_payload = result
         published = _published_fields(result)
         if not published and result.get("published_at"):
             published = {
                 "published_at": result["published_at"],
                 "published_at_source": result.get("published_at_source") or result_provider,
             }
+        if not published.get("published_at") and not external:
+            raw_text = _published_raw(result)
+            if raw_text:
+                published["published_raw"] = raw_text
         if key in merged:
             prev = merged[key]
             prev["engines"] = sorted(
@@ -656,8 +796,32 @@ def _merge_results(merged, results, provider=""):
                 authority = result.get("authority")
                 if isinstance(authority, int) and authority > (prev.get("authority") or 0):
                     prev["authority"] = authority
-            if published and not prev.get("published_at"):
+            else:
+                if not prev.get("category") and category:
+                    prev["category"] = category
+                if not prev.get("engine") and engine_name:
+                    prev["engine"] = engine_name
+                if extra:
+                    existing_extra = prev.get("extra")
+                    merged_extra = dict(existing_extra) if isinstance(existing_extra, dict) else {}
+                    for extra_key, extra_value in extra.items():
+                        merged_extra.setdefault(extra_key, extra_value)
+                    prev["extra"] = merged_extra
+                if engine_positions:
+                    prev["engine_positions"] = _merge_engine_positions(
+                        prev.get("engine_positions"), engine_positions
+                    )
+                if raw_payload is not None and "raw" not in prev:
+                    prev["raw"] = raw_payload
+            if published.get("published_at") and not prev.get("published_at"):
                 prev.update(published)
+                prev.pop("published_raw", None)
+            elif (
+                published.get("published_raw")
+                and not prev.get("published_at")
+                and not prev.get("published_raw")
+            ):
+                prev["published_raw"] = published["published_raw"]
             continue
         entry = {
             "title": result.get("title", ""),
@@ -680,14 +844,36 @@ def _merge_results(merged, results, provider=""):
             for key_name in ("provider_rank", "authority", "site_name"):
                 if result.get(key_name) is not None:
                     entry[key_name] = result[key_name]
+        else:
+            if category:
+                entry["category"] = category
+            if engine_name:
+                entry["engine"] = engine_name
+            if extra:
+                entry["extra"] = extra
+            if engine_positions:
+                entry["engine_positions"] = engine_positions
+            if raw_payload is not None:
+                entry["raw"] = raw_payload
         entry.update(published)
         merged[key] = entry
         added += 1
     return added
 
 
+def _has_direct_answer(data):
+    """SearXNG 直接答案/信息框非空时，即使 results 为空也算有效响应。"""
+    if not isinstance(data, dict):
+        return False
+    for key in ("answers", "infoboxes"):
+        if data.get(key):
+            return True
+    return False
+
+
 def _search_searxng(query, count=10, instance=None, language="", time_range="",
-                   categories="", safesearch=0, engines="", deadline=None):
+                   categories="", safesearch=0, engines="", deadline=None,
+                   include_raw=False):
     """SearXNG 搜索；多实例 fallback + 结果去重 + 自动翻页，返回结构化 dict。"""
     query = (query or "").strip() if isinstance(query, str) else ""
     out = {"success": False, "query": query, "results": [], "result_count": 0}
@@ -706,6 +892,9 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
         return out
     if time_range not in SEARCH_TIME_RANGES:
         out["error"] = "time_range 必须是 day/week/month/year 之一或留空"
+        return out
+    if not isinstance(include_raw, bool):
+        out["error"] = "include_raw 必须是布尔值"
         return out
 
     if not isinstance(instance, str) or not instance.strip():
@@ -740,12 +929,12 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
         for entry in page_unresponsive:
             if entry not in unresponsive:
                 unresponsive.append(entry)
-        added = _merge_results(merged, payload.get("results"))
-        if added:
+        added = _merge_results(merged, payload.get("results"), include_raw=include_raw)
+        if added or _has_direct_answer(payload):
             used_instance = inst
             first_data = payload
             break
-        # 空结果不再直接采用：继续尝试备用实例，并保留引擎故障原因
+        # 空结果且无直接答案时继续尝试备用实例，并保留引擎故障原因
         if first_data is None:
             first_data = payload
         if page_unresponsive:
@@ -771,19 +960,29 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
     page = 1
     first_results = first_data.get("results")
     first_page_size = len(first_results) if isinstance(first_results, list) else 0
+    pages_fetched = 1
+    last_page_size = first_page_size
     reported_total = first_data.get("number_of_results")
     if isinstance(reported_total, str):
         try:
             reported_total = int(reported_total)
         except ValueError:
             reported_total = None
+    total_results = (
+        reported_total
+        if isinstance(reported_total, int)
+        and not isinstance(reported_total, bool)
+        and reported_total >= 0
+        else None
+    )
     # 首页不足一页（低于页大小假设）通常说明结果已到末尾，避免每次短结果都空翻一页；
     # 有 number_of_results 时以它为准，实例页大小更小可用 env 显式覆盖。
     page_hint = _search_page_size_hint()
     page_size = page_hint or SEARXNG_PAGE_SIZE
     should_paginate = len(merged) < count and first_page_size >= page_size
-    if isinstance(reported_total, int):
-        should_paginate = len(merged) < count and reported_total > len(merged)
+    if total_results is not None:
+        should_paginate = len(merged) < count and total_results > len(merged)
+    exhausted = not first_results
     while (
         should_paginate
         and len(merged) < count
@@ -806,11 +1005,15 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
             break
         if not isinstance(payload, dict):
             break
+        pages_fetched += 1
+        page_results = payload.get("results")
+        last_page_size = len(page_results) if isinstance(page_results, list) else 0
         page_unresponsive = _unresponsive_engines(payload)
         for entry in page_unresponsive:
             if entry not in unresponsive:
                 unresponsive.append(entry)
-        if _merge_results(merged, payload.get("results")) == 0:
+        if _merge_results(merged, page_results, include_raw=include_raw) == 0:
+            exhausted = True
             if page_unresponsive:
                 errors.append(
                     f"{used_instance} page {page}: 0 条结果"
@@ -819,6 +1022,17 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
             break
 
     results = list(merged.values())[:count]
+    truncated = len(merged) > len(results)
+    if total_results is not None:
+        has_more = (total_results > len(results)) or truncated
+    else:
+        # 无总数时保守估计：已知有截断/翻页受阻/刚好达到 count 且末页仍满页，都视为可能还有更多
+        stopped_early = should_paginate and len(merged) < count and not exhausted
+        has_more = (
+            truncated
+            or stopped_early
+            or (len(results) >= count and last_page_size >= page_size)
+        )
     out.update({
         "success": True,
         "engine": "searxng",
@@ -832,7 +1046,11 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
         },
         "results": results,
         "result_count": len(results),
+        "pages_fetched": pages_fetched,
+        "has_more": has_more,
     })
+    if total_results is not None:
+        out["total_results"] = total_results
     # 透传 SearXNG 扩展元数据与引擎故障信息（仅在存在时附加，避免空字段噪音）
     for key in ("answers", "corrections", "suggestions", "infoboxes"):
         if first_data.get(key):
@@ -846,7 +1064,7 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
 
 def search_web(query, count=10, instance=None, language="", time_range="",
                categories="", safesearch=0, engines="", provider="", fallback="",
-               intent="", need_content=False, deadline=None):
+               intent="", need_content=False, deadline=None, include_raw=False):
     """统一搜索入口：provider 链 + 查询操作符 + 统一契约 + 轻量重排。
 
     provider 为空时读取 SMART3W_SEARCH_PROVIDER（默认 searxng）；传 auto 时
@@ -870,6 +1088,9 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         return out
     if time_range not in SEARCH_TIME_RANGES:
         out["error"] = "time_range 必须是 day/week/month/year 之一或留空"
+        return out
+    if not isinstance(include_raw, bool):
+        out["error"] = "include_raw 必须是布尔值"
         return out
 
     parsed = parse_query(query)
@@ -909,14 +1130,17 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             tried.append("searxng")
             data = _search_searxng(
                 query, count, instance, language, time_range, categories, safesearch, engines,
-                deadline=deadline,
+                deadline=deadline, include_raw=include_raw,
             )
             if isinstance(data.get("unresponsive_engines"), list) and data["unresponsive_engines"]:
                 searxng_unresponsive = data["unresponsive_engines"]
             if data.get("success"):
                 first_searxng = data
-                _merge_results(merged, data.get("results"), "searxng")
-                if merged:
+                _merge_results(
+                    merged, data.get("results"), "searxng",
+                    include_raw=include_raw, normalized=True,
+                )
+                if merged or _has_direct_answer(data):
                     used_provider = "searxng"
                     break
                 errors.append("searxng: 无结果")
@@ -992,6 +1216,9 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         for key in ("answers", "corrections", "suggestions", "infoboxes"):
             if first_searxng.get(key):
                 out[key] = first_searxng[key]
+        for key in ("pages_fetched", "has_more", "total_results"):
+            if key in first_searxng:
+                out[key] = first_searxng[key]
     if searxng_unresponsive:
         out["unresponsive_engines"] = searxng_unresponsive
     if errors:
@@ -1000,11 +1227,12 @@ def search_web(query, count=10, instance=None, language="", time_range="",
 
 
 def cmd_search(query, count, instance, language="", time_range="", categories="",
-               safesearch=0, engines=""):
+               safesearch=0, engines="", include_raw=False):
     """CLI 入口：搜索并输出纯 JSON；返回是否成功，供 CLI 设置退出码。"""
     result = search_web(
         query, count, instance, language=language, time_range=time_range,
         categories=categories, safesearch=safesearch, engines=engines,
+        include_raw=include_raw,
     )
     print(json.dumps(result, ensure_ascii=False))
     return bool(result.get("success"))

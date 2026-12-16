@@ -70,6 +70,9 @@ while [[ $# -gt 0 ]]; do
         --recursive)
             [[ "$ACTION" == "sitemap" ]] || { echo "--recursive 仅用于 sitemap" >&2; exit 1; }
             REMOTE_ARGS+=("$1"); shift ;;
+        --include-raw)
+            [[ "$ACTION" == "search" ]] || { echo "--include-raw 仅用于 search" >&2; exit 1; }
+            REMOTE_ARGS+=("$1"); shift ;;
         --effective-url)
             [[ $# -ge 2 ]] || { echo "--effective-url 需要一个参数" >&2; exit 1; }
             EFFECTIVE_URL_FILE="$2"; shift 2 ;;
@@ -918,7 +921,7 @@ do_search() {
     if (( $# >= 2 )); then shift 2; else shift $#; fi
 
     if [[ -z "$query" ]]; then
-        echo "用法: $0 search <关键词> [数量] [--language zh-CN|en-US] [--time-range day|week|month|year] [--categories general,news] [--safesearch 0|1|2] [--engines google,bing]" >&2
+        echo "用法: $0 search <关键词> [数量] [--language zh-CN|en-US] [--time-range day|week|month|year] [--categories general,news] [--safesearch 0|1|2] [--engines google,bing] [--include-raw]" >&2
         exit 1
     fi
 
@@ -1024,6 +1027,7 @@ case "$ACTION" in
         echo "  $0 search <关键词> [数量]        SearXNG 搜索"
         echo "         [--language zh-CN|en-US] [--time-range day|week|month|year]"
         echo "         [--categories general,news] [--safesearch 0|1|2] [--engines google,bing]"
+        echo "         [--include-raw]  为每条 SearXNG 结果附带 raw（上游原始对象）"
         echo "  $0 get <URL> [输出文件]          轻量 HTTP（Python httpx，失败回退 curl）"
         echo "  $0 fetch <URL> [输出文件]        仅使用 scrapling HTTP/渲染型抓取"
         echo "  $0 stealthy <URL> [输出文件]    仅使用 scrapling stealthy 反爬抓取"

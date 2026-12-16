@@ -123,6 +123,7 @@ def smart3w_search(
     fallback: str = "",
     intent: str = "",
     need_content: bool = False,
+    include_raw: bool = False,
 ) -> dict[str, object]:
     """Search the web via可切换 provider（SearXNG / DeepSeek / Tavily / Brave）.
 
@@ -142,13 +143,17 @@ def smart3w_search(
         fallback: 逗号分隔的 fallback 链；留空读 SMART3W_SEARCH_FALLBACKS
         intent: 原始问题/意图，用于本地重排；DeepSeek 会作为 ori_question（截断 128 字符）发送，不拼进搜索关键词
         need_content: 让支持正文的 provider 直接返回 content；read_top>0 时自动开启
+        include_raw: 为 true 时每条 SearXNG 结果附带 raw（上游原始对象），默认 false
 
     Returns:
         dict: {success, query, provider, engine, instance, params, results,
-               result_count, read_top?, read_succeeded?, read_failed?, read_reused?,
+               result_count, pages_fetched?, has_more?, total_results?,
+               read_top?, read_succeeded?, read_failed?, read_reused?,
                answers?, corrections?, suggestions?, infoboxes?, cached?, log}
         每条 results 带 title/url/snippet/summary/score/authority/rerank_score；
-        来源声明发布时间时带 published_at / published_at_source。
+        SearXNG 结果另带 category/engine/positions/extra，可能带
+        engine_positions/published_at/published_at_source/published_raw/raw；
+        pages_fetched/has_more/total_results 仅在 SearXNG 成功路径提供。
     """
     query = (query or "").strip() if isinstance(query, str) else ""
     language = language.strip() if isinstance(language, str) else ""
@@ -247,6 +252,15 @@ def smart3w_search(
             "error": "need_content 必须是布尔值",
             "error_code": "INVALID_ARGUMENT",
         }
+    if not isinstance(include_raw, bool):
+        return {
+            "success": False,
+            "query": query,
+            "results": [],
+            "result_count": 0,
+            "error": "include_raw 必须是布尔值",
+            "error_code": "INVALID_ARGUMENT",
+        }
     want_content = need_content or read_top > 0
 
     cache_key = (
@@ -261,6 +275,7 @@ def smart3w_search(
         fallback,
         intent,
         want_content,
+        include_raw,
     )
     cached_entry = srv.SEARCH_CACHE.get_with_age(cache_key)
     if cached_entry is not None:
@@ -285,6 +300,7 @@ def smart3w_search(
             intent=intent,
             need_content=want_content,
             deadline=deadline,
+            include_raw=include_raw,
         )
     except Exception as exc:
         return {

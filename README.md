@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.13.3-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.14.0-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -28,6 +28,7 @@
 | 🔁 **多实例容灾** | 搜索主实例失败自动切换备用 SearXNG 实例 |
 | 🧠 **去重缓存** | URL 规范化 + TTL 缓存，重复请求秒回 |
 | 🗃️ **搜索缓存** | 搜索结果 TTL 缓存 + 透传 answers/corrections/suggestions/infobox |
+| 🧾 **搜索透传** | SearXNG 结果带 category/engine/extra/engine_positions；顶层 pages_fetched/has_more/可选 total_results；include_raw 可按需取回原始对象 |
 | 🤖 **Robots/限速** | 可选遵守 robots.txt，按域名限速防封 |
 | 📱 **微信专取** | 自动识别微信文章，精准提取正文 |
 | 📦 **内容压缩** | readability-lxml 提取正文，节省 50-80% token |
@@ -125,7 +126,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.13.3 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.14.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -147,6 +148,8 @@ smart3w-mcp
 
 - `smart3w_search` 支持 `provider`（`searxng` / `deepseek` / `tavily` / `brave` / `auto`）、`fallback`、`intent` 与 `need_content`。默认 `SMART3W_SEARCH_PROVIDER=searxng`；`auto` 会按查询特征选择（站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG）。首次成功即返回，失败仅对可重试错误降级。`intent` 不拼进关键词，仅用于本地重排；DeepSeek provider 会把它（截断 128 字符）作为 `ori_question` 发送，并把 `language` / `time_range` 映射为 `lang:` / `after:YYYY-MM-DD` 查询操作符（`language` 取主语言代码，如 `zh-CN`→`zh`、`en-US`→`en`），已有同名操作符时不重复；超长 query 会裁剪到 128 字符。`language` 默认不发送，由 SearXNG 按引擎/站点默认决定（需要中文结果时显式传 `language="zh-CN"`）；SearXNG 的 `unresponsive_engines` 会透传，指定 `engines` 且全部不可用时返回 `SEARCH_ENGINES_UNAVAILABLE` 并附具体原因。
 - `smart3w_search` 支持查询操作符 `site:`、`-site:`、`lang:`、`after:`、`before:`、`"phrase"` 与 `-term`；结果统一输出 `rerank_score`（0-3）、`authority`、`summary`、`published_at`、`site_name`、`provider`，并按相关性、域名权威、时效性与引擎共识重排；同时做近重复合并与同域来源多样性限制。DeepSeek/Tavily 结果额外带 `provider_score`、`provider_signal`（0-1）和 `quality`（high/medium/low）；本地重排权重不变，`provider_signal` 仅作为同分 tiebreaker。`authority=-1`（未知）视为未知并回退域名规则；合法值 0 保留。
+- `smart3w_search(include_raw=false)` 的 SearXNG 结果新增 `category`、`engine`、`engine_positions`（引擎→原始位置映射；合并取最早位置）与 `extra`。`extra` 只收白名单字段中的非空标量或标量列表：`author` / `source` 对所有分类通用；`images` 含 `img_src` / `thumbnail_src` / `resolution` / `img_format`；`science` 含 `doi` / `pdf_url` / `html_url` / `journal` / `publisher` / `authors` / `date_of_publication` / `issn` / `isbn`；`it` 含 `package_name` / `homepage` / `source_code_url` / `license_name` / `license_url` / `maintainer` / `tags` / `popularity`。未列入白名单、空值及嵌套对象不透传。原始发布时间可解析时返回 `published_at` / `published_at_source`；无法解析时保留原始字符串 `published_raw`。
+- SearXNG 成功响应的顶层新增 `pages_fetched`（实际请求页数）与 `has_more`（是否可能还有更多；无总数时按截断、翻页受阻或末页满页保守判断）；实例提供合法的 `number_of_results` 时附 `total_results`（上游估算值）。仅 `answers` / `infoboxes` 非空而 `results` 为空的直接答案响应也视为成功。`include_raw=true` 时每条 SearXNG 结果额外附带 `raw`（对应上游原始对象，重复 URL 保留首个；默认 `false`，会增大响应与缓存，外部 provider 不透传）。
 - `smart3w_search` 的 `read_top`（0-5，默认 0）与 `content_max_chars`（0-200000，默认 5000）：若 provider 已返回正文（`need_content=true` 时），直接按预算截断复用并计入 `read_reused`，否则并行抓取前 N 条，返回每条 `content` / `content_truncated` / `content_total_length` / `effective_url` / `read_error` / `read_error_code`，顶层返回 `read_top` / `read_succeeded` / `read_failed` / `read_reused`。来源声明发布时间时附带 `published_at` / `published_at_source`。
 - `smart3w_fetch` 会按 Content-Type、URL 扩展名和文件头自动识别 PDF / DOCX / XLSX / PPTX，并解析为 Markdown；成功结果增加 `format` / `pages` / `sheets` / `slides` / `paragraphs` / `tables` / `chars` / `document`。旧版 `.doc/.xls/.ppt` 会明确报错，扫描版 PDF 会提示需要 OCR。页面显式声明发布时间时，成功结果增加 `published_at` / `published_at_source`（来源：JSON-LD、`article:published_time`、`meta[name=date]`、`time[datetime]` 等）；无声明时省略，不猜测。
 - `smart3w_map` 支持 `limit` / `search` / `include_sitemap` / `include_homepage` / `same_domain` / `path_include` / `path_exclude`；返回 `urls: [{url, source}]` 与各来源计数。
@@ -199,14 +202,14 @@ the agent harness（DSH）的 `cordis.patch.yml` 需要显式写 `transport`，�
 ./scripts/fetch.sh search "OpenClaw AI" 5
 ```
 
-返回 JSON 格式结果（标题、URL、摘要、评分、引擎、位置）。当 SearXNG 返回扩展元数据时，还会透传
-`answers` / `corrections` / `suggestions` / `infoboxes`。支持：
+返回 JSON 格式结果（标题、URL、摘要、评分、引擎、位置）。SearXNG 结果还带 `category`、主引擎 `engine`、`engine_positions` 与白名单字段集合 `extra`；顶层带 `pages_fetched` / `has_more`，上游提供 `number_of_results` 时附 `total_results`。当 SearXNG 返回扩展元数据时，还会透传 `answers` / `corrections` / `suggestions` / `infoboxes`；只有直接答案而没有 results 的响应同样成功。字段白名单与 `include_raw` 语义同 MCP 的 `smart3w_search`。支持：
 
 - `--language zh-CN|en-US|...`：语言（留空表示不指定）
 - `--time-range day|week|month|year`：时间范围
 - `--categories general,news,images`：搜索分类
 - `--safesearch 0|1|2`：安全搜索（0=关闭 1=中等 2=严格）
 - `--engines google,bing`：指定引擎
+- `--include-raw`：为每条 SearXNG 结果附带上游原始 `raw` 对象（默认关闭；增大输出与缓存）
 
 多实例容灾：主 `SEARXNG_INSTANCE` 失败时，会自动按 `SEARXNG_INSTANCES`（逗号分隔）中的备用实例依次兜底。
 
@@ -302,6 +305,7 @@ CLI 的 `search` 在 `success=false`（参数错误、无可用实例等）时�
 | `search --categories <分类>` | 搜索分类，逗号分隔，如 general,news | 默认 |
 | `search --safesearch <0|1|2>` | 安全搜索：0=关闭 1=中等 2=严格 | 0 |
 | `search --engines <引擎>` | 指定引擎，逗号分隔，如 google,bing | SearXNG 默认 |
+| `search --include-raw` | 为每条 SearXNG 结果附带上游原始 `raw` 对象（增大输出与缓存） | 关闭 |
 | `sitemap <url> [最大条数]` | Sitemap 输出条数（正整数） | 50 |
 
 **示例**：
@@ -701,6 +705,13 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.14.0
+
+- **搜索（结果字段透传）**：SearXNG 每条结果新增 `category`、主引擎 `engine`、`engine_positions`（引擎→原始位置），以及按白名单集中放入 `extra` 的通用/分类字段：通用 `author` / `source`；`images` 的 `img_src` / `thumbnail_src` / `resolution` / `img_format`；`science` 的 `doi` / `pdf_url` / `html_url` / `journal` / `publisher` / `authors` / `date_of_publication` / `issn` / `isbn`；`it` 的 `package_name` / `homepage` / `source_code_url` / `license_name` / `license_url` / `maintainer` / `tags` / `popularity`。仅保留非空标量或标量列表，`published_at` 解析失败时保留 `published_raw`。
+- **搜索（翻页可见）**：顶层新增 `pages_fetched` 与保守的 `has_more`；实例提供 `number_of_results` 时输出 `total_results`。仅有 `answers` / `infoboxes` 而 results 为空的响应不再判失败。
+- **搜索（原始对象开关）**：MCP `smart3w_search(include_raw=true)` 与 CLI `search --include-raw` 可按需附带每条结果的原始 `raw`；开关纳入缓存键，默认关闭，外部 provider 不受影响。
+- **测试**：新增 9 条透传/翻页/原始对象/合并/缓存隔离用例，共 358 例通过（shell 测试默认使用当前解释器）。
 
 ### 2.13.3
 

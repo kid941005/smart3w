@@ -18,7 +18,9 @@ pytestmark = pytest.mark.skipif(not BASH, reason="需要 bash 才能测试 fetch
 
 
 def _run(*args, extra_env=None):
+    # 默认用当前测试解释器执行脚本，避免 PATH 中的裸 python3 与项目虚拟环境不一致。
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env.setdefault("SMART3W_PYTHON", sys.executable)
     if extra_env:
         env.update(extra_env)
     return subprocess.run(

@@ -264,8 +264,37 @@ def _merge_duplicate(target: dict, extra: dict) -> None:
     if not target.get("published_at") and extra.get("published_at"):
         target["published_at"] = extra["published_at"]
         target["published_at_source"] = extra.get("published_at_source")
+        target.pop("published_raw", None)
+    if not target.get("published_at") and not target.get("published_raw") and extra.get("published_raw"):
+        target["published_raw"] = extra["published_raw"]
     if not target.get("summary") and extra.get("summary"):
         target["summary"] = extra["summary"]
+    extra_fields = extra.get("extra")
+    if isinstance(extra_fields, dict) and extra_fields:
+        target_fields = target.get("extra")
+        merged_fields = dict(target_fields) if isinstance(target_fields, dict) else {}
+        for key, value in extra_fields.items():
+            if merged_fields.get(key) in (None, "", [], {}):
+                merged_fields[key] = value
+        if merged_fields:
+            target["extra"] = merged_fields
+    extra_positions = extra.get("engine_positions")
+    if isinstance(extra_positions, dict):
+        target_positions = target.get("engine_positions")
+        merged_positions = dict(target_positions) if isinstance(target_positions, dict) else {}
+        for engine, position in extra_positions.items():
+            if (
+                not isinstance(engine, str)
+                or not engine.strip()
+                or isinstance(position, bool)
+                or not isinstance(position, int)
+            ):
+                continue
+            previous = merged_positions.get(engine)
+            if isinstance(previous, bool) or not isinstance(previous, int) or position < previous:
+                merged_positions[engine] = position
+        if merged_positions:
+            target["engine_positions"] = merged_positions
     # 保留更高分条目的 url/title，避免合并后丢失 canonical 信息
     if (extra.get("rerank_score") or 0) > (target.get("rerank_score") or 0):
         for key in (
@@ -277,9 +306,16 @@ def _merge_duplicate(target: dict, extra: dict) -> None:
             "score",
             "provider_score",
             "provider",
+            "category",
+            "engine",
+            "raw",
         ):
             if extra.get(key) not in (None, ""):
                 target[key] = extra[key]
+    if not target.get("category") and extra.get("category"):
+        target["category"] = extra["category"]
+    if not target.get("engine") and extra.get("engine"):
+        target["engine"] = extra["engine"]
 
 
 def dedupe_results(results: list[dict], query: str, intent: str = "") -> list[dict]:

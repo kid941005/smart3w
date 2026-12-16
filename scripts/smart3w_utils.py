@@ -47,6 +47,8 @@ def main(argv=None):
     p_search.add_argument("--safesearch", type=int, default=0, choices=[0, 1, 2],
                           help="安全搜索: 0=关闭 1=中等 2=严格")
     p_search.add_argument("--engines", default="", help="指定引擎，逗号分隔，如 google,bing")
+    p_search.add_argument("--include-raw", action="store_true",
+                          help="为每条 SearXNG 结果附带 raw 上游原始对象（默认关闭）")
 
     p_sitemap = sub.add_parser("sitemap", help="解析 Sitemap")
     p_sitemap.add_argument("url")
@@ -64,7 +66,8 @@ def main(argv=None):
     if args.command == "search":
         ok = cmd_search(args.query, args.count, args.instance, language=args.language,
                         time_range=args.time_range, categories=args.categories,
-                        safesearch=args.safesearch, engines=args.engines)
+                        safesearch=args.safesearch, engines=args.engines,
+                        include_raw=args.include_raw)
         sys.exit(0 if ok else 1)
     elif args.command == "sitemap":
         cmd_sitemap(args.url, args.max_urls, recursive=args.recursive)
