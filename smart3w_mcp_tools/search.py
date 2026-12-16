@@ -49,21 +49,26 @@ def _attach_search_content(
     succeeded = reused
     if fetch_jobs:
         deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
-        with ThreadPoolExecutor(max_workers=min(3, len(fetch_jobs))) as executor:
+        read_timeout = max(1, int(getattr(srv, "READ_TOP_TIMEOUT", 8)))
+        # read_top 最多 5 条，全部并发提交；每条再受独立的较短墙钟预算约束，
+        # 避免单个慢页面把整次搜索拖到请求级上限。
+        with ThreadPoolExecutor(max_workers=min(5, len(fetch_jobs))) as executor:
             futures = {}
             for index, row, url in fetch_jobs:
-                left = max(1, int(deadline - time.monotonic()) or 1)
+                now = time.monotonic()
+                page_deadline = min(deadline, now + read_timeout)
+                page_timeout = max(1, int(page_deadline - now))
                 future = executor.submit(
                     srv._run_fetch_file,
                     url,
                     "get",
                     True,
-                    min(20, left),
+                    page_timeout,
                     content_max_chars,
                     0,
                     use_cache=True,
                     respect_robots=True,
-                    deadline=deadline,
+                    deadline=page_deadline,
                 )
                 futures[future] = (index, row)
             for future in as_completed(futures):
@@ -149,7 +154,8 @@ def smart3w_search(
         dict: {success, query, provider, engine, instance, params, results,
                result_count, pages_fetched?, has_more?, total_results?,
                read_top?, read_succeeded?, read_failed?, read_reused?,
-               answers?, corrections?, suggestions?, infoboxes?, cached?, log}
+               answers?, corrections?, suggestions?, infoboxes?, cached?, log,
+               provider_failures?（按 provider 的失败分类、状态码与冷却剩余秒数）}
         每条 results 带 title/url/snippet/summary/score/authority/rerank_score；
         SearXNG 结果另带 category/engine/positions/extra，可能带
         engine_positions/published_at/published_at_source/published_raw/raw；

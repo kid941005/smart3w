@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -186,13 +187,15 @@ def _write_effective(path: str | None, url: str) -> None:
         pass
 
 
-def _write_body(output: str, chunks, max_bytes: int | None = None) -> None:
+def _write_body(output: str, chunks, max_bytes: int | None = None, deadline: float | None = None) -> None:
     """先写 .part 再原子替换，避免异常时留下被误判为成功的半截文件。"""
     part = output + ".part"
     try:
         with open(part, "wb") as fh:
             total = 0
             for chunk in chunks:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("读取响应体超过总超时")
                 total += len(chunk)
                 if max_bytes is not None and total > max_bytes:
                     raise DownloadTooLarge(f"响应体超过下载上限 {max_bytes} 字节")
@@ -411,6 +414,7 @@ def _fetch_with_httpx(
     if httpx is None:
         raise HTTPXUnavailable("httpx 未安装，无法使用 Python HTTP 抓取")
     timeout = max(1, int(timeout))
+    deadline = time.monotonic() + timeout
     max_redirects = max(0, int(max_redirects))
     checker = RobotsChecker() if respect_robots and RobotsChecker is not None else None
     headers = {
@@ -431,7 +435,10 @@ def _fetch_with_httpx(
         # 每跳单独建客户端：重定向可能改变 host，NO_PROXY/代理选择要随之变化；
         # trust_env=False 避免 httpx 解析 NO_PROXY 中的 [::1] 时报 Invalid port。
         pinned_ip = _pinned_ip_for(current)
-        timeout_obj = httpx.Timeout(timeout, connect=min(timeout, 10))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise httpx.TimeoutException(f"抓取超时（>{timeout}s）")
+        timeout_obj = httpx.Timeout(remaining, connect=min(remaining, 10))
         if pinned_ip:
             parsed = urllib.parse.urlsplit(current)
             host = (parsed.hostname or "").strip().strip("[]")
@@ -482,7 +489,7 @@ def _fetch_with_httpx(
                     except ValueError:
                         pass
                 Path(output).parent.mkdir(parents=True, exist_ok=True)
-                _write_body(output, response.iter_bytes(), max_bytes)
+                _write_body(output, response.iter_bytes(), max_bytes, deadline=deadline)
                 _write_effective(effective_url_path, str(response.url))
                 return response.headers.get("content-type", "")
 

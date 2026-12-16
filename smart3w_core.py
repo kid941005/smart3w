@@ -17,6 +17,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from smart3w_dates import normalize_published_at
+from smart3w_provider_health import classify_provider_error
 from smart3w_query import parse_query
 from smart3w_rank import finalize_results
 from smart3w_search_providers import (
@@ -1124,6 +1125,8 @@ def search_web(query, count=10, instance=None, language="", time_range="",
     searxng_unresponsive: list = []
     searxng_error_code: str = ""
     external_count = min(50, max(count, count * 2))
+    provider_failures: list[dict[str, object]] = []
+    auth_skips: list[dict[str, str]] = []
 
     for name in chain:
         if name == "searxng":
@@ -1158,13 +1161,37 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             )
         except ProviderError as exc:
             errors.append(f"{name}: {exc}")
-            # 鉴权失败（401/403）是配置问题，重试无意义，但不该中断整条 fallback 链
-            if getattr(exc, "status", None) in (401, 403):
-                skipped.append(
-                    {"provider": name, "reason": f"鉴权失败（HTTP {exc.status}），已跳过: {exc}"}
+            category = classify_provider_error(exc)
+            failure: dict[str, object] = {
+                "provider": name,
+                "category": category,
+                "retryable": bool(exc.retryable),
+            }
+            if exc.status:
+                failure["status"] = exc.status
+            if exc.code and exc.code != "PROVIDER_ERROR":
+                failure["error_code"] = exc.code
+            retry_wait: float | None = None
+            info = getattr(exc, "health", None)
+            if isinstance(info, dict):
+                seconds = info.get("cooldown_seconds")
+                if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
+                    retry_wait = max(0.0, float(seconds))
+                    failure["retry_after_seconds"] = round(retry_wait, 3)
+            provider_failures.append(failure)
+            # 鉴权失败是配置/key 问题：冷却当前 key，并在整条 fallback 链结束后
+            # 仅对最终未成功的 provider 记入 provider_skipped（多 key 轮换成功不算跳过）。
+            if category == "auth":
+                reason = (
+                    f"所有 API key 均在冷却（鉴权失败），约 {max(1, int((retry_wait if retry_wait is not None else 1.0) + 0.999))} 秒后重试: {exc}"
+                    if exc.code == "PROVIDER_COOLDOWN"
+                    else f"鉴权失败（HTTP {exc.status}），已跳过: {exc}"
                 )
+                auth_skips.append({"provider": name, "reason": reason})
                 continue
-            if not exc.retryable:
+            # 额度耗尽、风控拦截或上游返回不可用响应时，重试同一请求无意义，
+            # 但应换下一个 provider，而不是终止整条 fallback。
+            if not exc.retryable and category not in ("quota", "bot_wall", "invalid_response"):
                 break
             continue
         if rows:
@@ -1175,6 +1202,11 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         errors.append(f"{name}: 无结果")
 
     out["providers_tried"] = tried
+    if provider_failures:
+        out["provider_failures"] = provider_failures
+    for item in auth_skips:
+        if item["provider"] != used_provider:
+            skipped.append(item)
     if not used_provider:
         out["error"] = "; ".join(errors) or "所有搜索 provider 均失败"
         if searxng_unresponsive:

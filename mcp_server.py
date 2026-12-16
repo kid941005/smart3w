@@ -65,6 +65,7 @@ from smart3w_interact import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 
     run_interaction,
     validate_profile,
 )
+from smart3w_search_providers import provider_health_status  # noqa: F401 - 供 doctor 通过 srv 报告 provider 健康状态
 from smart3w_url_utils import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
     normalize_url,
     ssrf_blocked,
@@ -165,6 +166,8 @@ SEARCH_CACHE = TTLCache()
 # 搜索缓存按查询时效分级：day/week 这类强时效查询用更短 TTL
 SEARCH_CACHE_TTL = max(0, _env_int("SMART3W_SEARCH_CACHE_TTL", DEFAULT_CACHE_TTL))
 SEARCH_CACHE_RECENT_TTL = max(0, _env_int("SMART3W_SEARCH_RECENT_CACHE_TTL", 60))
+# read_top 单页抓取墙钟预算：单个慢页面不能把搜索即读拖到整请求上限。
+READ_TOP_TIMEOUT = max(1, min(60, _env_int("SMART3W_READ_TOP_TIMEOUT", 8)))
 ROBOTS_CHECKER = RobotsChecker()
 RATE_LIMITER = DomainRateLimiter()
 
@@ -922,6 +925,7 @@ from smart3w_mcp_tools import (  # noqa: E402
     smart3w_interact,
     smart3w_job,
     smart3w_map,
+    smart3w_scholar,
     smart3w_search,
     smart3w_sitemap,
 )
@@ -937,6 +941,7 @@ for _tool in (
     smart3w_extract,
     smart3w_job,
     smart3w_interact,
+    smart3w_scholar,
     smart3w_sitemap,
     smart3w_doctor,
 ):

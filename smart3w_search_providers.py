@@ -17,6 +17,13 @@ from typing import Any
 import httpx
 
 from smart3w_dates import normalize_published_at
+from smart3w_provider_health import (
+    KEY_SCOPED_CATEGORIES,
+    ProviderHealthStore,
+    get_provider_health_store,
+    key_fingerprint,
+    parse_retry_after,
+)
 from smart3w_query import ParsedQuery
 
 DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
@@ -35,11 +42,28 @@ DEEPSEEK_TIME_RANGE_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
 class ProviderError(RuntimeError):
     """provider 调用失败；retryable 只影响 fallback 决策，不代表可无限重试。"""
 
-    def __init__(self, message: str, *, code: str = "PROVIDER_ERROR", retryable: bool = True, status: int = 0):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "PROVIDER_ERROR",
+        retryable: bool = True,
+        status: int = 0,
+        retry_after: float | None = None,
+        provider_code: str = "",
+        provider_message: str = "",
+        category: str = "",
+    ):
         super().__init__(message)
         self.code = code
         self.retryable = retryable
         self.status = status
+        self.retry_after = retry_after
+        self.provider_code = provider_code
+        # provider 返回的错误说明只用于本地分类，不写入日志、状态文件或异常文本。
+        self.provider_message = provider_message
+        self.category = category
+        self.health: dict[str, Any] | None = None
 
 
 def _clip(value: str, limit: int) -> str:
@@ -90,17 +114,26 @@ class SearchResult:
 class SearchProvider:
     name = "base"
     key_envs: tuple[str, ...] = ()
+    multi_key_envs: tuple[str, ...] = ()
     base_url = ""
 
     def available(self) -> bool:
         return bool(self.api_key())
 
     def api_key(self) -> str:
-        for name in self.key_envs:
-            value = (os.environ.get(name) or "").strip()
-            if value:
-                return value
-        return ""
+        keys = self.api_keys()
+        return keys[0] if keys else ""
+
+    def api_keys(self) -> list[str]:
+        """读取并去重多个 key；复数环境变量优先，支持逗号/分号/换行分隔。"""
+        keys: list[str] = []
+        for env_name in (*self.multi_key_envs, *self.key_envs):
+            raw = os.environ.get(env_name) or ""
+            for part in re.split(r"[\r\n,;]+", raw):
+                value = part.strip()
+                if value and value not in keys:
+                    keys.append(value)
+        return keys
 
     def search(
         self,
@@ -111,6 +144,7 @@ class SearchProvider:
         time_range: str,
         need_content: bool,
         intent: str = "",
+        api_key: str = "",
     ) -> list[SearchResult]:
         raise NotImplementedError
 
@@ -119,8 +153,90 @@ class SearchProvider:
             "name": self.name,
             "available": self.available(),
             "key_env": list(self.key_envs),
+            "multi_key_env": list(self.multi_key_envs),
+            "key_count": len(self.api_keys()),
             "base_url": self.base_url,
         }
+
+
+ERROR_BODY_READ_LIMIT = 16 * 1024
+
+
+def _read_error_body(response: Any) -> bytes:
+    """有界读取非 2xx 响应体，仅用于提取错误类型；失败时按无响应体处理。"""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        for chunk in response.iter_bytes():
+            if not isinstance(chunk, (bytes, bytearray)):
+                continue
+            room = ERROR_BODY_READ_LIMIT - total
+            if room <= 0:
+                break
+            piece = bytes(chunk[:room])
+            chunks.append(piece)
+            total += len(piece)
+            if total >= ERROR_BODY_READ_LIMIT:
+                break
+    except Exception:  # noqa: BLE001 - 错误分类是尽力而为，不能掩盖原始 HTTP 失败
+        pass
+    return b"".join(chunks)
+
+
+def _clean_provider_code(value: Any) -> str:
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        return ""
+    return re.sub(r"[^a-zA-Z0-9_.:-]", "", str(value))[:64].lower()
+
+
+def _provider_error_details(raw: bytes) -> tuple[str, str]:
+    """从上游错误响应中尽量提取结构化 code 与简短 message，供健康分类使用。"""
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        return "", ""
+    message = ""
+    code = ""
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            code = _clean_provider_code(error.get("code") or error.get("type") or error.get("status") or error.get("error_code"))
+            message = error.get("message") or error.get("detail") or error.get("msg") or ""
+        elif isinstance(error, str):
+            code = _clean_provider_code(error if len(error) <= 64 and " " not in error else "")
+            message = error
+        if not code:
+            code = _clean_provider_code(payload.get("code") or payload.get("error_code") or payload.get("errorCode"))
+        if not message:
+            message = payload.get("message") or payload.get("detail") or payload.get("msg") or ""
+        if not isinstance(message, str):
+            message = json.dumps(message, ensure_ascii=False)[:400] if isinstance(message, (dict, list)) else str(message)
+    else:
+        message = text
+    return code, re.sub(r"\s+", " ", message).strip()[:300]
+
+
+def _body_retry_after(raw: bytes) -> float | None:
+    """部分 provider（如 OpenAlex）在错误 JSON 中用 retryAfter 返回等待秒数。"""
+    try:
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for key in ("retryAfter", "retry_after"):
+        if key not in payload:
+            continue
+        value = payload.get(key)
+        # 只接受有限的非负数字；布尔和负数不是等待时间。
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            parsed = parse_retry_after(value)
+            if parsed is not None:
+                return parsed
+    return None
 
 
 def _request_json(
@@ -139,11 +255,22 @@ def _request_json(
             with client.stream(method, url, headers=headers, params=params, json=json_body) as response:
                 status = response.status_code
                 if status < 200 or status >= 300:
+                    response_headers = getattr(response, "headers", None)
+                    retry_after_header = response_headers.get("retry-after") if response_headers is not None else None
+                    retry_after = parse_retry_after(retry_after_header)
+                    raw_error = _read_error_body(response)
+                    provider_code, provider_message = _provider_error_details(raw_error)
+                    if retry_after is None:
+                        # HTTP 头优先；缺失时再读取错误体的 retryAfter/retry_after。
+                        retry_after = _body_retry_after(raw_error)
                     raise ProviderError(
                         f"{urllib.parse.urlsplit(url).hostname} 返回 HTTP {status}",
                         code=f"HTTP_{status}",
                         retryable=status in (408, 409, 425, 429) or status >= 500,
                         status=status,
+                        retry_after=retry_after,
+                        provider_code=provider_code,
+                        provider_message=provider_message,
                     )
                 total = 0
                 for chunk in response.iter_bytes():
@@ -259,10 +386,11 @@ def _authority_value(value: object) -> int | None:
 class DeepSeekProvider(SearchProvider):
     name = "deepseek"
     key_envs = ("SMART3W_DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY")
+    multi_key_envs = ("SMART3W_DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEYS")
     base_url = DEEPSEEK_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent=""):
-        key = self.api_key()
+    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+        key = api_key or self.api_key()
         if not key:
             raise ProviderError("未配置 DeepSeek API key", code="MISSING_KEY", retryable=False)
         search_query = _deepseek_query(query or parsed.cleaned, language, time_range)
@@ -313,10 +441,11 @@ class DeepSeekProvider(SearchProvider):
 class TavilyProvider(SearchProvider):
     name = "tavily"
     key_envs = ("SMART3W_TAVILY_API_KEY", "TAVILY_API_KEY")
+    multi_key_envs = ("SMART3W_TAVILY_API_KEYS", "TAVILY_API_KEYS")
     base_url = TAVILY_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent=""):
-        key = self.api_key()
+    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+        key = api_key or self.api_key()
         if not key:
             raise ProviderError("未配置 Tavily API key", code="MISSING_KEY", retryable=False)
         body: dict[str, Any] = {
@@ -363,10 +492,11 @@ class TavilyProvider(SearchProvider):
 class BraveProvider(SearchProvider):
     name = "brave"
     key_envs = ("SMART3W_BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY", "BRAVE_API_KEY")
+    multi_key_envs = ("SMART3W_BRAVE_API_KEYS", "BRAVE_SEARCH_API_KEYS", "BRAVE_API_KEYS")
     base_url = BRAVE_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent=""):
-        key = self.api_key()
+    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+        key = api_key or self.api_key()
         if not key:
             raise ProviderError("未配置 Brave Search API key", code="MISSING_KEY", retryable=False)
         brave_query = parsed.cleaned or query
@@ -435,6 +565,26 @@ def provider_status() -> list[dict[str, Any]]:
         {"name": "searxng", "available": True, "key_env": [], "base_url": "配置的 SEARXNG_INSTANCE"},
         *[PROVIDERS[name].status() for name in EXTERNAL_PROVIDER_ORDER],
     ]
+
+
+def provider_health_status(health: ProviderHealthStore | None = None) -> list[dict[str, Any]]:
+    """诊断用：第三方 provider 的配置、可用 key 数与冷却状态（绝不含 key 明文）。"""
+    store = health if health is not None else get_provider_health_store()
+    result: list[dict[str, Any]] = []
+    for name in EXTERNAL_PROVIDER_ORDER:
+        provider = PROVIDERS[name]
+        info = provider.status()
+        ids = [key_fingerprint(name, key) for key in provider.api_keys()]
+        info["health"] = store.status(name, ids) if ids else {
+            "provider": name,
+            "state": "not_configured",
+            "configured_keys": 0,
+            "ready_keys": 0,
+            "cooling_keys": 0,
+            "keys": [],
+        }
+        result.append(info)
+    return result
 
 
 def _configured_chain(value: str) -> list[str]:
@@ -509,17 +659,70 @@ def search_external(
     time_range: str,
     need_content: bool,
     intent: str = "",
+    health: ProviderHealthStore | None = None,
 ) -> list[dict[str, Any]]:
     provider = PROVIDERS.get(name)
     if provider is None:
         raise ProviderError(f"未知 provider: {name}", code="UNKNOWN_PROVIDER", retryable=False)
-    rows = provider.search(
-        query,
-        parsed,
-        count,
-        language,
-        time_range,
-        need_content,
-        intent=intent,
-    )
-    return [row.to_dict() for row in rows]
+    keys = provider.api_keys()
+    if not keys:
+        # 保留各 provider 原有的缺少 key 报错；正常调用链已在 resolve_chain 过滤。
+        return [
+            row.to_dict()
+            for row in provider.search(
+                query, parsed, count, language, time_range, need_content, intent=intent
+            )
+        ]
+    store = health if health is not None else get_provider_health_store()
+    key_ids = [key_fingerprint(name, key) for key in keys]
+    key_by_id = dict(zip(key_ids, keys))
+    ready = store.candidate_keys(name, key_ids)
+    if not ready:
+        cooldown = store.cooling_summary(name, key_ids) or {
+            "category": "rate_limit",
+            "retry_after_seconds": 1.0,
+            "cooldown_until": None,
+        }
+        remaining = float(cooldown["retry_after_seconds"])
+        error = ProviderError(
+            f"{name} 所有 API key 均在冷却中，约 {max(1, int(remaining + 0.999))} 秒后重试",
+            code="PROVIDER_COOLDOWN",
+            retryable=True,
+            retry_after=remaining,
+            category=str(cooldown["category"]),
+        )
+        error.health = {
+            "category": str(cooldown["category"]),
+            "cooldown_seconds": remaining,
+            "cooldown_until": cooldown.get("cooldown_until"),
+        }
+        raise error
+
+    last_error: ProviderError | None = None
+    for key_id in ready:
+        try:
+            rows = provider.search(
+                query,
+                parsed,
+                count,
+                language,
+                time_range,
+                need_content,
+                intent=intent,
+                api_key=key_by_id[key_id],
+            )
+        except ProviderError as exc:
+            info = store.record_failure(name, key_id, exc)
+            category = str(info["category"])
+            exc.category = category
+            exc.health = info
+            last_error = exc
+            if category in KEY_SCOPED_CATEGORIES:
+                # 鉴权/额度/限流/风控可能是单 key 问题：同一请求立即换下一个健康 key。
+                continue
+            raise
+        store.record_success(name, key_id)
+        return [row.to_dict() for row in rows]
+    if last_error is not None:
+        raise last_error
+    raise ProviderError(f"{name} 没有可用的 API key", code="MISSING_KEY", retryable=False, category="auth")

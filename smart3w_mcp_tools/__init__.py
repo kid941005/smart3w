@@ -5,6 +5,7 @@ from .fetch import smart3w_fetch
 from .interact import smart3w_interact
 from .jobs import smart3w_job
 from .map import smart3w_map
+from .scholar import smart3w_scholar
 from .search import smart3w_search
 from .sitemap import smart3w_sitemap
 
@@ -17,5 +18,6 @@ __all__ = [
     "smart3w_job",
     "smart3w_interact",
     "smart3w_sitemap",
+    "smart3w_scholar",
     "smart3w_doctor",
 ]

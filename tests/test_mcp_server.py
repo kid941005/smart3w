@@ -451,6 +451,38 @@ def test_search_read_top_records_fetch_failure(monkeypatch):
     assert result["read_failed"] == 1
 
 
+def test_search_read_top_caps_each_fetch_and_runs_in_parallel(monkeypatch):
+    urls = [f"https://example.com/{index}" for index in range(5)]
+    payload = {
+        "success": True,
+        "query": "read-top-budget",
+        "results": [{"title": str(i), "url": u, "snippet": "s"} for i, u in enumerate(urls)],
+        "result_count": len(urls),
+    }
+    monkeypatch.setattr(mcp_server, "search_web", lambda *args, **kwargs: payload)
+    monkeypatch.setattr(mcp_server, "READ_TOP_TIMEOUT", 3)
+    barrier = threading.Barrier(len(urls))
+    deadlines = []
+    timeouts = []
+
+    def fake_fetch(url, *args, **kwargs):
+        deadlines.append(kwargs.get("deadline"))
+        timeouts.append(args[2])
+        barrier.wait(timeout=2)
+        return {"success": True, "content": "正文", "truncated": False, "total_length": 2}
+
+    monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
+    started = time.monotonic()
+    result = mcp_server.smart3w_search("read-top-budget", count=5, read_top=5)
+    elapsed = time.monotonic() - started
+
+    assert result["read_succeeded"] == 5
+    assert len(deadlines) == 5
+    assert all(d is not None and started < d <= started + 3.5 for d in deadlines)
+    assert all(1 <= t <= 3 for t in timeouts)
+    assert elapsed < 4
+
+
 def test_search_rejects_invalid_read_top():
     result = mcp_server.smart3w_search("q", read_top=6)
     assert result["success"] is False

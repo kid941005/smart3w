@@ -1,7 +1,7 @@
 ---
 name: smart3w
-description: 智能网页抓取路由 + SearXNG 搜索，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持 SearXNG / DeepSeek / Tavily / Brave 多 provider、查询操作符（site/lang/after/before/短语/排除词）、统一重排、去重与来源多样性、多实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
-version: 2.14.0
+description: 智能网页抓取路由 + SearXNG 搜索 + 学术检索，支持 OpenAlex/Crossref 论文搜索、作品、引用、参考文献与开放获取全文，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持 SearXNG / DeepSeek / Tavily / Brave 多 provider、查询操作符（site/lang/after/before/短语/排除词）、统一重排、去重与来源多样性、多实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
+version: 2.15.0
 license: MIT
 ---
 
@@ -163,11 +163,25 @@ cargo build --release --locked
 
 当 `count` 超过单页结果数时，会自动请求 `pageno` 后续页（最多 10 页）。
 
+### 学术检索
+
+```bash
+# 论文搜索：默认 OpenAlex，失败回退 Crossref；stdout 为 JSON
+./scripts/fetch.sh scholar search "quantum computing" --count 5 --year-from 2020
+# 作品详情 / 引用 / 参考文献 / 开放获取全文（DOI 或 OpenAlex Work ID）
+./scripts/fetch.sh scholar work "10.1371/journal.pone.0090087"
+./scripts/fetch.sh scholar citations "10.1371/journal.pone.0090087" --count 5
+./scripts/fetch.sh scholar fulltext "10.1371/journal.pone.0090087" --max-chars 8000
+```
+
+支持 `--source auto|openalex|crossref`、`--page`、`--year-from`、`--year-to`、`--open-access-only`、`--sort relevance|cited|newest`、`--no-abstract`、`--fetch-mode smart|get|fetch|stealthy`、`--timeout`、`--max-chars`、`--content-query`、`--max-tokens`；也可直接调用 `scripts/smart3w_scholar.py`。
+
 ### MCP 工具
 
 | 工具 | 说明 |
 | --- | --- |
-| `smart3w_search` | 多 provider 搜索（SearXNG / DeepSeek / Tavily / Brave）、查询操作符、统一重排、去重与来源多样性、TTL 缓存；`read_top` 可直接复用正文或抓取前 N 条 |
+| `smart3w_search` | 多 provider 搜索（SearXNG / DeepSeek / Tavily / Brave，多 key 轮换与冷却）、查询操作符、统一重排、去重与来源多样性、TTL 缓存；`read_top` 可直接复用正文或按单条预算并行抓取前 N 条 |
+| `smart3w_scholar` | 学术检索（OpenAlex / Crossref）：论文搜索、作品详情、引用、参考文献与开放获取全文；独立于通用搜索 provider 链，全文抓取复用 `smart3w_fetch` 安全策略 |
 | `smart3w_fetch` | 单 URL 抓取（smart/get/fetch/stealthy，缓存 + robots + 限速；自动解析 PDF/Office；可选 `query` 相关段落筛选与 `max_age_seconds` 缓存新鲜度） |
 | `smart3w_crawl` | 批量抓取显式 URL，或用 `seed_url` + `max_depth`/`max_pages` 递归 BFS 抓取；`run_async=true` 提交后台任务 |
 | `smart3w_map` | 站点 URL 发现（sitemap + 首页链接 + 可选搜索） |
@@ -175,7 +189,7 @@ cargo build --release --locked
 | `smart3w_job` | 查询或取消后台 crawl 任务 |
 | `smart3w_interact` | 真实浏览器交互：点击 / 填写 / 登录 / 翻页，支持 Cookie 与持久化 profile |
 | `smart3w_sitemap` | Sitemap / Sitemap Index 解析（可选 `recursive` 递归展开）；返回 `urls`（含 `url`/`type`/`lastmod`）、`count`、`truncated`、`errors` 与兼容的 `output` 文本 |
-| `smart3w_doctor` | 运行依赖与环境自检（含 Rust 加速后端状态） |
+| `smart3w_doctor` | 运行依赖与环境自检（含 Rust 加速后端状态）；`providers` 返回各外部 provider 的 key 数量与只读健康快照 |
 
 > `smart3w_search` / `smart3w_sitemap` 直接调用 `smart3w_core.py`；
 > `smart3w_map` / `smart3w_extract` 与递归 crawl 的链接发现复用 `smart3w_discovery.py`；
@@ -188,12 +202,23 @@ cargo build --release --locked
 ### 搜索 provider、操作符与重排
 
 - **provider**：`smart3w_search(provider="searxng|deepseek|tavily|brave|auto")`；默认由 `SMART3W_SEARCH_PROVIDER` 决定（空 = searxng）。`auto` 时站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG，`need_content` 优先 DeepSeek/Tavily。`intent` 只用于本地重排；DeepSeek provider 额外将 `intent`（截断 128 字符）作为 `ori_question`，并将 `language`/`time_range` 映射为 `lang:`/`after:` 操作符（`language` 取主语言代码，如 `zh-CN`→`zh`）。
-- **降级**：`fallback="tavily,searxng"` 或环境变量 `SMART3W_SEARCH_FALLBACKS`；仅 408/409/425/429/5xx/超时/网络错误降级，400 等参数错误立即返回；无 key 的 provider 自动跳过并记录到 `provider_skipped`。
+- **降级**：`fallback="tavily,searxng"` 或环境变量 `SMART3W_SEARCH_FALLBACKS`；参数错误立即返回；配额、鉴权与 bot 风控可换 provider，网络/超时/服务端错误/无效响应也可降级；无 key 的 provider 自动跳过并记录到 `provider_skipped`。
+- **provider 健康与多 key**：DeepSeek / Tavily / Brave 可用 `SMART3W_*_API_KEYS`（逗号/分号/换行分隔，优先于单 key 变量）。失败分类为 `auth` / `quota` / `rate_limit` / `bot_wall` / `server_error` / `timeout` / `network` / `invalid_response` / `client_error` / `unknown`；前四类按 key 冷却并自动轮换其它 key，服务级类别按 provider 冷却。默认冷却依次为 15 分钟 / 6 小时 / 60 秒 / 5 分钟 / 30 秒 / 20 秒 / 20 秒 / 60 秒；上游 `Retry-After` 显式值优先，受 `SMART3W_PROVIDER_COOLDOWN_MAX` 上限约束（默认 86400 秒，最大 7 天）。默认仅内存，`SMART3W_PROVIDER_HEALTH_FILE` 指向可写 JSON 文件时跨进程持久化；只存 key 指纹，不存明文或原始上游错误体。`provider_failures` 在外部 provider 失败时列出类别、可重试性、HTTP 状态与冷却剩余秒数（某 key 失败但后来轮换成功也可能保留该条，不等于最终失败）；`doctor` 的 `providers` 仅展示健康快照，不发起额外请求。
 - **查询操作符**：`site:example.com`、`-site:example.com`、`lang:zh`、`after:2025-01-01`、`before:2025-12-31`、`"exact phrase"`、`-exclude`；解析结果写入顶层 `params.operators`，并在本地按域名/短语/日期过滤。
 - **统一字段**：每条结果含 `rerank_score`（0-3）、`authority`（0-4）、`summary`、`published_at`、`site_name`、`provider`；排序权重为相关性 0.45、权威 0.25、时效 0.15、共识 0.15，并做近重复合并与同域最多 2 条（不足回填）。DeepSeek/Tavily 结果额外带 `provider_score`、`provider_signal`（0-1）、`quality`（high/medium/low），仅作同分 tiebreaker；`authority=-1` 按未知回退域名规则。
 - **SearXNG 透传**：每条结果带 `category`、主引擎 `engine`、`positions`、`engine_positions`（引擎→原始位置，合并取最早）与 `extra`。`extra` 仅保留白名单中的非空标量或标量列表：`author` / `source` 通用；`images` 的 `img_src` / `thumbnail_src` / `resolution` / `img_format`；`science` 的 `doi` / `pdf_url` / `html_url` / `journal` / `publisher` / `authors` / `date_of_publication` / `issn` / `isbn`；`it` 的 `package_name` / `homepage` / `source_code_url` / `license_name` / `license_url` / `maintainer` / `tags` / `popularity`。发布时间可解析时返回 `published_at` / `published_at_source`，解析失败保留 `published_raw`。
 - **翻页与原始对象**：SearXNG 顶层返回 `pages_fetched` 与 `has_more`，实例提供合法 `number_of_results` 时附 `total_results`；仅有 `answers` / `infoboxes` 的响应也算成功。`include_raw=true` 额外返回每条结果的原始 `raw`，默认 `false`（增大响应与缓存，仅 SearXNG，开关参与缓存隔离）。
 - **评估**：`python scripts/search_eval.py --limit 10 --k 10 --fail-under 0.6`；数据集 `eval/search_queries.json`（40 条），输出 Hit@K、MRR、域名/术语命中率与成功率。
+- **搜索即读预算**：`SMART3W_READ_TOP_TIMEOUT`（默认 8 秒）限制每条 `read_top` 正文抓取；最多并行 5 条，单条超时记入该条的 `read_error`，不占满后续条目预算。
+
+### 学术检索（`smart3w_scholar`）
+
+- **入口**：`smart3w_scholar(action="search", query="...", identifier="", source="auto", count=10, page=1, year_from=0, year_to=0, open_access_only=false, sort="relevance", include_abstract=true, fetch_mode="smart", timeout=20, max_chars=20000, content_query="", max_tokens=0)`。CLI：`./scripts/fetch.sh scholar <action> [target] [flags]`。
+- **actions**：`search` 使用 `query`（1-500 字符）；`work` / `citations` / `references` / `fulltext` 使用 `identifier`（DOI 或 OpenAlex Work ID，如 `W1986241456`）。`count` 1-25、`page` 1-50、年份 `0`（不限）或 `1000-9999`、`timeout` 为每次元数据/全文请求超时（1-120 秒，非整次调用总预算）。
+- **来源**：`search` 和 DOI `work` 的 `auto` 先 OpenAlex 后 Crossref；OpenAlex 失败后在成功结果中保留 `source_failures`。`citations` / `references` / `open_access_only=true` 仅 OpenAlex；`source=crossref` 只支持搜索、DOI 作品及显式全文章节，且不支持 `open_access_only`。该工具不替换 `smart3w_search` 默认链，也不会自动降级到普通网页搜索。
+- **结果**：`success`、`action`、`source`，`search`/`citations`/`references` 返回 `results`、`returned`、`has_more` 与（上游提供时）`total_results`；`work` / `fulltext` 返回经白名单清洗的 `paper`（含 `title`、`authors`、`doi`、`year`/`published_at`、`open_access`、`primary_location`/`best_oa_location`、`cited_by_count`、`referenced_works_count` 等，按上游可用字段为准；摘要最长 4000 字符）。`source_failures` 仅代表曾失败的来源，不等于最终失败。
+- **开放全文**：`auto`/OpenAlex 下只选择开放获取位置（最多 3 个候选：优先 PDF、OA URL、落地页），不把付费出版社落地页当开放全文；仅显式 `source=crossref` 时才尝试 Crossref 记录的 `publisher_pdf` / `publisher_landing`（不保证开放或可读）。候选按顺序交给 `smart3w_fetch`（复用 SSRF/robots/限速/缓存），失败后尝试下一个。成功时带 `paper`、`fulltext_url`、`fulltext_kind`（`oa_pdf` / `oa_url` / `oa_landing` / `publisher_pdf` / `publisher_landing`）、`attempts` 及抓取正文/压缩字段；支持 `max_chars`（0 不限，最高 200000）、`content_query`、`max_tokens`（0 不限）。
+- **错误**：参数错误 `INVALID_ARGUMENT`（不产生上游请求）；元数据来源全部失败 `SCHOLAR_PROVIDER_ERROR`；没有开放获取候选 `NO_OPEN_ACCESS`；候选全部抓取失败 `FULLTEXT_FETCH_FAILED`。失败/诊断字段仅为脱敏类别、状态码、可重试性与冷却秒数，绝不返回 API key 或原始上游错误体。可选 `SMART3W_OPENALEX_API_KEY` / `OPENALEX_API_KEY` 仅用于元数据请求，不输出。
 
 **文档解析**：`smart3w_fetch` 自动把 PDF、DOCX、XLSX、PPTX 解析为 Markdown；结果增加 `format`、`pages`、`sheets`、`slides`、`paragraphs`、`tables`、`chars`、`document`。旧版 Office 文件和扫描版 PDF 会返回明确错误。PDF / XLSX / CSV 在 Rust 后端可用时优先由 `smart3w-rs` 解析，失败自动回退纯 Python。
 
@@ -300,6 +325,10 @@ cargo build --release --locked
 | `SMART3W_DEEPSEEK_API_KEY` | 空 | DeepSeek Search key（也接受 `DEEPSEEK_API_KEY`） |
 | `SMART3W_TAVILY_API_KEY` | 空 | Tavily key（也接受 `TAVILY_API_KEY`） |
 | `SMART3W_BRAVE_API_KEY` | 空 | Brave key（也接受 `BRAVE_SEARCH_API_KEY` / `BRAVE_API_KEY`） |
+| `SMART3W_DEEPSEEK_API_KEYS` / `SMART3W_TAVILY_API_KEYS` / `SMART3W_BRAVE_API_KEYS` | 空 | 各 provider 的多个 key（逗号/分号/换行分隔，优先于单 key 变量；也接受对应的无前缀复数变量） |
+| `SMART3W_PROVIDER_HEALTH_FILE` | 空（仅内存） | provider 冷却状态持久化文件，只存 key 指纹；容器建议可写挂载目录下路径 |
+| `SMART3W_PROVIDER_COOLDOWN_MAX` | `86400` | 单次冷却上限秒数（含 `Retry-After`），最大 7 天 |
+| `SMART3W_OPENALEX_API_KEY` | 空 | 可选 OpenAlex API key（也接受 `OPENALEX_API_KEY`），仅用于 `smart3w_scholar` 元数据请求，不作用于通用网页搜索 |
 | `SMART3W_SSL_VERIFY` | `1` | 是否校验 TLS 证书；自签证书实例可设为 `0`（不推荐） |
 | `SMART3W_MAX_DOWNLOAD_BYTES` | `52428800` | 单次下载上限（字节）；Python HTTP 与 curl 生效，scrapling/stealthy 无法强制中断 |
 | `SMART3W_MAX_REDIRECTS` | `10` | curl 回退时手动跟随的最大重定向次数；每跳重新做策略校验 |

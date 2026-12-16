@@ -39,6 +39,8 @@ def smart3w_doctor(check_search: bool = False) -> dict[str, object]:
     except srv.FetchError as exc:
         return {"success": False, "error": str(exc), "error_code": exc.error_code}
     result: dict[str, object] = {"success": True, "output": output.strip()}
+    # 只读健康快照：API key 数量、按 key 的冷却分类与剩余时间；不发起额外请求。
+    result["providers"] = srv.provider_health_status()
     if check_search:
         result["search"] = _check_search_health()
     try:

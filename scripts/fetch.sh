@@ -17,6 +17,11 @@ ACTION="${1:-smart}"
 # "2>/dev/null" 解析为 stderr 重定向，实际等价于 shift 1（易误读，故显式写 1）。
 shift 1 2>/dev/null || true
 
+# 学术检索由独立 Python CLI 处理（OpenAlex/Crossref 元数据 + 开放全文）；早于通用抓取参数解析转交。
+if [[ "$ACTION" == "scholar" ]]; then
+    exec "$PYTHON_BIN" "$SCRIPT_DIR/smart3w_scholar.py" "$@"
+fi
+
 # 默认值与 smart3w_core.DEFAULT_INSTANCE 保持一致
 SEARXNG_INSTANCE="${SEARXNG_INSTANCE:-https://searxng.example.com:59826}"
 
@@ -1033,6 +1038,7 @@ case "$ACTION" in
         echo "  $0 stealthy <URL> [输出文件]    仅使用 scrapling stealthy 反爬抓取"
         echo "  $0 smart <URL> [输出文件]       自动按 Python HTTP → curl → scrapling HTTP → stealthy 降级"
         echo "  $0 sitemap <url> [最大条数] [--recursive]  Sitemap 解析（可选递归展开 Index）"
+        echo "  $0 scholar <action> <查询词|DOI|W...>  学术检索/引用/开放全文（action: search/work/citations/references/fulltext）"
         echo "  $0 doctor [--check-search]       检查运行依赖与环境"
         echo "  $0 smoke                         最小抓取 smoke test"
         echo ""

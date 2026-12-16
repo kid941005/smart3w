@@ -2,6 +2,7 @@
 
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -53,6 +54,19 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "http://169.254.169.254/latest/meta-data")
             self.end_headers()
             return
+        if self.path == "/slow-body":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "40")
+            self.end_headers()
+            try:
+                for _ in range(40):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.05)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         self.send_response(404)
         self.end_headers()
 
@@ -93,6 +107,18 @@ def test_markdown_content_type_is_returned(local_server, tmp_path):
 
     assert output.read_text(encoding="utf-8") == "# Hello\n\nMarkdown body\n"
     assert content_type.startswith("text/markdown")
+
+
+def test_httpx_fetch_enforces_total_deadline_on_slow_body(local_server, tmp_path):
+    output = tmp_path / "slow.txt"
+    started = time.monotonic()
+    with pytest.raises((TimeoutError, smart3w_http.httpx.TimeoutException)):
+        smart3w_http.fetch_url(local_server + "/slow-body", str(output), timeout=1)
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 1.8
+    assert not output.exists()
+    assert not (tmp_path / "slow.txt.part").exists()
 
 
 def test_redirect_to_private_address_is_blocked(local_server, tmp_path, monkeypatch):
