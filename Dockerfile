@@ -1,7 +1,7 @@
 # Smart3W MCP Server - Docker image
 # =============================================================================
 # Build: docker build -t smart3w-mcp .
-# Run:   docker run -p 50826:50826 -e SEARXNG_INSTANCE=... smart3w-mcp
+# Run:   docker run -p 50826:50826 -e SMART3W_HOST=0.0.0.0 -e SMART3W_AUTH_TOKEN=<随机token> -e SEARXNG_INSTANCE=... smart3w-mcp
 # =============================================================================
 
 # ---------- Rust 加速后端构建阶段 ----------
@@ -84,9 +84,10 @@ RUN chmod +x scripts/fetch.sh && pip install --no-cache-dir --no-deps . \
 # Runtime
 # --------------------------------------------------------------------------
 ENV SEARXNG_INSTANCE=https://searxng.example.com:59826
-# 容器内监听 0.0.0.0 才能被宿主机访问。默认无鉴权；如需鉴权请设置 SMART3W_AUTH_TOKEN，
-# 并把请求头带上 Authorization: Bearer <token>（见 README「鉴权」）。
-ENV SMART3W_HOST=0.0.0.0
+# 默认只监听容器内回环地址，避免无意暴露。bridge 网络下需要 -p 映射对外时，
+# 必须显式设置 SMART3W_HOST=0.0.0.0，并同时配置 SMART3W_AUTH_TOKEN（至少 16 字符）；
+# 未配置 token 时服务 fail-closed 拒绝启动（本机开发可显式 SMART3W_ALLOW_INSECURE=1）。
+ENV SMART3W_HOST=127.0.0.1
 ENV SMART3W_PORT=50826
 ENV SMART3W_TIMEOUT=30
 ENV SMART3W_RS_BIN=/usr/local/bin/smart3w-rs

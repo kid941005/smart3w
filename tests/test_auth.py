@@ -18,10 +18,10 @@ async def _ok_app(scope, receive, send):
     await send({"type": "http.response.body", "body": b"ok"})
 
 
-def _client(app):
+def _client(app, **kwargs):
     from starlette.testclient import TestClient
 
-    return TestClient(app)
+    return TestClient(app, **kwargs)
 
 
 def test_token_owner_is_stable_sha256_prefix():
@@ -61,20 +61,134 @@ def test_is_loopback_host_detection():
     assert auth.is_loopback_host("192.168.1.2") is False
 
 
-def test_middleware_without_tokens_serves_anonymous_requests():
+def test_allow_insecure_enabled_parses_only_explicit_truthy_values():
+    assert auth.allow_insecure_enabled({}) is False
+    assert auth.allow_insecure_enabled({"SMART3W_ALLOW_INSECURE": "0"}) is False
+    assert auth.allow_insecure_enabled({"SMART3W_ALLOW_INSECURE": ""}) is False
+    for raw in ("1", "true", "YES", " on "):
+        assert auth.allow_insecure_enabled({"SMART3W_ALLOW_INSECURE": raw}) is True
+
+
+def test_middleware_without_tokens_rejects_anonymous_requests_even_on_loopback():
     seen = {}
 
     async def app(scope, receive, send):
-        seen["owner"] = auth.current_owner()
+        seen["called"] = True
         await _ok_app(scope, receive, send)
 
     wrapped = auth.BearerAuthMiddleware(
         app, auth.TokenRegistry([]), auth.AuthRateLimiter(limit_per_minute=1), version="1.2.3"
     )
     client = _client(wrapped)
-    assert client.get("/mcp").status_code == 200
-    assert seen["owner"] == auth.OWNER_LOCAL
+    for path in ("/mcp", "/mcp/custom"):
+        resp = client.post(path, json={"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+        assert resp.status_code == 401
+        assert resp.json()["error_code"] == "AUTH_REQUIRED"
+        assert "www-authenticate" in resp.headers
+    # 即使带任意 Authorization，空 registry 也绝不匿名放行，且不进入内层 MCP 应用。
+    resp = client.get("/mcp", headers={"Authorization": "Bearer " + GOOD_TOKEN})
+    assert resp.status_code == 401
+    assert "called" not in seen
     assert client.get("/healthz").json() == {"status": "ok", "version": "1.2.3"}
+
+
+def test_middleware_allow_insecure_empty_registry_still_rate_limited():
+    seen = {}
+
+    async def app(scope, receive, send):
+        seen["owner"] = auth.current_owner()
+        seen["calls"] = seen.get("calls", 0) + 1
+        await _ok_app(scope, receive, send)
+
+    wrapped = auth.BearerAuthMiddleware(
+        app, auth.TokenRegistry([]), auth.AuthRateLimiter(limit_per_minute=1),
+        version="1.2.3", allow_insecure=True,
+    )
+    client = _client(wrapped)
+    assert client.get("/mcp").status_code == 200
+    assert seen == {"owner": auth.OWNER_LOCAL, "calls": 1}
+    # 显式逃生阀只放行匿名请求，不得绕过限流；/healthz 仍免鉴权且不计入限流。
+    assert client.get("/mcp").status_code == 429
+    assert client.get("/healthz").json() == {"status": "ok", "version": "1.2.3"}
+    assert seen["calls"] == 1
+
+
+def _mcp_initialize_body(request_id: int = 1) -> dict:
+    return {
+        "jsonrpc": "2.0", "id": request_id, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26", "capabilities": {},
+            "clientInfo": {"name": "pytest", "version": "1"},
+        },
+    }
+
+
+def test_real_mcp_asgi_without_tokens_rejects_initialize_list_and_call():
+    import mcp_server
+
+    inner = mcp_server.mcp.streamable_http_app(streamable_http_path="/mcp", host="127.0.0.1")
+    wrapped = auth.BearerAuthMiddleware(
+        inner, auth.TokenRegistry([]), auth.AuthRateLimiter(limit_per_minute=600),
+        version=mcp_server.__version__,
+    )
+    headers = {"Accept": "application/json, text/event-stream"}
+    requests = [
+        _mcp_initialize_body(),
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+         "params": {"name": "smart3w_doctor", "arguments": {}}},
+    ]
+    with _client(wrapped, base_url="http://127.0.0.1:50826") as client:
+        for body in requests:
+            resp = client.post("/mcp", json=body, headers=headers)
+            assert resp.status_code == 401, body["method"]
+            assert resp.json()["error_code"] == "AUTH_REQUIRED"
+        assert client.get("/healthz").status_code == 200
+
+
+def test_real_mcp_asgi_authenticated_handshake_and_unauth_tool_calls():
+    import mcp_server
+
+    inner = mcp_server.mcp.streamable_http_app(streamable_http_path="/mcp", host="127.0.0.1")
+    wrapped = auth.BearerAuthMiddleware(
+        inner, auth.TokenRegistry([GOOD_TOKEN]), auth.AuthRateLimiter(limit_per_minute=600),
+        version=mcp_server.__version__,
+    )
+    base_headers = {
+        "Accept": "application/json, text/event-stream",
+        "Authorization": "Bearer " + GOOD_TOKEN,
+    }
+    with _client(wrapped, base_url="http://127.0.0.1:50826") as client:
+        init = client.post("/mcp", json=_mcp_initialize_body(), headers=base_headers)
+        assert init.status_code == 200
+        session_id = init.headers["mcp-session-id"]
+        session_headers = dict(base_headers)
+        session_headers["mcp-session-id"] = session_id
+        session_headers["mcp-protocol-version"] = "2025-03-26"
+        initialized = client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+            headers=session_headers,
+        )
+        assert initialized.status_code == 202
+        listed = client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            headers=session_headers,
+        )
+        assert listed.status_code == 200
+        assert "smart3w_fetch" in listed.text
+        # 同一会话去掉/伪造 Authorization 后，tools/list 与 tools/call 都必须 401。
+        no_auth = {k: v for k, v in session_headers.items() if k != "Authorization"}
+        bad_auth = dict(no_auth, Authorization="Bearer " + "x" * 32)
+        for headers in (no_auth, bad_auth):
+            for body in (
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                 "params": {"name": "smart3w_doctor", "arguments": {}}},
+            ):
+                resp = client.post("/mcp", json=body, headers=headers)
+                assert resp.status_code == 401
+                assert resp.json()["error_code"] == "AUTH_REQUIRED"
 
 
 def test_token_registry_maps_owner_and_rejects_unknown():

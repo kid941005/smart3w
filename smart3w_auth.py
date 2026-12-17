@@ -58,6 +58,13 @@ def is_loopback_host(host: str) -> bool:
     return value in {"127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1"}
 
 
+def allow_insecure_enabled(environ: dict[str, str] | None = None) -> bool:
+    """是否显式允许无鉴权 HTTP 运行（仅限本机开发/测试）。默认关闭。"""
+    env = os.environ if environ is None else environ
+    raw = (env.get("SMART3W_ALLOW_INSECURE") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def read_auth_tokens(environ: dict[str, str] | None = None) -> list[str]:
     """从环境变量读取 token 列表；空值忽略，保序去重。"""
     env = os.environ if environ is None else environ
@@ -151,12 +158,14 @@ class BearerAuthMiddleware:
     """
 
     def __init__(self, app, registry: TokenRegistry, limiter: AuthRateLimiter | None = None,
-                 health_path: str = HEALTH_PATH, version: str = ""):
+                 health_path: str = HEALTH_PATH, version: str = "",
+                 allow_insecure: bool = False):
         self.app = app
         self.registry = registry
         self.limiter = limiter
         self.health_path = health_path
         self.version = version
+        self.allow_insecure = bool(allow_insecure)
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -176,15 +185,23 @@ class BearerAuthMiddleware:
                 if raw.lower().startswith("bearer "):
                     token = raw[7:].strip()
                 break
+        # Fail-closed：token 表为空时绝不匿名放行，除非启动时显式开启了
+        # SMART3W_ALLOW_INSECURE（仅本机开发逃生阀）。即使命中逃生阀，
+        # 也照常走下面的限流与 owner 上下文，不再绕过限流器。
+        owner: str | None
         if not len(self.registry):
-            ctx = _owner_var.set(OWNER_LOCAL)
-            try:
-                await self.app(scope, receive, send)
-            finally:
-                _owner_var.reset(ctx)
-            return
-
-        owner = self.registry.owner_for(token)
+            if not self.allow_insecure:
+                body, headers = _json_body(
+                    {"error": "unauthorized", "error_code": "AUTH_REQUIRED",
+                     "message": "服务未配置鉴权 token（SMART3W_AUTH_TOKEN）；已拒绝未鉴权请求"},
+                )
+                headers.append((b"www-authenticate", b'Bearer realm="smart3w"'))
+                await send({"type": "http.response.start", "status": 401, "headers": headers})
+                await send({"type": "http.response.body", "body": body})
+                return
+            owner = OWNER_LOCAL
+        else:
+            owner = self.registry.owner_for(token)
         if owner is None:
             body, headers = _json_body(
                 {"error": "unauthorized", "error_code": "AUTH_REQUIRED",

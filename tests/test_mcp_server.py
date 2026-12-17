@@ -49,8 +49,9 @@ def test_main_starts_uvicorn_with_auth_middleware(monkeypatch):
     monkeypatch.setattr(mcp_server.uvicorn, "run", fake_run)
     monkeypatch.setenv("MCP_PATH", "/custom-mcp")
     monkeypatch.setenv("SMART3W_LOG_LEVEL", "info")
-    monkeypatch.delenv("SMART3W_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("SMART3W_AUTH_TOKEN", "test-token-0123456789abcdef")
     monkeypatch.delenv("SMART3W_AUTH_TOKENS", raising=False)
+    monkeypatch.delenv("SMART3W_ALLOW_INSECURE", raising=False)
 
     mcp_server.main(["--transport", "streamable-http"])
 
@@ -59,9 +60,41 @@ def test_main_starts_uvicorn_with_auth_middleware(monkeypatch):
         "host": mcp_server.DEFAULT_HOST,
     }
     assert isinstance(captured["app"], mcp_server.BearerAuthMiddleware)
+    assert captured["app"].allow_insecure is False
     assert captured["host"] == mcp_server.DEFAULT_HOST
     assert captured["port"] == mcp_server.DEFAULT_PORT
     assert captured["log_level"] == "info"
+
+
+def test_main_refuses_http_without_tokens(monkeypatch):
+    monkeypatch.delenv("SMART3W_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("SMART3W_AUTH_TOKENS", raising=False)
+    monkeypatch.delenv("SMART3W_ALLOW_INSECURE", raising=False)
+    monkeypatch.setattr(
+        mcp_server.mcp,
+        "streamable_http_app",
+        lambda **kwargs: pytest.fail("未配置 token 时不应构建应用"),
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        mcp_server.main(["--transport", "streamable-http"])
+    assert "SMART3W_AUTH_TOKEN" in str(excinfo.value)
+    assert "SMART3W_ALLOW_INSECURE" in str(excinfo.value)
+
+
+def test_main_explicit_allow_insecure_starts_with_limiter(monkeypatch):
+    captured = {}
+    monkeypatch.delenv("SMART3W_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("SMART3W_AUTH_TOKENS", raising=False)
+    monkeypatch.setenv("SMART3W_ALLOW_INSECURE", "1")
+    monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: object())
+    monkeypatch.setattr(
+        mcp_server.uvicorn, "run", lambda app, **kwargs: captured.update(app=app, **kwargs)
+    )
+    mcp_server.main(["--transport", "streamable-http"])
+    assert isinstance(captured["app"], mcp_server.BearerAuthMiddleware)
+    assert captured["app"].allow_insecure is True
+    assert captured["app"].limiter is not None
+    assert len(captured["app"].registry) == 0
 
 
 def test_main_uses_stdio_without_http_options(monkeypatch):
@@ -690,6 +723,38 @@ def test_crawl_site_deadline_marks_truncated(monkeypatch):
     assert len(result["results"]) == 1
 
 
+def test_crawl_site_shares_deadline_with_subfetches(monkeypatch):
+    monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
+    monkeypatch.setattr(mcp_server, "_compress_html_text", lambda html: html)
+    monkeypatch.setattr(mcp_server, "MAX_CRAWL_SECONDS", 0.3)
+    deadlines: list[float | None] = []
+
+    def fake_fetch(url, *args, **kwargs):
+        deadline = kwargs.get("deadline")
+        deadlines.append(deadline)
+        if url.endswith("/slow"):
+            remaining = max(0.0, (deadline or 0.0) - time.monotonic())
+            time.sleep(remaining)
+            raise mcp_server.FetchTimeoutError("请求预算已耗尽，抓取已停止")
+        return {"success": True, "content": '<a href="/slow">slow</a>', "effective_url": url}
+
+    monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
+    started = time.monotonic()
+    result = mcp_server.smart3w_crawl(
+        seed_url="https://example.com/", max_depth=1, max_pages=10, compress=False
+    )
+    elapsed = time.monotonic() - started
+
+    assert len(deadlines) == 2
+    assert deadlines[0] is not None
+    assert deadlines[0] == deadlines[1]
+    assert elapsed < 1.5
+    assert result.get("deadline_exceeded") is True
+    assert result["truncated"] is True
+    assert result["succeeded"] == 1
+    assert len(result["results"]) == 1
+
+
 def test_extract_css_fields(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
     monkeypatch.setattr(
@@ -902,8 +967,9 @@ def test_main_defaults_empty_path_to_mcp(monkeypatch):
     monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: captured.update(kwargs))
     monkeypatch.setattr(mcp_server.uvicorn, "run", lambda app, **kwargs: None)
     monkeypatch.setenv("MCP_PATH", "")
-    monkeypatch.delenv("SMART3W_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("SMART3W_AUTH_TOKEN", "test-token-0123456789abcdef")
     monkeypatch.delenv("SMART3W_AUTH_TOKENS", raising=False)
+    monkeypatch.delenv("SMART3W_ALLOW_INSECURE", raising=False)
     mcp_server.main(["--transport", "streamable-http"])
     assert captured["streamable_http_path"] == "/mcp"
 

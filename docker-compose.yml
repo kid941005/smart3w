@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     init: true
     # 使用宿主机网络：服务直接监听宿主机端口，不需要 ports 映射。
-    # SMART3W_HOST 控制绑定地址（0.0.0.0 对外，127.0.0.1 仅本机）；
+    # SMART3W_HOST 控制绑定地址（默认 127.0.0.1 仅本机；0.0.0.0 对外时必须配置 SMART3W_AUTH_TOKEN）；
     # SMART3W_PORT 控制监听端口（默认 50826，健康检查同步使用）。
     network_mode: host
     # Chrome 需要较大的共享内存，默认 64MB 容易崩，这里给 1GB
@@ -49,15 +49,17 @@ services:
       MCP_TRANSPORT: streamable-http
       MCP_PATH: /mcp
       # host 网络下直接监听的地址；127.0.0.1 仅允许本机/反向代理访问，0.0.0.0 监听所有网卡
-      SMART3W_HOST: ${SMART3W_HOST:-0.0.0.0}
+      SMART3W_HOST: ${SMART3W_HOST:-127.0.0.1}
       # host 网络下实际监听端口，同时用于健康检查
       SMART3W_PORT: ${SMART3W_PORT:-50826}
       SMART3W_TIMEOUT: ${SMART3W_TIMEOUT:-30}
-      # 鉴权（可选）：不设置时服务无鉴权；设置后请求需带 Authorization: Bearer <token>（至少 16 个字符）
+      # 鉴权（默认 fail-closed）：不设置 token 时 HTTP 服务拒绝启动；设置后请求需带 Authorization: Bearer <token>（至少 16 个字符）
       SMART3W_AUTH_TOKEN: ${SMART3W_AUTH_TOKEN:-}
       # 可选：多个 token（逗号分隔），每个 token 对应独立 owner，任务与浏览器 profile 相互隔离
       SMART3W_AUTH_TOKENS: ${SMART3W_AUTH_TOKENS:-}
       SMART3W_AUTH_RATE_LIMIT: ${SMART3W_AUTH_RATE_LIMIT:-600}
+      # 仅限本机开发的无鉴权逃生阀（默认 0）：设为 1 时才允许无 token 启动，切勿用于公网
+      SMART3W_ALLOW_INSECURE: ${SMART3W_ALLOW_INSECURE:-0}
       # 请求级预算：单次 MCP 请求总时长与并发抓取数
       SMART3W_REQUEST_BUDGET_SECONDS: ${SMART3W_REQUEST_BUDGET_SECONDS:-110}
       SMART3W_MAX_CONCURRENT_FETCHES: ${SMART3W_MAX_CONCURRENT_FETCHES:-8}

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -31,6 +32,8 @@ PROFILE_DIR_ENV = "SMART3W_PROFILE_DIR"
 CHROME_PATH_ENV = "SMART3W_CHROME_PATH"
 INTERACT_MAX_SECONDS_ENV = "SMART3W_INTERACT_MAX_SECONDS"
 DEFAULT_INTERACT_MAX_SECONDS = 300
+
+_LOGGER = logging.getLogger(__name__)
 
 ACTION_TYPES = frozenset({
     "goto",
@@ -322,7 +325,7 @@ def _proxy_config():
         config["password"] = pwd
     return config
 
-def _launch_browser(playwright):
+def _launch_browser(playwright, timeout_ms: float | None = None):
     args = ["--disable-dev-shm-usage", "--disable-gpu", "--disable-blink-features=AutomationControlled"]
     if env_flag("SMART3W_BROWSER_NO_SANDBOX", False) or (
         os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0
@@ -332,6 +335,8 @@ def _launch_browser(playwright):
         "headless": env_flag("SMART3W_BROWSER_HEADLESS", True),
         "args": args,
     }
+    if timeout_ms is not None:
+        kwargs["timeout"] = timeout_ms
     proxy = _proxy_config()
     if proxy:
         kwargs["proxy"] = proxy
@@ -347,6 +352,8 @@ def _launch_browser(playwright):
         try:
             return playwright.chromium.launch(**kwargs)
         except Exception as exc:
+            if _is_timeout_error(exc):
+                raise
             raise InteractionError(
                 f"无法启动 Chrome: {exc}。请安装 Chrome、设置 {CHROME_PATH_ENV}，或执行 playwright install chromium",
                 "BROWSER_UNAVAILABLE",
@@ -363,7 +370,40 @@ def _max_interact_seconds() -> int:
     return max(10, value)
 
 
+def _remaining_timeout_ms(deadline: float) -> int:
+    """返回距 deadline 的毫秒数；已到期时抛出 INTERACTION_TIMEOUT。"""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise InteractionError("浏览器交互总时长超限", "INTERACTION_TIMEOUT")
+    return max(1, int(remaining * 1000))
+
+
+def _is_timeout_error(exc: BaseException) -> bool:
+    """识别 Playwright 的 TimeoutError（不依赖其内部导入路径）。"""
+    return isinstance(exc, TimeoutError) or type(exc).__name__ == "TimeoutError"
+
 _ALLOWED_NON_HTTP_SCHEMES = ("data", "blob", "about")
+
+
+def _schedule_websocket_close(ws, code: int, reason: str) -> None:
+    """关闭被策略拦截的 WebSocket，同时不阻塞 Playwright 事件循环。
+
+    Playwright 1.61 的同步 WebSocket 路由回调直接在事件循环 greenlet 内执行；
+    若在回调里调用同步 WebSocketRoute.close()，SyncBase._sync 会等待当前
+    事件循环而永久挂死。真实 wrapper 含 _impl_obj 时调度底层 async close
+    （内部已吞掉关闭异常），无 _impl_obj 的替身则走公开 close()。
+    """
+    impl = getattr(ws, "_impl_obj", None)
+    loop = getattr(impl, "_loop", None) if impl is not None else None
+    if impl is not None and loop is not None and not loop.is_closed():
+        close_coro = impl.close(code=code, reason=reason)
+        try:
+            loop.create_task(close_coro)
+            return
+        except RuntimeError:
+            # 事件循环刚被关闭时避免留下未 await 的 coroutine 警告
+            close_coro.close()
+    ws.close(code=code, reason=reason)
 
 
 def _install_request_guard(target, blocked_errors: list[str]):
@@ -407,21 +447,21 @@ def _install_request_guard(target, blocked_errors: list[str]):
             return route.abort("blockedbyclient")
         return route.continue_()
 
-    async def websocket_guard(ws):
+    def websocket_guard(ws):
         url = getattr(ws, "url", "")
         scheme = url.split(":", 1)[0].lower() if ":" in url else ""
         blocked = _policy_blocked(url, scheme)
         if blocked:
             _record(url, blocked)
-            await ws.close(code=1008, reason="blocked by smart3w url policy")
+            _schedule_websocket_close(ws, 1008, "blocked by smart3w url policy")
             return
         ws.connect_to_server()
 
     target.route("**/*", guard)
     try:
         target.route_web_socket("**/*", websocket_guard)
-    except Exception:  # noqa: BLE001 - 老版本 Playwright 无 WS 路由时降级为仅 HTTP 守卫
-        pass
+    except Exception as exc:  # noqa: BLE001 - 老版本 Playwright 无 WS 路由时降级为仅 HTTP 守卫
+        _LOGGER.warning("WebSocket 路由守卫不可用，降级为仅 HTTP 守卫: %s", exc)
 
 
 def _execute_actions(
@@ -439,11 +479,15 @@ def _execute_actions(
     for index, action in enumerate(actions):
         kind = str(action["type"])
         timeout = action.get("timeout_ms")
+        deadline_capped = False
         if deadline is not None:
             remaining_ms = int((deadline - time.monotonic()) * 1000)
             if remaining_ms <= 0:
                 raise InteractionError("浏览器交互总时长超限", "INTERACTION_TIMEOUT")
-            timeout = remaining_ms if timeout is None else min(int(cast(Any, timeout)), remaining_ms)
+            configured_timeout = None if timeout is None else int(cast(Any, timeout))
+            # 被总预算截短的 Playwright 超时应归类为 INTERACTION_TIMEOUT，而非动作失败
+            deadline_capped = configured_timeout is None or configured_timeout > remaining_ms
+            timeout = remaining_ms if configured_timeout is None else min(configured_timeout, remaining_ms)
         try:
             if kind == "goto":
                 page.goto(str(action["url"]), wait_until="domcontentloaded", timeout=timeout)
@@ -467,7 +511,14 @@ def _execute_actions(
                 page.locator(str(action["selector"])).first.uncheck(timeout=timeout)
             elif kind == "wait":
                 if "ms" in action:
-                    page.wait_for_timeout(int(cast(Any, action["ms"])))
+                    wait_ms = int(cast(Any, action["ms"]))
+                    if deadline is not None:
+                        remaining_ms = int((deadline - time.monotonic()) * 1000)
+                        if wait_ms >= remaining_ms:
+                            if remaining_ms > 0:
+                                page.wait_for_timeout(remaining_ms)
+                            raise InteractionError("浏览器交互总时长超限", "INTERACTION_TIMEOUT")
+                    page.wait_for_timeout(wait_ms)
                 else:
                     page.locator(str(action["selector"])).first.wait_for(state="visible", timeout=timeout)
             elif kind == "wait_for_load":
@@ -482,7 +533,13 @@ def _execute_actions(
                     page.keyboard.press(end_key)
                 else:
                     page.mouse.wheel(0, int(cast(Any, action.get("y", 0))))
+        except InteractionError:
+            raise
         except Exception as exc:
+            if deadline is not None and (
+                time.monotonic() >= deadline or (deadline_capped and _is_timeout_error(exc))
+            ):
+                raise InteractionError("浏览器交互总时长超限", "INTERACTION_TIMEOUT") from exc
             raise InteractionError(f"actions[{index}] ({kind}) 执行失败: {exc}", "ACTION_FAILED") from exc
 
         completed.append(kind)
@@ -526,6 +583,7 @@ def run_interaction(
     profile: str = "",
     cookies: object = None,
     return_cookies: bool = False,
+    deadline: float | None = None,
 ) -> dict[str, object]:
     """启动浏览器、执行动作并返回最终页面内容。同步 API，由 MCP 线程池调用。"""
     normalized = normalize_actions(actions)
@@ -537,6 +595,11 @@ def run_interaction(
     if content_format not in CONTENT_FORMATS:
         raise InteractionError("content_format 必须是 markdown/html/text", "INVALID_ARGUMENT")
 
+    started = time.monotonic()
+    own_deadline = started + _max_interact_seconds()
+    deadline = own_deadline if deadline is None else min(deadline, own_deadline)
+    _remaining_timeout_ms(deadline)
+
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -547,14 +610,12 @@ def run_interaction(
     state_path = profile_path(profile)
     state = _load_state(state_path)
     blocked_errors: list[str] = []
-    started = time.monotonic()
-    deadline = started + _max_interact_seconds()
     context = None
     result: dict[str, object] = {}
 
     try:
         with sync_playwright() as playwright:
-            browser = _launch_browser(playwright)
+            browser = _launch_browser(playwright, timeout_ms=_remaining_timeout_ms(deadline))
             try:
                 context = browser.new_context(
                     storage_state=state,
@@ -567,24 +628,33 @@ def run_interaction(
                 _install_request_guard(context, blocked_errors)
 
                 def _configure_new_page(new_page):
-                    new_page.set_default_timeout(timeout * 1000)
-                    new_page.set_default_navigation_timeout(timeout * 1000)
+                    remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
+                    new_page.set_default_timeout(min(timeout * 1000, remaining_ms))
+                    new_page.set_default_navigation_timeout(min(timeout * 1000, remaining_ms))
 
                 context.on("page", _configure_new_page)
                 if normalized_cookies:
                     context.add_cookies(normalized_cookies)
                 page = context.new_page()
-                page.set_default_timeout(timeout * 1000)
-                page.set_default_navigation_timeout(timeout * 1000)
+                page_timeout_ms = _remaining_timeout_ms(deadline)
+                page.set_default_timeout(min(timeout * 1000, page_timeout_ms))
+                page.set_default_navigation_timeout(min(timeout * 1000, page_timeout_ms))
+                goto_timeout_ms = min(timeout * 1000, page_timeout_ms)
                 try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=timeout * 1000)
+                    page.goto(url, wait_until="domcontentloaded", timeout=goto_timeout_ms)
                 except Exception as exc:
                     if blocked_errors:
                         raise InteractionError(f"页面导航被安全策略拒绝: {blocked_errors[0]}", "SSRF_BLOCKED") from exc
+                    if time.monotonic() >= deadline or (
+                        timeout * 1000 >= page_timeout_ms and _is_timeout_error(exc)
+                    ):
+                        raise InteractionError("浏览器交互总时长超限", "INTERACTION_TIMEOUT") from exc
                     raise
                 if wait_ms:
-                    page.wait_for_timeout(wait_ms)
+                    page.wait_for_timeout(min(wait_ms, _remaining_timeout_ms(deadline)))
+                    _remaining_timeout_ms(deadline)
                 completed = _execute_actions(page, normalized, wait_ms, deadline=deadline)
+                _remaining_timeout_ms(deadline)
                 final_url = page.url
                 title = page.title()
                 content = _extract_content(page, content_format)
@@ -624,6 +694,8 @@ def run_interaction(
     except Exception as exc:
         if blocked_errors:
             raise InteractionError(f"浏览器请求被安全策略拒绝: {blocked_errors[0]}", "SSRF_BLOCKED") from exc
+        if _is_timeout_error(exc) or time.monotonic() >= deadline:
+            raise InteractionError("浏览器交互总时长超限", "INTERACTION_TIMEOUT") from exc
         raise InteractionError(f"浏览器交互失败: {exc}", "INTERACT_FAILED") from exc
 
     if blocked_errors:

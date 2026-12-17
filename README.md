@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.15.0-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.15.1-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -131,14 +131,15 @@ export SMART3W_CHROME="/path/to/chrome"
 ```bash
 # stdio（适合本地 MCP 客户端）
 smart3w-mcp --transport stdio
-# Streamable HTTP（默认监听 0.0.0.0:50826，端点 /mcp）
+# Streamable HTTP（默认监听 127.0.0.1:50826，端点 /mcp；必须配置 SMART3W_AUTH_TOKEN，否则 fail-closed 拒绝启动）
+# 仅本机开发可显式关闭鉴权（切勿暴露公网）：SMART3W_ALLOW_INSECURE=1 smart3w-mcp
 smart3w-mcp
 ```
 
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.15.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-11-23 15:00:00 INFO smart3w: starting smart3w-mcp version=2.15.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -408,10 +409,11 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `SMART3W_HOST` | `127.0.0.1` | MCP HTTP 监听地址（仅 streamable-http 生效）。默认仅本机；绑定 `0.0.0.0` 等非回环地址时必须配置鉴权 token |
-| `SMART3W_AUTH_TOKEN` | 空 | 可选：静态 Bearer token。设置后所有 MCP 请求需带 `Authorization: Bearer <token>`；未设置时服务不鉴权。长度至少 16 字符 |
+| `SMART3W_HOST` | `127.0.0.1` | MCP HTTP 监听地址（仅 streamable-http 生效）。默认仅本机；容器镜像与 Compose 同样默认 `127.0.0.1` |
+| `SMART3W_AUTH_TOKEN` | 空 | HTTP 模式必填：静态 Bearer token。未配置时 streamable-http 服务 fail-closed 拒绝启动；配置后除 `/healthz` 外所有请求需带 `Authorization: Bearer <token>`。长度至少 16 字符；stdio 模式不需要 |
 | `SMART3W_AUTH_TOKENS` | 空 | 多个 Bearer token（逗号分隔）；每个 token 映射为独立 owner，后台任务与浏览器 profile 相互隔离 |
-| `SMART3W_AUTH_RATE_LIMIT` | `600` | 启用 token 后每个 token 每分钟请求数上限；超限返回 HTTP 429 与 `Retry-After` |
+| `SMART3W_AUTH_RATE_LIMIT` | `600` | 每个 token（显式不安全模式下为 `local`）每分钟请求数上限；超限返回 HTTP 429 与 `Retry-After` |
+| `SMART3W_ALLOW_INSECURE` | `0` | 仅限本机开发的逃生阀：设为 `1` 时允许在未配置 token 的情况下启动 HTTP 服务并匿名放行（仍限流）；会记录告警，切勿在公网或共享环境使用 |
 | `SMART3W_PYTHON` | 空（使用 `python3`） | `fetch.sh` 调用的 Python 解释器；MCP 服务会自动传入当前解释器 |
 | `SMART3W_CHROME` | 空（自动探测） | `fetch` / `stealthy` 使用的 Chrome 可执行文件路径 |
 | `SMART3W_CHROME_PATH` | 空（自动探测） | `smart3w_interact` 使用的 Chrome 路径；未设置时自动探测 |
@@ -445,7 +447,8 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | `SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES` | `4194304` | 单次抓取保留的子进程 stdout/stderr 上限（字节），超出截断 |
 | `SMART3W_MAX_DOCUMENT_BYTES` | `52428800` | PDF/Office/CSV 文档解析输入上限（字节，默认 50MB） |
 | `SMART3W_MAX_UNCOMPRESSED_DOCUMENT_BYTES` | `209715200` | Office ZIP 文档解压后总大小上限（字节，默认 200MB），用于防止 ZIP 炸弹 |
-| `SMART3W_INTERACT_MAX_SECONDS` | `300` | `smart3w_interact` 单次交互总时长上限（秒） |
+| `SMART3W_INTERACT_MAX_SECONDS` | `300` | `smart3w_interact` 单次交互总时长上限（秒）；同时受单次 MCP 请求总预算约束，生效上限取二者剩余时间的较小值 |
+| `SMART3W_MAX_CONCURRENT_INTERACTS` | `2` | 浏览器交互并发上限（每个会话是完整 Chrome）；达到上限时请求在剩余预算内等待许可，仍未取得则返回 `INTERACT_BUSY` |
 | `SMART3W_DNS_TIMEOUT` | `5` | SSRF 校验时 DNS 解析超时（秒）；超时按解析失败处理 |
 | `SMART3W_ALLOW_UNRESOLVED` | `0` | 设为 `1` 时允许本地无法解析的域名放行（默认拒绝，fail-closed）；仅在 DNS 受限但网络可达时使用 |
 | `SMART3W_ALLOW_SERVICE_WORKERS` | `0` | 是否允许 Service Worker；默认 `0` 阻断，避免绕过请求级 SSRF/allowlist 校验 |
@@ -522,7 +525,7 @@ sudo chown -R 10001:10001 ./smart3w_profiles ./smart3w_data
 | 场景 | 配置 | 访问地址 |
 | --- | --- | --- |
 | 默认，仅本机/反向代理访问 | `SMART3W_HOST=127.0.0.1`、`SMART3W_PORT=50826` | `http://127.0.0.1:50826/mcp` |
-| 允许其他主机访问 | `SMART3W_HOST=0.0.0.0`、`SMART3W_PORT=50826`（建议同时设置 `SMART3W_AUTH_TOKEN`） | `http://<宿主机IP>:50826/mcp` |
+| 允许其他主机访问 | `SMART3W_HOST=0.0.0.0`、`SMART3W_PORT=50826`，并同时设置 `SMART3W_AUTH_TOKEN`（必须，否则拒绝启动） | `http://<宿主机IP>:50826/mcp`（需 Bearer token） |
 | 仅本机且自定义端口 | `SMART3W_HOST=127.0.0.1`、`SMART3W_PORT=50999` | `http://127.0.0.1:50999/mcp` |
 
 可直接在命令前覆盖，或写入同目录 `.env`（compose 会自动读取）：
@@ -542,7 +545,7 @@ SMART3W_PORT=50999
 docker compose up -d
 ```
 
-说明：`SMART3W_HOST` 是监听地址，不是对外域名；`0.0.0.0` 监听所有网卡，`127.0.0.1` 仅本机可访问。`SMART3W_PORT` 同时被容器健康检查使用，修改后健康检查会自动使用新端口。host 模式下容器内的 `127.0.0.1` 就是宿主机，便于访问同机 SearXNG 或代理；如需改回 bridge 模式，删除 `network_mode: host` 并自行增加 `ports`。
+说明：`SMART3W_HOST` 是监听地址，不是对外域名；`0.0.0.0` 监听所有网卡，`127.0.0.1` 仅本机可访问。`docker-compose.yml` 默认 `127.0.0.1`，且 HTTP 模式未配置 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 时拒绝启动；对外开放必须同时配置 token。`SMART3W_PORT` 同时被容器健康检查使用，修改后健康检查会自动使用新端口。host 模式下容器内的 `127.0.0.1` 就是宿主机，便于访问同机 SearXNG 或代理；如需改回 bridge 模式，删除 `network_mode: host` 并自行增加 `ports`（此时容器内需设置 `SMART3W_HOST=0.0.0.0` 才能被端口映射访问，并同样必须配置 token）。
 
 `docker-compose.yml` 的镜像 tag 支持 `SMART3W_IMAGE_TAG`，默认 `latest`；生产环境建议固定版本，避免自动拉到不兼容的新版本：
 
@@ -551,9 +554,11 @@ SMART3W_IMAGE_TAG=v2.11.2 docker compose pull
 SMART3W_IMAGE_TAG=v2.11.2 docker compose up -d
 ```
 
-> **安全说明**：MCP 服务默认只监听 `127.0.0.1:50826`。鉴权是可选的：设置 `SMART3W_AUTH_TOKEN` 后
-> 所有请求需带 Bearer token；未设置时服务不鉴权，若同时监听非回环地址，启动会打印一条告警。
-> 公网部署建议启用 token，或在前置反向代理上做账号与限流。
+> **安全说明**：MCP 服务默认只监听 `127.0.0.1:50826`。HTTP 模式下鉴权默认 fail-closed：
+> 必须配置 `SMART3W_AUTH_TOKEN`（或 `SMART3W_AUTH_TOKENS`）提供至少 16 字符的 token，否则拒绝启动；
+> 除 `/healthz` 外的所有请求都需带 `Authorization: Bearer <token>` 并通过按 token 限流。
+> 唯一例外是仅限本机开发的 `SMART3W_ALLOW_INSECURE=1`：显式开启后才允许无 token 启动并匿名放行（仍限流），切勿用于公网。
+> 公网部署应在应用层启用 token，并叠加反向代理/WAF/配额。
 > MCP 工具层默认开启 SSRF 防护：抓取目标解析到内网/保留地址时会被拦截
 > （`SMART3W_ALLOW_PRIVATE_IPS=1` 可关闭，仅限内网可信环境）；设置 `SMART3W_ALLOWED_HOSTS` 后还会限制可访问主机。
 > `SMART3W_TRUST_PROXY_DNS=1` 会把主机名解析交给代理，属于安全边界转移：代理必须限制可访问的出口目标，
@@ -576,10 +581,10 @@ SMART3W_IMAGE_TAG=v2.11.2 docker compose up -d
 
 ### 公网部署：反向代理 + API Key
 
-鉴权为可选能力：不设置 `SMART3W_AUTH_TOKEN` 时服务直接开放，设置后启用内置 Bearer 校验与按 token 限流。
-公网部署建议启用 token，或只暴露反向代理，由代理做账号体系、WAF 与配额管理。
-服务在 host 网络下直接监听宿主机 `SMART3W_PORT`（默认 50826）；若代理与应用同机，建议绑定 `127.0.0.1`，
-避免绕过代理直连。
+HTTP 模式默认 fail-closed：未配置 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 时服务拒绝启动；
+配置后启用内置 Bearer 校验与按 token 限流。请至少配置一个 token 并在反向代理层叠加账号体系、WAF 与配额管理。
+服务在 host 网络下直接监听宿主机 `SMART3W_PORT`（默认 50826）；若代理与应用同机，应绑定 `127.0.0.1`，
+避免绕过代理直连。`SMART3W_ALLOW_INSECURE=1` 仅为本地开发逃生阀，禁止用于公网。
 
 启用 token 后，客户端需在请求头带上：
 
@@ -587,7 +592,7 @@ SMART3W_IMAGE_TAG=v2.11.2 docker compose up -d
 Authorization: Bearer <SMART3W_AUTH_TOKEN>
 ```
 
-`/healthz` 无需鉴权，返回 `{"status":"ok","version":"..."}`，可用于探活；其余路径缺失/错误 token 返回 401，
+`/healthz` 无需鉴权，返回 `{"status":"ok","version":"..."}`，可用于探活；其余路径缺失/错误 token 返回 401（未配置 token 时同样返回 401，且服务不会在该配置下启动），
 超限返回 429 与 `Retry-After`。多个 token 通过 `SMART3W_AUTH_TOKENS` 配置时，每个 token 对应独立 owner：
 后台任务列表/取消与 `smart3w_interact` 的 profile 都按 owner 隔离，互不可见。
 
@@ -743,6 +748,15 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.15.1
+
+- **安全（HTTP 鉴权 fail-closed，P0）**：未配置 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 时，Streamable HTTP 模式直接拒绝启动（`SystemExit`），不再对公网匿名开放；空 token 注册表的中间件对除 `/healthz` 外的请求一律返回 401，不设置 owner 也不绕过限流。仅显式设置 `SMART3W_ALLOW_INSECURE=1` 时允许无 token 启动并匿名放行（仍按 `local` 限流），仅限本机开发。Docker 镜像与 Compose 默认监听地址改为 `127.0.0.1`；bridge 映射或对外监听必须显式设 `SMART3W_HOST=0.0.0.0` 并配置 token。
+- **安全（依赖升级，P1）**：`certifi` 由 `2026.7.22` 升级至 `2026.11.20`（`requirements.txt` / `requirements-dev.txt` / `uv.lock` 同步），修复证书信任链漏洞 CVE-2026-144304（需 >= `2026.10.19`）。
+- **可靠性（浏览器 WebSocket 守卫，P1）**：`smart3w_interact` 的 WebSocket 路由守卫改为同步回调；被策略拦截的连接通过调度底层异步 close 关闭，避免在 Playwright 同步事件循环回调中自锁挂死，允许的连接直接连到上游；路由注册失败仅告警，不再拖垮整个交互。
+- **可靠性（seed 递归抓取总预算，P1）**：`smart3w_crawl` 的 seed 递归模式将同一总 deadline 传入每一页的子抓取，预算耗尽立即以 `deadline_exceeded` / `truncated` 停止，不再每页重置 110 秒预算。
+- **可靠性（浏览器交互预算与并发，P1）**：`smart3w_interact` 从启动、`goto`、初始等待、动作与额外等待到内容提取均受剩余预算约束并返回 `INTERACTION_TIMEOUT`；新增 `SMART3W_MAX_CONCURRENT_INTERACTS`（默认 2），满额在剩余预算内等待许可，超时返回 `INTERACT_BUSY`。
+- **测试与文档**：新增鉴权、打包、WebSocket、crawl deadline、interact 预算/并发回归，含真实 Chrome 与本地 WebSocket echo 集成测试；全量 498 例通过，README / SKILL.md 同步。
 
 ### 2.15.0
 

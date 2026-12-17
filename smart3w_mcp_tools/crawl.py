@@ -74,15 +74,36 @@ def _crawl_site(
                 use_cache=True,
                 respect_robots=respect_robots,
                 cancel_event=cancel_event,
+                deadline=deadline,
             )
         except srv.FetchCancelledError:
             break
+        except srv.FetchTimeoutError as exc:
+            if time.monotonic() >= deadline or "预算已耗尽" in str(exc):
+                deadline_exceeded = True
+                break
+            results.append(
+                {
+                    "success": False,
+                    "url": url,
+                    "mode": mode,
+                    "error": str(exc),
+                    "error_code": exc.error_code,
+                    "depth": depth,
+                }
+            )
+            continue
         if _cancelled():
             break
         if not raw.get("success"):
             item = dict(raw)
             item["depth"] = depth
             results.append(srv.apply_window(item, 0, max_length))
+            if raw.get("error_code") == "FETCH_TIMEOUT" and (
+                time.monotonic() >= deadline or "预算已耗尽" in str(raw.get("error", ""))
+            ):
+                deadline_exceeded = True
+                break
             continue
         html = raw.get("content", "")
         if not budget.reserve(_payload_bytes(raw)):

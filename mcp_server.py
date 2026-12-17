@@ -25,8 +25,8 @@ from smart3w_auth import (
     AuthRateLimiter,
     BearerAuthMiddleware,
     TokenRegistry,
+    allow_insecure_enabled,
     current_owner,
-    is_loopback_host,
     read_auth_tokens,
     validate_tokens,
 )
@@ -148,6 +148,9 @@ MAX_REQUEST_BUDGET_SECONDS = max(10, _env_int("SMART3W_REQUEST_BUDGET_SECONDS", 
 # 全进程同时运行的抓取子进程上限，防止多租户并发把机器打满
 MAX_CONCURRENT_FETCHES = max(1, _env_int("SMART3W_MAX_CONCURRENT_FETCHES", 8))
 FETCH_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_FETCHES)
+# 浏览器交互并发上限：每个会话是完整 Chrome，需独立限流，避免并发会话把机器打满
+MAX_CONCURRENT_INTERACTS = max(1, _env_int("SMART3W_MAX_CONCURRENT_INTERACTS", 2))
+INTERACT_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_INTERACTS)
 # 单次抓取的墙钟上限：即使 smart 模式内部按策略放大，也不能超过 MCP 客户端超时
 MAX_FETCH_SECONDS = max(10, _env_int("SMART3W_MAX_FETCH_SECONDS", 110))
 # 递归 crawl 的整体墙钟预算，避免宽站/慢站把一次 MCP 调用拖到客户端超时
@@ -954,7 +957,7 @@ for _tool in (
 
 
 def _auth_registry() -> TokenRegistry:
-    """读取并校验鉴权配置；未配置 token 时鉴权关闭（记录告警）。"""
+    """读取并校验鉴权配置；未配置 token 时返回空表，由启动流程 fail-closed。"""
     tokens = read_auth_tokens()
     validate_tokens(tokens)
     return TokenRegistry(tokens)
@@ -977,19 +980,22 @@ def main(argv: list[str] | None = None) -> None:
     _load_jobs()
     if args.transport == "streamable-http":
         registry = _auth_registry()
+        allow_insecure = allow_insecure_enabled()
         if len(registry):
             logging.getLogger("smart3w").info(
                 "鉴权已启用：token 数=%d，绑定=%s", len(registry), DEFAULT_HOST
             )
-        elif not is_loopback_host(DEFAULT_HOST):
+        elif allow_insecure:
             logging.getLogger("smart3w").warning(
-                "未配置 SMART3W_AUTH_TOKEN，但监听 %s：服务对网络开放且无鉴权，"
-                "建议设置 token 或改为绑定 127.0.0.1",
+                "SMART3W_ALLOW_INSECURE 已显式启用：未配置 token，"
+                "所有 MCP 请求无需鉴权（仅限本机开发，切勿暴露公网；绑定 %s）",
                 DEFAULT_HOST,
             )
         else:
-            logging.getLogger("smart3w").info(
-                "未配置 SMART3W_AUTH_TOKEN：鉴权关闭（绑定 %s）", DEFAULT_HOST
+            raise SystemExit(
+                "拒绝启动 HTTP MCP 服务：未配置 SMART3W_AUTH_TOKEN / SMART3W_AUTH_TOKENS。"
+                "服务默认 fail-closed；请设置至少 16 个字符的随机 token，"
+                "或仅在本机开发环境显式设置 SMART3W_ALLOW_INSECURE=1。"
             )
         rate_limit = max(1, _env_int("SMART3W_AUTH_RATE_LIMIT", 600))
         app = mcp.streamable_http_app(streamable_http_path=path, host=DEFAULT_HOST)
@@ -998,6 +1004,7 @@ def main(argv: list[str] | None = None) -> None:
             registry,
             AuthRateLimiter(rate_limit),
             version=__version__,
+            allow_insecure=allow_insecure,
         )
         uvicorn.run(
             wrapped,

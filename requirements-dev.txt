@@ -28,7 +28,7 @@ beautifulsoup4==4.15.0
     #   smart3w
 browserforge==1.2.4
     # via scrapling
-certifi==2026.7.22
+certifi==2026.11.20
     # via
     #   curl-cffi
     #   httpcore

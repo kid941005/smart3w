@@ -1,5 +1,6 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
 import asyncio
+import time
 
 from smart3w_mcp_tools._server import srv
 
@@ -39,6 +40,7 @@ async def smart3w_interact(
                content_total_length, content_truncated, actions, action_count,
                profile, duration_ms, cookies?, blocked_requests?}
     """
+    deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
     if not isinstance(url, str):
         return {"success": False, "url": str(url), "error": "url 必须是字符串", "error_code": "INVALID_ARGUMENT"}
     url = url.strip()
@@ -86,6 +88,18 @@ async def smart3w_interact(
         return {"success": False, "url": url, "error": str(exc), "error_code": exc.code}
     if respect_robots and not await asyncio.to_thread(srv.ROBOTS_CHECKER.allows, url):
         return {"success": False, "url": url, "error": "robots.txt 禁止抓取该 URL", "error_code": "ROBOTS_BLOCKED"}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"success": False, "url": url, "error": "浏览器交互总时长超限", "error_code": "INTERACTION_TIMEOUT"}
+    acquired = await asyncio.to_thread(srv.INTERACT_SEMAPHORE.acquire, True, max(0.01, remaining))
+    if not acquired:
+        return {
+            "success": False,
+            "url": url,
+            "error": "浏览器交互并发已满，请稍后重试",
+            "error_code": "INTERACT_BUSY",
+        }
+    # run_interaction 正常返回视为成功；若内部已标记失败则保留其结论
     try:
         result = await asyncio.to_thread(
             srv.run_interaction,
@@ -98,12 +112,14 @@ async def smart3w_interact(
             profile=profile,
             cookies=normalized_cookies,
             return_cookies=return_cookies,
+            deadline=deadline,
         )
     except srv.InteractionError as exc:
         return {"success": False, "url": url, "error": str(exc), "error_code": exc.code}
     except Exception as exc:
         return {"success": False, "url": url, "error": f"浏览器交互失败: {exc}", "error_code": "INTERACT_FAILED"}
-        # run_interaction 正常返回视为成功；若内部已标记失败则保留其结论
+    finally:
+        srv.INTERACT_SEMAPHORE.release()
     # 对外展示用户传入的 profile 名，不暴露内部命名空间前缀
     if profile and display_profile and "profile" in result:
         result["profile"] = display_profile

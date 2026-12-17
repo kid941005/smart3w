@@ -1,5 +1,7 @@
 import asyncio
+import inspect
 import sys
+import threading
 import time
 
 import pytest
@@ -222,6 +224,8 @@ def test_mcp_interact_wraps_success(monkeypatch):
     assert result["action_count"] == 1
     assert captured["url"] == "https://example.com/"
     assert captured["profile"] == "demo"
+    assert captured["deadline"] is not None
+    assert captured["deadline"] > time.monotonic() - 1
 
 
 def test_mcp_interact_validates_and_rejects(monkeypatch):
@@ -299,3 +303,171 @@ def test_execute_actions_rejects_expired_deadline():
             FakePage(), [{"type": "wait", "ms": 1}], 0, deadline=time.monotonic() - 1
         )
     assert exc.value.code == "INTERACTION_TIMEOUT"
+
+
+def test_websocket_guard_is_sync_and_closes_blocked_socket(monkeypatch):
+    monkeypatch.setattr(
+        interact, "url_policy_error", lambda url: "blocked by test policy" if "blocked" in url else None
+    )
+
+    class Socket:
+        def __init__(self, url):
+            self.url = url
+            self.closed = None
+            self.connected = False
+
+        def close(self, code=None, reason=None):
+            self.closed = (code, reason)
+
+        def connect_to_server(self):
+            self.connected = True
+
+    class Page:
+        def route(self, pattern, handler):
+            self.http_handler = handler
+
+        def route_web_socket(self, pattern, handler):
+            self.ws_handler = handler
+
+    page = Page()
+    errors = []
+    interact._install_request_guard(page, errors)
+
+    assert not inspect.iscoroutinefunction(page.ws_handler)
+    blocked = Socket("wss://blocked.example/socket")
+    page.ws_handler(blocked)
+    assert blocked.closed == (1008, "blocked by smart3w url policy")
+    assert blocked.connected is False
+    assert errors
+
+    allowed = Socket("wss://allowed.example/socket")
+    page.ws_handler(allowed)
+    assert allowed.connected is True
+    assert allowed.closed is None
+
+
+def test_websocket_guard_schedules_impl_close_on_sync_wrapper():
+    loop = asyncio.new_event_loop()
+    closed = []
+
+    class Impl:
+        _loop = loop
+
+        async def close(self, code=None, reason=None):
+            closed.append((code, reason))
+
+    class Wrapper:
+        _impl_obj = Impl()
+
+        def close(self, code=None, reason=None):
+            raise AssertionError("sync close would deadlock the event loop")
+
+    try:
+        interact._schedule_websocket_close(Wrapper(), 1008, "blocked by smart3w url policy")
+        loop.run_until_complete(asyncio.sleep(0))
+    finally:
+        loop.close()
+    assert closed == [(1008, "blocked by smart3w url policy")]
+
+
+def test_websocket_guard_warns_when_routing_unavailable(caplog):
+    class Page:
+        def route(self, pattern, handler):
+            pass
+
+        def route_web_socket(self, pattern, handler):
+            raise AttributeError("no websocket routing")
+
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger=interact.__name__):
+        interact._install_request_guard(Page(), [])
+    assert "WebSocket 路由守卫不可用" in caplog.text
+    assert "no websocket routing" in caplog.text
+
+
+def test_wait_action_is_cut_at_deadline():
+    page = FakePage()
+    deadline = time.monotonic() + 0.05
+    started = time.monotonic()
+    with pytest.raises(interact.InteractionError) as exc:
+        interact._execute_actions(page, [{"type": "wait", "ms": 5000}], 0, deadline=deadline)
+    assert exc.value.code == "INTERACTION_TIMEOUT"
+    waited = [call[1] for call in page.calls if call[0] == "wait_for_timeout"]
+    assert len(waited) == 1
+    assert 0 < waited[0] <= 60
+    assert time.monotonic() - started < 1.0
+
+
+def test_action_timeout_classification_uses_remaining_budget():
+    class TimeoutLocator:
+        first = None
+
+        def __init__(self):
+            self.first = self
+
+        def click(self, timeout=None):
+            raise TimeoutError("Timeout 50ms exceeded")
+
+    class TimeoutPage(FakePage):
+        def locator(self, selector):
+            return TimeoutLocator()
+
+    page = TimeoutPage()
+    with pytest.raises(interact.InteractionError) as exc:
+        interact._execute_actions(
+            page,
+            [{"type": "click", "selector": "#slow", "timeout_ms": 5000, "wait_ms": 0}],
+            0,
+            deadline=time.monotonic() + 0.05,
+        )
+    assert exc.value.code == "INTERACTION_TIMEOUT"
+    with pytest.raises(interact.InteractionError) as exc:
+        interact._execute_actions(
+            page,
+            [{"type": "click", "selector": "#slow", "timeout_ms": 1, "wait_ms": 0}],
+            0,
+            deadline=time.monotonic() + 5,
+        )
+    assert exc.value.code == "ACTION_FAILED"
+
+
+def test_run_interaction_honors_expired_external_deadline():
+    with pytest.raises(interact.InteractionError) as exc:
+        interact.run_interaction("https://example.com/", deadline=time.monotonic() - 1)
+    assert exc.value.code == "INTERACTION_TIMEOUT"
+
+def test_mcp_interact_returns_busy_when_concurrency_full(monkeypatch):
+    monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
+    monkeypatch.setattr(
+        mcp_server, "ROBOTS_CHECKER", type("R", (), {"allows": lambda self, url: True})()
+    )
+    monkeypatch.setattr(mcp_server, "request_deadline", lambda budget: time.monotonic() + 0.05)
+    semaphore = threading.BoundedSemaphore(1)
+    semaphore.acquire()
+    called = []
+    monkeypatch.setattr(mcp_server, "INTERACT_SEMAPHORE", semaphore)
+    monkeypatch.setattr(mcp_server, "run_interaction", lambda *a, **k: called.append(1) or {})
+    try:
+        started = time.monotonic()
+        result = asyncio.run(mcp_server.smart3w_interact("https://example.com/"))
+        assert time.monotonic() - started < 1.0
+    finally:
+        semaphore.release()
+    assert result["success"] is False
+    assert result["error_code"] == "INTERACT_BUSY"
+    assert not called
+
+
+def test_mcp_interact_returns_timeout_when_deadline_expired(monkeypatch):
+    monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
+    monkeypatch.setattr(
+        mcp_server, "ROBOTS_CHECKER", type("R", (), {"allows": lambda self, url: True})()
+    )
+    monkeypatch.setattr(mcp_server, "request_deadline", lambda budget: time.monotonic() - 1)
+    called = []
+    monkeypatch.setattr(mcp_server, "run_interaction", lambda *a, **k: called.append(1) or {})
+    result = asyncio.run(mcp_server.smart3w_interact("https://example.com/"))
+    assert result["success"] is False
+    assert result["error_code"] == "INTERACTION_TIMEOUT"
+    assert not called
