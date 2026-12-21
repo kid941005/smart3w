@@ -73,6 +73,7 @@ from smart3w_url_utils import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv
     url_shape_error,
 )
 from smart3w_version import __version__
+from smart3w_webui import attach_webui
 
 # 版本号唯一来源：smart3w_version.__version__。
 
@@ -998,13 +999,23 @@ def main(argv: list[str] | None = None) -> None:
                 "或仅在本机开发环境显式设置 SMART3W_ALLOW_INSECURE=1。"
             )
         rate_limit = max(1, _env_int("SMART3W_AUTH_RATE_LIMIT", 600))
+        limiter = AuthRateLimiter(rate_limit)
         app = mcp.streamable_http_app(streamable_http_path=path, host=DEFAULT_HOST)
+        # /ui 自带 Cookie 会话与 CSRF 校验；外层中间件仅把该前缀交给管理台，其余路径仍强制 Bearer。
+        attach_webui(
+            app,
+            registry=registry,
+            limiter=limiter,
+            allow_insecure=allow_insecure,
+            version=__version__,
+        )
         wrapped = BearerAuthMiddleware(
             app,
             registry,
-            AuthRateLimiter(rate_limit),
+            limiter,
             version=__version__,
             allow_insecure=allow_insecure,
+            delegate_prefixes=("/ui",),
         )
         uvicorn.run(
             wrapped,

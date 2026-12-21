@@ -1,0 +1,721 @@
+"""Smart3W 管理台（/ui）回归测试：认证、CSRF、会话、排序/免费策略、密钥与连通性测试。"""
+
+from __future__ import annotations
+
+import json
+import re
+from types import SimpleNamespace
+
+import pytest
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+import smart3w_webui as ui
+from smart3w_auth import AuthRateLimiter, BearerAuthMiddleware, TokenRegistry
+from smart3w_search_providers import PROVIDERS, key_fingerprint
+from smart3w_version import __version__
+
+TOKEN = "local-unit-token-aaaaaaaaaaaaaaaa"
+TOKEN_SECOND = "local-unit-token-bbbbbbbbbbbbbbbb"
+WRONG_TOKEN = "local-unit-token-cccccccccccccccc"
+CSRF = {"X-Smart3W-UI": "1"}
+COOKIE_NAME = ui.WebUISessionStore.COOKIE_NAME
+DEFAULT_ORDER = ["searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao"]
+
+
+def _cookie_from(response) -> str:
+    for header in response.headers.get_list("set-cookie"):
+        if header.startswith(COOKIE_NAME + "="):
+            return header.split(";", 1)[0].split("=", 1)[1]
+    return ""
+
+
+def _login(client, token: str = TOKEN, headers=CSRF):
+    return client.post("/ui/api/login", json={"token": token}, headers=headers)
+
+
+def _logged_in(make_ui, **kwargs):
+    env = make_ui(**kwargs)
+    response = _login(env.client)
+    assert response.status_code == 200, response.text
+    return env
+
+
+def _provider(state: dict, name: str) -> dict:
+    return next(item for item in state["providers"] if item["name"] == name)
+
+
+@pytest.fixture
+def ui_env(tmp_path, monkeypatch):
+    for provider in PROVIDERS.values():
+        for var in (*getattr(provider, "key_envs", ()), *getattr(provider, "multi_key_envs", ())):
+            monkeypatch.delenv(var, raising=False)
+    for var in (
+        "SMART3W_SEARCH_PROVIDER",
+        "SMART3W_SEARCH_FALLBACKS",
+        "SMART3W_SEARCH_FREE_PROVIDERS",
+        "SEARXNG_INSTANCE",
+        "SMART3W_UI_SESSION_TTL",
+        "SMART3W_UI_MAX_SESSIONS",
+        "SMART3W_UI_LOGIN_RATE_LIMIT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    path = tmp_path / "state" / "provider_config.json"
+    monkeypatch.setenv("SMART3W_PROVIDER_CONFIG_FILE", str(path))
+    return path
+
+
+@pytest.fixture
+def make_ui(ui_env, monkeypatch):
+    clients = []
+
+    def factory(*, tokens=(TOKEN,), allow_insecure=False, login_rate=1000, rate_limit=1000, ttl=3600, max_sessions=32):
+        monkeypatch.setenv("SMART3W_UI_SESSION_TTL", str(ttl))
+        monkeypatch.setenv("SMART3W_UI_MAX_SESSIONS", str(max_sessions))
+        monkeypatch.setenv("SMART3W_UI_LOGIN_RATE_LIMIT", str(login_rate))
+        registry = TokenRegistry(list(tokens))
+        limiter = AuthRateLimiter(rate_limit)
+
+        async def _protected(request):
+            return JSONResponse({"ok": True})
+
+        app = Starlette(
+            routes=[
+                Route("/mcp", _protected, methods=["GET", "POST"]),
+                Route("/other", _protected, methods=["GET"]),
+            ]
+        )
+        ui_app = ui.attach_webui(
+            app, registry=registry, limiter=limiter, allow_insecure=allow_insecure, version=__version__
+        )
+        outer = BearerAuthMiddleware(
+            app, registry, limiter, version=__version__, allow_insecure=allow_insecure, delegate_prefixes=("/ui",)
+        )
+        client = TestClient(outer, base_url="http://testserver.local")
+        clients.append(client)
+        return SimpleNamespace(
+            client=client, app=app, ui_app=ui_app, outer=outer, registry=registry,
+            limiter=limiter, sessions=ui_app.state.webui_sessions,
+        )
+
+    yield factory
+    for client in clients:
+        client.close()
+
+
+# ---------- 页面与响应头 ----------
+
+
+def test_page_public_has_per_request_nonce_and_hardened_headers(make_ui):
+    client = make_ui().client
+    first = client.get("/ui/")
+    assert first.status_code == 200
+    assert first.headers["content-type"].startswith("text/html")
+    csp = first.headers["content-security-policy"]
+    assert "default-src 'none'" in csp
+    assert "unsafe-inline" not in csp
+    nonce = re.search(r"script-src 'nonce-([^']+)'", csp).group(1)
+    assert len(nonce) >= 16
+    assert f"script-src 'nonce-{nonce}'" in csp and f"style-src 'nonce-{nonce}'" in csp
+    assert f"<script nonce=\"{nonce}\">" in first.text
+    assert "__CSP_NONCE__" not in first.text
+    assert "__SMART3W_VERSION__" not in first.text
+    assert "<!--SCRIPT_PLACEHOLDER-->" not in first.text
+    assert 'id="version-pill"' in first.text
+    assert first.headers["x-content-type-options"] == "nosniff"
+    assert first.headers["referrer-policy"] == "no-referrer"
+    assert first.headers["x-frame-options"] == "DENY"
+    assert first.headers["cache-control"] == "no-store"
+    second = client.get("/ui/")
+    second_nonce = re.search(r"script-src 'nonce-([^']+)'", second.headers["content-security-policy"]).group(1)
+    assert second_nonce != nonce
+    assert client.head("/ui/").status_code == 200
+
+
+def test_page_does_not_embed_keys_or_config_path(make_ui, monkeypatch, ui_env):
+    secret = "exa-secret-value"
+    monkeypatch.setenv("EXA_API_KEY", secret)
+    response = make_ui().client.get("/ui/")
+    assert response.status_code == 200
+    assert secret not in response.text
+    assert str(ui_env) not in response.text
+    assert "exa-secret-value" not in response.text
+
+
+def test_root_redirect_to_ui_slash_is_delegated(make_ui):
+    client = make_ui().client
+    response = client.get("/ui", follow_redirects=False)
+    assert response.status_code in (307, 308)
+    assert response.headers["location"].endswith("/ui/")
+
+
+# ---------- 认证边界与 CSRF ----------
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", "/mcp"),
+        ("POST", "/mcp"),
+        ("GET", "/other"),
+        ("GET", "/ui-other"),
+        ("GET", "/ui/api/state"),
+        ("GET", "/ui/api/state/"),
+        ("POST", "/ui/api/order"),
+        ("POST", "/ui/api/logout"),
+        ("DELETE", "/ui/api/providers/exa/keys/0123456789abcdef"),
+    ],
+)
+def test_unauthenticated_requests_rejected(make_ui, method, path):
+    response = make_ui().client.request(method, path)
+    assert response.status_code == 401
+    assert response.json()["error_code"] == ("AUTH_REQUIRED" if not path.startswith("/ui/") else "UI_AUTH_REQUIRED")
+    if not path.startswith("/ui/"):
+        assert "bearer" in response.headers["www-authenticate"].lower()
+
+
+def test_outer_bearer_does_not_read_ui_cookie_and_ui_accepts_bearer(make_ui):
+    env = _logged_in(make_ui)
+    client = env.client
+    assert client.get("/ui/api/state").status_code == 200
+    # 管理台会话 Cookie 不能访问 /mcp；MCP Bearer 也不能被错误用于其他路径。
+    assert client.get("/mcp").status_code == 401
+    assert client.get("/ui-other").status_code == 401
+    assert client.get("/healthz").status_code == 200
+    assert _cookie_from(_login(client)) not in client.get("/ui/api/state").text
+    # 无 Cookie 时，Bearer 可以直接访问管理 API。
+    bare = make_ui(tokens=(TOKEN,)).client
+    response = bare.get("/ui/api/state", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 200 and response.json()["version"] == __version__
+    # Authorization 头存在时优先于 Cookie；错误的 Bearer 不会回落到 Cookie 会话。
+    wrong = client.get("/ui/api/state", headers={"Authorization": "Bearer " + WRONG_TOKEN})
+    assert wrong.status_code == 401 and wrong.json()["error_code"] == "UI_AUTH_REQUIRED"
+    # 同一 Cookie 请求去 /mcp 依旧被外层 Bearer 拦截。
+    mcp = client.get("/mcp", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert mcp.status_code == 200 and mcp.json() == {"ok": True}
+
+
+def test_write_requests_require_csrf_header_for_cookie_and_bearer(make_ui):
+    env = _logged_in(make_ui)
+    client = env.client
+    order_body = {"order": ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao"]}
+    for headers in ({}, {"X-Smart3W-UI": "0"}, {"X-Smart3W-UI": ""}, {"Origin": "https://evil.example"}):
+        response = client.post("/ui/api/order", json=order_body, headers=headers)
+        assert response.status_code == 403, response.text
+        assert response.json()["error_code"] == "CSRF_REQUIRED"
+    assert client.get("/ui/api/state").json()["order"] == DEFAULT_ORDER
+    response = client.post("/ui/api/order", json=order_body, headers={"x-smart3w-ui": "1"})
+    assert response.status_code == 200 and response.json()["state"]["order"] == order_body["order"]
+    # Bearer 调用写入同样需要 CSRF 头。
+    bare = make_ui(tokens=(TOKEN,)).client
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    missing = bare.post("/ui/api/default-provider", json={"value": "free"}, headers=auth)
+    assert missing.status_code == 403 and missing.json()["error_code"] == "CSRF_REQUIRED"
+    ok = bare.post("/ui/api/default-provider", json={"value": "free"}, headers={**auth, **CSRF})
+    assert ok.status_code == 200 and ok.json()["state"]["strategy"]["mode"] == "free"
+    # 未登录的写请求即使携带 CSRF 头仍然 401。
+    assert make_ui().client.post("/ui/api/order", json=order_body, headers=CSRF).status_code == 401
+
+
+def test_login_validates_header_body_and_returns_hardened_cookie(make_ui):
+    env = make_ui(ttl=1800)
+    client = env.client
+    no_header = _login(client, headers={})
+    assert no_header.status_code == 403 and no_header.json()["error_code"] == "CSRF_REQUIRED"
+    good = _login(client)
+    assert good.status_code == 200 and good.json() == {"success": True}
+    cookie_headers = good.headers.get_list("set-cookie")
+    header = next(item for item in cookie_headers if item.startswith(COOKIE_NAME + "="))
+    lowered = header.lower()
+    assert "httponly" in lowered and "samesite=strict" in lowered
+    assert "path=/ui" in lowered and "max-age=1800" in lowered
+    assert "secure" not in lowered
+    raw_cookie = _cookie_from(good)
+    assert len(raw_cookie) >= 32
+    assert TOKEN not in raw_cookie and TOKEN not in header.split(";", 1)[0].split("=", 1)[1]
+    assert good.headers["cache-control"] == "no-store"
+    assert client.get("/ui/api/state").status_code == 200
+    state = client.get("/ui/api/state")
+    assert state.headers["cache-control"] == "no-store"
+    # 错误/空 token
+    for bad in (WRONG_TOKEN, TOKEN + "x"):
+        response = _login(client, token=bad)
+        assert response.status_code == 401 and response.json()["error_code"] == "INVALID_TOKEN"
+    assert "set-cookie" not in response.headers
+    for payload in ({"token": ""}, {"token": "   "}, {}, {"token": 123}):
+        response = client.post("/ui/api/login", json=payload, headers=CSRF)
+        assert response.status_code == 400 and response.json()["error_code"] == "INVALID_REQUEST"
+    # 媒体类型与 JSON 校验
+    response = client.post("/ui/api/login", content="token=x", headers={**CSRF, "Content-Type": "text/plain"})
+    assert response.status_code == 415 and response.json()["error_code"] == "UNSUPPORTED_MEDIA_TYPE"
+    response = client.post("/ui/api/login", content=b"{broken", headers={**CSRF, "Content-Type": "application/json"})
+    assert response.status_code == 400 and response.json()["error_code"] == "INVALID_JSON"
+    response = client.post("/ui/api/login", content=b"[1, 2]", headers={**CSRF, "Content-Type": "application/json"})
+    assert response.status_code == 400 and response.json()["error_code"] == "INVALID_REQUEST"
+    big = json.dumps({"token": "x" * 9000}).encode("utf-8")
+    response = client.post("/ui/api/login", content=big, headers={**CSRF, "Content-Type": "application/json"})
+    assert response.status_code == 413 and response.json()["error_code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_login_cookie_secure_behind_https_proxy(make_ui):
+    client = make_ui().client
+    response = client.post("/ui/api/login", json={"token": TOKEN}, headers={**CSRF, "X-Forwarded-Proto": "https"})
+    assert response.status_code == 200
+    header = next(item for item in response.headers.get_list("set-cookie") if item.startswith(COOKIE_NAME + "="))
+    assert "; secure" in header.lower()
+    response = client.post("/ui/api/login", json={"token": TOKEN}, headers={**CSRF, "X-Forwarded-Proto": "https, http"})
+    header = next(item for item in response.headers.get_list("set-cookie") if item.startswith(COOKIE_NAME + "="))
+    assert "; secure" in header.lower()
+
+
+def test_login_rate_limit_counts_failed_attempts_per_ip(make_ui):
+    client = make_ui(login_rate=2).client
+    assert _login(client, token=WRONG_TOKEN).status_code == 401
+    assert _login(client, token=WRONG_TOKEN).status_code == 401
+    blocked = _login(client)
+    assert blocked.status_code == 429 and blocked.json()["error_code"] == "RATE_LIMITED"
+    assert blocked.headers["retry-after"] == "60"
+    assert "set-cookie" not in blocked.headers
+
+
+def test_request_rate_limit_applies_to_ui_and_mcp_owners(make_ui):
+    env = _logged_in(make_ui, tokens=(TOKEN, TOKEN_SECOND), rate_limit=2)
+    client = env.client
+    assert client.get("/ui/api/state").status_code == 200
+    assert client.get("/ui/api/state").status_code == 200
+    blocked = client.get("/ui/api/state")
+    assert blocked.status_code == 429 and blocked.json()["error_code"] == "RATE_LIMITED"
+    assert blocked.headers["retry-after"] == "60"
+    assert blocked.headers["cache-control"] == "no-store"
+    mcp = client.get("/mcp", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert mcp.status_code == 429 and mcp.json()["error_code"] == "RATE_LIMITED"
+    # 另一个 token/owner 有自己的限流桶。
+    other = client.get("/ui/api/state", headers={"Authorization": f"Bearer {TOKEN_SECOND}"})
+    assert other.status_code == 200
+
+
+def test_logout_revokes_session_and_clears_cookie(make_ui):
+    env = _logged_in(make_ui)
+    client = env.client
+    raw_cookie = _cookie_from(_login(client))
+    assert env.sessions.owner_for(raw_cookie) is not None
+    no_csrf = client.post("/ui/api/logout")
+    assert no_csrf.status_code == 403
+    assert env.sessions.owner_for(raw_cookie) is not None
+    response = client.post("/ui/api/logout", headers=CSRF)
+    assert response.status_code == 200 and response.json() == {"success": True}
+    assert env.sessions.owner_for(raw_cookie) is None
+    header = next(item for item in response.headers.get_list("set-cookie") if item.startswith(COOKIE_NAME + "="))
+    assert "max-age=0" in header.lower() and "path=/ui" in header.lower()
+    assert client.get("/ui/api/state").status_code == 401
+    # 手工重放撤销前的 Cookie 也不可用。
+    replay = client.get("/ui/api/state", headers={"Cookie": f"{COOKIE_NAME}={raw_cookie}"})
+    assert replay.status_code == 401 and replay.json()["error_code"] == "UI_AUTH_REQUIRED"
+    # 撤销后的同一个浏览器可重新登录。
+    assert _login(client).status_code == 200
+    assert client.get("/ui/api/state").status_code == 200
+
+
+def test_login_valid_configured_auth_tokens_by_default(make_ui):
+    client = make_ui(tokens=()).client
+    assert client.get("/ui/").status_code == 200
+    login = _login(client)
+    assert login.status_code == 401 and login.json()["error_code"] == "AUTH_REQUIRED"
+    assert "set-cookie" not in login.headers
+    for path, code in (("/ui/api/state", "UI_AUTH_REQUIRED"), ("/mcp", "AUTH_REQUIRED")):
+        response = client.get(path)
+        assert response.status_code == 401 and response.json()["error_code"] == code
+    assert client.get("/mcp", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 401
+
+
+def test_allow_insecure_only_works_for_explicit_local_escape_hatch(make_ui):
+    env = make_ui(tokens=(), allow_insecure=True)
+    client = env.client
+    login = _login(client)
+    assert login.status_code == 200 and login.json() == {"success": True, "insecure": True}
+    assert "set-cookie" not in login.headers
+    assert client.get("/ui/api/state").status_code == 200
+    assert client.get("/mcp").status_code == 200
+    assert client.post("/ui/api/order", json={"order": DEFAULT_ORDER}).status_code == 403
+    changed = client.post("/ui/api/order", json={"order": list(reversed(DEFAULT_ORDER))}, headers=CSRF)
+    assert changed.status_code == 200 and changed.json()["state"]["order"] == list(reversed(DEFAULT_ORDER))
+    # allow_insecure 只影响本机开发模式，不绕过 CSRF。
+    assert client.post("/ui/api/order", json={"order": DEFAULT_ORDER}, headers=CSRF).status_code == 200
+
+
+# ---------- 会话存储与挂载边界 ----------
+
+
+def test_session_store_expiry_capacity_revoke_and_empty_token():
+    now = [1000.0]
+    store = ui.WebUISessionStore(ttl_seconds=60, max_sessions=2, clock=lambda: now[0])
+    assert store.owner_for("") is None and store.owner_for("missing") is None
+    first = store.create("alice")
+    second = store.create("bob")
+    assert first != second and store.owner_for(first) == "alice" and len(store) == 2
+    assert store.owner_for(first) == "alice"
+    now[0] = 1059.9
+    assert store.owner_for(first) == "alice"
+    now[0] = 1060.0
+    assert store.owner_for(first) is None and len(store) == 1
+    third = store.create("carol")
+    fourth = store.create("dave")
+    assert len(store) == 2 and store.owner_for(second) is None and store.owner_for(third) == "carol"
+    store.revoke(third)
+    assert store.owner_for(third) is None and store.owner_for(fourth) == "dave" and len(store) == 1
+    store.revoke(None)
+    assert len(store) == 1
+    clamped = ui.WebUISessionStore(ttl_seconds=1, max_sessions=99999)
+    assert clamped.ttl_seconds == 60 and clamped.max_sessions == 4096
+
+
+def test_attach_webui_rejects_bad_apps_and_double_mount(ui_env):
+    registry = TokenRegistry([TOKEN])
+    with pytest.raises(TypeError):
+        ui.attach_webui(object(), registry=registry)
+    app = Starlette()
+    ui.attach_webui(app, registry=registry, version=__version__)
+    with pytest.raises(RuntimeError):
+        ui.attach_webui(app, registry=registry)
+
+
+def test_env_session_limits_are_bound_to_safe_ranges(ui_env, monkeypatch):
+    monkeypatch.setenv("SMART3W_UI_SESSION_TTL", "5")
+    monkeypatch.setenv("SMART3W_UI_MAX_SESSIONS", "0")
+    monkeypatch.setenv("SMART3W_UI_LOGIN_RATE_LIMIT", "nonsense")
+    app = Starlette()
+    ui_app = ui.attach_webui(app, registry=TokenRegistry([TOKEN]), version=__version__)
+    store = ui_app.state.webui_sessions
+    assert store.ttl_seconds == 60 and store.max_sessions == 1
+    monkeypatch.setenv("SMART3W_UI_SESSION_TTL", "9999999999")
+    monkeypatch.setenv("SMART3W_UI_MAX_SESSIONS", "1000000")
+    monkeypatch.setenv("SMART3W_UI_LOGIN_RATE_LIMIT", "0")
+    ui_app = ui.attach_webui(Starlette(), registry=TokenRegistry([TOKEN]))
+    assert ui_app.state.webui_sessions.ttl_seconds == 7 * 24 * 3600
+    assert ui_app.state.webui_sessions.max_sessions == 4096
+
+
+# ---------- 状态、排序、默认策略、免费与启停 ----------
+
+
+def test_state_reports_defaults_metadata_and_environment_free_source(make_ui, monkeypatch):
+    client = make_ui().client
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    state = client.get("/ui/api/state", headers=auth).json()
+    assert state["version"] == __version__ and state["config_error"] == ""
+    assert state["order"] == DEFAULT_ORDER and state["order_source"] == "default"
+    assert state["free"] == {"providers": ["searxng"], "source": "default", "env_value": ""}
+    assert state["strategy"] == {"mode": "searxng", "source": "env", "env_provider": "searxng", "webui_default": None}
+    assert [item["name"] for item in state["providers"]] == DEFAULT_ORDER
+    for item in state["providers"]:
+        assert item["enabled"] is True and item["label"] and item["docs_url"].startswith("https://")
+        assert item["key_count"] == len(item["keys"]) == 0
+        if item["name"] == "searxng":
+            assert item["available"] is True and item["supports_keys"] is False
+        else:
+            assert item["available"] is False and item["supports_keys"] is True
+            assert item["endpoint"].startswith("https://") and item["key_envs"]
+    monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "exa, brave")
+    monkeypatch.setenv("SMART3W_SEARCH_PROVIDER", "priority")
+    state = client.get("/ui/api/state", headers=auth).json()
+    assert state["free"]["providers"] == ["exa", "brave"] and state["free"]["source"] == "env"
+    assert state["free"]["env_value"] == "exa, brave"
+    assert state["strategy"]["mode"] == "priority" and state["strategy"]["source"] == "env"
+    assert state["strategy"]["env_provider"] == "priority"
+    assert all(item["free"] is (item["name"] in ("exa", "brave")) for item in state["providers"])
+
+
+def test_order_update_persists_and_reorders_provider_cards(make_ui, ui_env):
+    env = _logged_in(make_ui)
+    client = env.client
+    order = ["yuanbao", "exa", "brave", "searxng", "firecrawl", "tavily", "deepseek"]
+    response = client.post("/ui/api/order", json={"order": order}, headers=CSRF)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["success"] is True
+    assert payload["state"]["order"] == order and payload["state"]["order_source"] == "webui"
+    assert [item["name"] for item in payload["state"]["providers"]] == order
+    assert ui_env.exists()
+    # 重新登录/新客户端读取同一持久化状态。
+    other = _logged_in(make_ui)
+    state = other.client.get("/ui/api/state").json()
+    assert state["order"] == order and state["order_source"] == "webui"
+    # 别名输入规范化为正式名。
+    aliased = ["exa-search", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "searx"]
+    response = other.client.post("/ui/api/order", json={"order": aliased}, headers=CSRF)
+    assert response.status_code == 200
+    assert response.json()["state"]["order"] == ["exa", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "searxng"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"order": "exa"},
+        {"order": ["exa", "searxng"]},
+        {"order": DEFAULT_ORDER[:-1]},
+        {"order": DEFAULT_ORDER + ["exa"]},
+        {"order": ["exa", "unknown", "searxng"]},
+        {"order": [123] * 7},
+    ],
+)
+def test_order_invalid_payloads_leave_configuration_unchanged(make_ui, payload):
+    env = _logged_in(make_ui)
+    response = env.client.post("/ui/api/order", json=payload, headers=CSRF)
+    assert response.status_code in (400, 409), response.text
+    assert response.json()["success"] is False
+    state = env.client.get("/ui/api/state").json()
+    assert state["order"] == DEFAULT_ORDER and state["order_source"] == "default"
+
+
+def test_default_provider_modes_env_reset_and_validation(make_ui, monkeypatch):
+    client = _logged_in(make_ui).client
+    for value, mode in (("free", "free"), ("priority", "priority"), ("auto", "auto"), ("exa", "exa"), ("exa-search", "exa")):
+        response = client.post("/ui/api/default-provider", json={"value": value}, headers=CSRF)
+        assert response.status_code == 200, response.text
+        strategy = response.json()["state"]["strategy"]
+        assert strategy["mode"] == mode and strategy["source"] == "webui" and strategy["webui_default"] == mode
+    response = client.post("/ui/api/default-provider", json={"value": "env"}, headers=CSRF)
+    assert response.status_code == 200, response.text
+    strategy = response.json()["state"]["strategy"]
+    assert strategy["source"] == "env" and strategy["webui_default"] is None and strategy["mode"] == "searxng"
+    client.post("/ui/api/default-provider", json={"value": "free"}, headers=CSRF)
+    monkeypatch.setenv("SMART3W_SEARCH_PROVIDER", "tavily")
+    env_state = client.get("/ui/api/state").json()
+    assert env_state["strategy"]["mode"] == "free" and env_state["strategy"]["env_provider"] == "tavily"
+    client.post("/ui/api/default-provider", json={"value": "env"}, headers=CSRF)
+    assert client.get("/ui/api/state").json()["strategy"]["mode"] == "tavily"
+    for bad in ({"value": "bogus"}, {"value": 123}, {"value": ""}, {"value": "   "}, {"value": None}, {}):
+        response = client.post("/ui/api/default-provider", json=bad, headers=CSRF)
+        assert response.status_code in (400, 409) and response.json()["success"] is False
+
+
+def test_free_providers_update_empty_override_aliases_and_validation(make_ui, monkeypatch):
+    client = _logged_in(make_ui).client
+    response = client.post("/ui/api/free-providers", json={"providers": ["brave", "searx", "brave"]}, headers=CSRF)
+    assert response.status_code == 200, response.text
+    state = response.json()["state"]
+    assert state["free"]["providers"] == ["brave", "searxng"] and state["free"]["source"] == "webui"
+    assert [item["name"] for item in state["providers"] if item["free"]] == ["searxng", "brave"]
+    # 空列表是显式覆盖：不使用任何免费标记，也不回落到环境变量。
+    monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "exa")
+    response = client.post("/ui/api/free-providers", json={"providers": []}, headers=CSRF)
+    assert response.status_code == 200
+    state = response.json()["state"]
+    assert state["free"]["providers"] == [] and state["free"]["source"] == "webui" and state["free"]["env_value"] == "exa"
+    for bad in ({"providers": "exa"}, {"providers": ["exa", "nope"]}, {"providers": [1]}, {}):
+        response = client.post("/ui/api/free-providers", json=bad, headers=CSRF)
+        assert response.status_code in (400, 409) and response.json()["success"] is False
+    assert client.get("/ui/api/state").json()["free"]["providers"] == []
+
+
+def test_provider_enabled_toggle_and_alias_resolution(make_ui):
+    env = _logged_in(make_ui)
+    client = env.client
+    response = client.post("/ui/api/providers/exa/enabled", json={"enabled": False}, headers=CSRF)
+    assert response.status_code == 200, response.text
+    state = response.json()["state"]
+    assert _provider(state, "exa")["enabled"] is False
+    assert [item["name"] for item in state["providers"] if not item["enabled"]] == ["exa"]
+    response = client.post("/ui/api/providers/tavily-search/enabled", json={"enabled": False}, headers=CSRF)
+    assert response.status_code == 404 and response.json()["error_code"] == "UNKNOWN_PROVIDER"
+    response = client.post("/ui/api/providers/deepseek-search/enabled", json={"enabled": False}, headers=CSRF)
+    assert response.status_code == 200 and _provider(response.json()["state"], "deepseek")["enabled"] is False
+    response = client.post("/ui/api/providers/exa/enabled", json={"enabled": "false"}, headers=CSRF)
+    assert response.status_code == 400 and response.json()["error_code"] == "INVALID_REQUEST"
+    response = client.post("/ui/api/providers/exa/enabled", json={"enabled": True}, headers=CSRF)
+    assert response.status_code == 200 and _provider(response.json()["state"], "exa")["enabled"] is True
+    response = client.post("/ui/api/providers/unknown/enabled", json={"enabled": False}, headers=CSRF)
+    assert response.status_code == 404 and response.json()["error_code"] == "UNKNOWN_PROVIDER"
+    assert len(env.client.get("/ui/api/state").json()["providers"]) == len(DEFAULT_ORDER)
+
+
+# ---------- 密钥管理、连通性测试 ----------
+
+
+def test_add_key_masks_secret_supports_multiple_and_rejects_duplicates(make_ui, ui_env):
+    env = _logged_in(make_ui)
+    client = env.client
+    first = "exa-unit-secret-0000000000000001"
+    second = "exa-unit-secret-0000000000000002"
+    response = client.post("/ui/api/providers/exa/keys", json={"key": "  " + first + "  "}, headers=CSRF)
+    assert response.status_code == 200, response.text
+    assert first not in response.text
+    exa = _provider(response.json()["state"], "exa")
+    assert exa["available"] is True and exa["key_count"] == 1 and len(exa["keys"]) == 1
+    entry = exa["keys"][0]
+    assert entry["fingerprint"] == key_fingerprint("exa", first)
+    assert entry["source"] == "webui" and entry["removable"] is True
+    assert entry["masked"] != first and first not in entry["masked"]
+    duplicate = client.post("/ui/api/providers/exa/keys", json={"key": first}, headers=CSRF)
+    assert duplicate.status_code == 409 and duplicate.json()["error_code"] == "KEY_DUPLICATE"
+    assert first not in duplicate.text
+    assert client.get("/ui/api/state").text.count("exa-secret-alpha") == 0
+    response = client.post("/ui/api/providers/exa/keys", json={"key": second}, headers=CSRF)
+    assert response.status_code == 200 and second not in response.text
+    exa = _provider(response.json()["state"], "exa")
+    assert exa["key_count"] == 2 and [item["fingerprint"] for item in exa["keys"]] == [key_fingerprint("exa", first), key_fingerprint("exa", second)]
+    # 写入的密钥保存在受控配置文件中，可用其他 provider 独立管理。
+    saved = json.loads(ui_env.read_text(encoding="utf-8"))
+    assert saved["keys"]["exa"] == [first, second]
+    response = client.post("/ui/api/providers/firecrawl-search/keys", json={"key": "firecrawl-unit-secret-0000000001"}, headers=CSRF)
+    assert response.status_code == 200
+    state = response.json()["state"]
+    assert _provider(state, "firecrawl")["key_count"] == 1 and _provider(state, "firecrawl")["available"] is True
+    assert _provider(state, "exa")["key_count"] == 2 and _provider(state, "tavily")["key_count"] == 0
+
+
+def test_add_key_validation_and_error_codes(make_ui):
+    client = _logged_in(make_ui).client
+    for payload, status, code in (
+        ({}, 400, "INVALID_REQUEST"),
+        ({"key": 123}, 400, "INVALID_REQUEST"),
+        ({"key": ""}, 400, "INVALID_REQUEST"),
+        ({"key": "   "}, 400, "INVALID_REQUEST"),
+        ({"key": "line1\nline2"}, 400, "INVALID_KEY"),
+        ({"key": "bad\x00key"}, 400, "INVALID_KEY"),
+        ({"key": "x" * 8193}, 400, "INVALID_KEY"),
+    ):
+        response = client.post("/ui/api/providers/tavily/keys", json=payload, headers=CSRF)
+        assert response.status_code == status, (payload, response.text)
+        assert response.json()["error_code"] == code
+    response = client.post("/ui/api/providers/tavily/keys", json={"key": "tavily-unit-secret-0000000001"}, headers=CSRF)
+    assert response.status_code == 200, response.text
+    assert _provider(response.json()["state"], "tavily")["key_count"] == 1
+    for path in ("searxng", "unknown"):
+        response = client.post(f"/ui/api/providers/{path}/keys", json={"key": "anything-123456"}, headers=CSRF)
+        assert response.status_code == (400 if path == "searxng" else 404)
+        assert response.json()["error_code"] == ("KEY_NOT_APPLICABLE" if path == "searxng" else "UNKNOWN_PROVIDER")
+    response = client.post("/ui/api/providers/tavily/keys", content="key=abc", headers={**CSRF, "Content-Type": "text/plain"})
+    assert response.status_code == 415
+    response = client.post("/ui/api/providers/tavily/keys", content=b"not json", headers={**CSRF, "Content-Type": "application/json"})
+    assert response.status_code == 400 and response.json()["error_code"] == "INVALID_JSON"
+    assert _provider(client.get("/ui/api/state").json(), "tavily")["key_count"] == 1
+
+
+def test_env_keys_are_visible_masked_but_not_removable_or_duplicable(make_ui, monkeypatch):
+    env_secret = "exa-env-unit-secret-00000000000001"
+    webui_secret = "exa-webui-unit-secret-0000000001"
+    monkeypatch.setenv("EXA_API_KEY", env_secret)
+    monkeypatch.setenv("EXA_API_KEYS", "exa-env-second-0123456789abcdef")
+    client = _logged_in(make_ui).client
+    state = client.get("/ui/api/state").json()
+    assert env_secret not in json.dumps(state)
+    exa = _provider(state, "exa")
+    assert exa["available"] is True and exa["key_count"] == 2
+    assert [(item["source"], item["removable"]) for item in exa["keys"]] == [("env", False), ("env", False)]
+    env_fp = key_fingerprint("exa", env_secret)
+    duplicate = client.post("/ui/api/providers/exa/keys", json={"key": env_secret}, headers=CSRF)
+    assert duplicate.status_code == 409 and duplicate.json()["error_code"] == "KEY_DUPLICATE"
+    assert env_secret not in duplicate.text
+    remove = client.delete(f"/ui/api/providers/exa/keys/{env_fp}", headers=CSRF)
+    assert remove.status_code == 404 and remove.json()["error_code"] == "KEY_NOT_FOUND"
+    assert "secret" not in remove.text.lower()
+    state = client.get("/ui/api/state").json()
+    assert _provider(state, "exa")["key_count"] == 2
+    added = client.post("/ui/api/providers/exa/keys", json={"key": webui_secret}, headers=CSRF)
+    assert added.status_code == 200 and webui_secret not in added.text
+    keys = _provider(added.json()["state"], "exa")["keys"]
+    assert [item["source"] for item in keys] == ["env", "env", "webui"]
+    assert [item["removable"] for item in keys] == [False, False, True]
+    assert keys[2]["fingerprint"] == key_fingerprint("exa", webui_secret)
+    # 删除 env 指纹仍然失败；删除 WebUI 自己的密钥成功，env 密钥保留。
+    assert client.delete(f"/ui/api/providers/exa/keys/{env_fp}", headers=CSRF).status_code == 404
+    removed = client.delete(f"/ui/api/providers/exa/keys/{keys[2]['fingerprint']}", headers=CSRF)
+    assert removed.status_code == 200 and webui_secret not in removed.text
+    exa = _provider(removed.json()["state"], "exa")
+    assert exa["key_count"] == 2 and all(item["source"] == "env" for item in exa["keys"])
+    assert exa["available"] is True
+
+
+def test_delete_key_valid_csrf_and_existing_webui_key(make_ui, ui_env):
+    env = _logged_in(make_ui)
+    client = env.client
+    secret = "tavily-unit-secret-0000000000000001"
+    added = client.post("/ui/api/providers/tavily/keys", json={"key": secret}, headers=CSRF)
+    assert added.status_code == 200
+    fp = _provider(added.json()["state"], "tavily")["keys"][0]["fingerprint"]
+    no_csrf = client.delete(f"/ui/api/providers/tavily/keys/{fp}")
+    assert no_csrf.status_code == 403 and no_csrf.json()["error_code"] == "CSRF_REQUIRED"
+    assert _provider(client.get("/ui/api/state").json(), "tavily")["key_count"] == 1
+    wrong_provider = client.delete(f"/ui/api/providers/exa/keys/{fp}", headers=CSRF)
+    assert wrong_provider.status_code == 404 and wrong_provider.json()["error_code"] == "KEY_NOT_FOUND"
+    bad_fp = client.delete("/ui/api/providers/tavily/keys/not-a-fingerprint", headers=CSRF)
+    assert bad_fp.status_code == 404 and bad_fp.json()["error_code"] == "KEY_NOT_FOUND"
+    ok = client.delete(f"/ui/api/providers/tavily/keys/{fp}", headers={**CSRF, "X-Forwarded-For": "203.0.113.9"})
+    assert ok.status_code == 200 and secret not in ok.text
+    assert _provider(ok.json()["state"], "tavily")["key_count"] == 0
+    again = client.delete(f"/ui/api/providers/tavily/keys/{fp}", headers=CSRF)
+    assert again.status_code == 404 and again.json()["error_code"] == "KEY_NOT_FOUND"
+    saved = json.loads(ui_env.read_text(encoding="utf-8"))
+    assert "tavily" not in saved["keys"]
+
+
+def test_provider_connection_test_endpoint_uses_canonical_name_and_fingerprint(make_ui, monkeypatch):
+    env = _logged_in(make_ui)
+    client = env.client
+    secret = "yuanbao-unit-secret-0000000000000001"
+    added = client.post("/ui/api/providers/yuanbao-search/keys", json={"key": secret}, headers=CSRF)
+    assert added.status_code == 200, added.text
+    fp = _provider(added.json()["state"], "yuanbao")["keys"][0]["fingerprint"]
+    calls = []
+    result = {"success": True, "provider": "yuanbao", "ok": True, "message": "连接正常", "latency_ms": 12, "key_fingerprint": fp}
+
+    def fake_test(name, fingerprint):
+        calls.append((name, fingerprint))
+        return result
+
+    monkeypatch.setattr(ui, "test_provider_connection", fake_test)
+    response = client.post("/ui/api/providers/yuanbao-search/test", json={"fingerprint": fp}, headers=CSRF)
+    assert response.status_code == 200 and response.json() == result
+    assert calls == [("yuanbao", fp)]
+    response = client.post("/ui/api/providers/exa/test", json={}, headers=CSRF)
+    assert response.status_code == 200 and calls[-1] == ("exa", "")
+    response = client.post("/ui/api/providers/yuanbao/test", json={"fingerprint": None}, headers=CSRF)
+    assert response.status_code == 200 and calls[-1] == ("yuanbao", "")
+    response = client.post("/ui/api/providers/searxng/test", headers={**CSRF, "Content-Type": "application/json"}, content=b"{}")
+    assert response.status_code == 200 and calls[-1] == ("searxng", "")
+    count = len(calls)
+    for fingerprint in ("short", "0123456789abcdeg", 123, "0123456789ABCDEF"):
+        response = client.post("/ui/api/providers/exa/test", json={"fingerprint": fingerprint}, headers=CSRF)
+        assert response.status_code == 400, response.text
+        assert response.json()["error_code"] == "INVALID_REQUEST"
+    response = client.post("/ui/api/providers/searxng/test", json={"fingerprint": "0123456789abcdef"}, headers=CSRF)
+    assert response.status_code == 400 and response.json()["error_code"] == "KEY_NOT_APPLICABLE"
+    response = client.post("/ui/api/providers/unknown/test", json={}, headers=CSRF)
+    assert response.status_code == 404 and response.json()["error_code"] == "UNKNOWN_PROVIDER"
+    assert len(calls) == count
+    # 测试节点需要登录与 CSRF。
+    bare_test = client.post("/ui/api/providers/exa/test", json={})
+    assert bare_test.status_code == 403 and bare_test.json()["error_code"] == "CSRF_REQUIRED"
+    assert len(calls) == count
+    assert make_ui().client.post("/ui/api/providers/exa/test", json={}, headers=CSRF).status_code == 401
+    assert len(calls) == count
+    # 测试失败结果应原样透传（不改变已保存密钥）。
+    monkeypatch.setattr(ui, "test_provider_connection", lambda name, fingerprint: {"success": False, "provider": name, "ok": False, "message": "密钥无效"})
+    failed = client.post("/ui/api/providers/yuanbao/test", json={"fingerprint": fp}, headers=CSRF)
+    assert failed.status_code == 200 and failed.json()["success"] is False and failed.json()["message"] == "密钥无效"
+    assert _provider(client.get("/ui/api/state").json(), "yuanbao")["key_count"] == 1
+    # 不提供 clear 行为：真实配置在测试失败后仍然保留。
+
+
+def test_corrupt_config_is_reported_but_does_not_crash_state_or_mutations(make_ui, ui_env):
+    ui_env.parent.mkdir(parents=True, exist_ok=True)
+    ui_env.write_text("{broken json", encoding="utf-8")
+    client = _logged_in(make_ui).client
+    state = client.get("/ui/api/state")
+    assert state.status_code == 200
+    payload = state.json()
+    assert payload["config_error"] and payload["order"] == DEFAULT_ORDER
+    assert "{broken" not in payload["config_error"]
+    for response in (
+        client.post("/ui/api/order", json={"order": DEFAULT_ORDER}, headers=CSRF),
+        client.post("/ui/api/providers/exa/keys", json={"key": "exa-unit-secret-0000000000000003"}, headers=CSRF),
+        client.post("/ui/api/default-provider", json={"value": "free"}, headers=CSRF),
+    ):
+        assert response.status_code == 409 and response.json()["error_code"] == "CONFIG_ERROR"
+    # 损坏文件不会被一次写操作悄悄覆盖。
+    assert ui_env.read_text(encoding="utf-8") == "{broken json"
+

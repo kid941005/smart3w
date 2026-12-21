@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+from starlette.applications import Starlette
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -35,7 +36,7 @@ def test_server_uses_mcpserver_api():
 
 def test_main_starts_uvicorn_with_auth_middleware(monkeypatch):
     captured = {}
-    app = object()
+    app = Starlette()
 
     def fake_app(**kwargs):
         captured["app_kwargs"] = kwargs
@@ -61,6 +62,8 @@ def test_main_starts_uvicorn_with_auth_middleware(monkeypatch):
     }
     assert isinstance(captured["app"], mcp_server.BearerAuthMiddleware)
     assert captured["app"].allow_insecure is False
+    assert captured["app"]._is_delegated("/ui/api/state")
+    assert any(getattr(route, "path", "") == "/ui" for route in app.router.routes)
     assert captured["host"] == mcp_server.DEFAULT_HOST
     assert captured["port"] == mcp_server.DEFAULT_PORT
     assert captured["log_level"] == "info"
@@ -86,7 +89,7 @@ def test_main_explicit_allow_insecure_starts_with_limiter(monkeypatch):
     monkeypatch.delenv("SMART3W_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("SMART3W_AUTH_TOKENS", raising=False)
     monkeypatch.setenv("SMART3W_ALLOW_INSECURE", "1")
-    monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: object())
+    monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: Starlette())
     monkeypatch.setattr(
         mcp_server.uvicorn, "run", lambda app, **kwargs: captured.update(app=app, **kwargs)
     )
@@ -964,7 +967,7 @@ def test_main_rejects_invalid_transport_env(monkeypatch):
 
 def test_main_defaults_empty_path_to_mcp(monkeypatch):
     captured = {}
-    monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: (captured.update(kwargs), Starlette())[1])
     monkeypatch.setattr(mcp_server.uvicorn, "run", lambda app, **kwargs: None)
     monkeypatch.setenv("MCP_PATH", "")
     monkeypatch.setenv("SMART3W_AUTH_TOKEN", "test-token-0123456789abcdef")

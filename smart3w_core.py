@@ -22,7 +22,9 @@ from smart3w_query import parse_query
 from smart3w_rank import finalize_results
 from smart3w_search_providers import (
     ProviderError,
+    free_provider_chain,
     resolve_chain,
+    resolve_requested_provider,
     search_external,
 )
 from smart3w_url_utils import (
@@ -1068,9 +1070,11 @@ def search_web(query, count=10, instance=None, language="", time_range="",
                intent="", need_content=False, deadline=None, include_raw=False):
     """统一搜索入口：provider 链 + 查询操作符 + 统一契约 + 轻量重排。
 
-    provider 为空时读取 SMART3W_SEARCH_PROVIDER（默认 searxng）；传 auto 时
-    按查询特征选择 provider。fallback 为空时读取 SMART3W_SEARCH_FALLBACKS。
-    第三方 provider 通过环境变量配置 API key，未配置的会被跳过并记录原因。
+    provider 留空时按 WebUI 默认策略、SMART3W_SEARCH_PROVIDER、searxng 的优先级解析；
+    传 auto 按查询特征选择；传 priority 按 WebUI 卡片顺序选择首个可用来源；
+    传 free 先使用 WebUI 免费清单（否则 SMART3W_SEARCH_FREE_PROVIDERS，默认 searxng），
+    全部不可用后再按 fallback 及其余卡片顺序回退。fallback 为空时读取 SMART3W_SEARCH_FALLBACKS。
+    第三方 provider 的 API key 可来自环境变量或 WebUI 配置，未配置的会被跳过并记录原因。
     """
     query = (query or "").strip() if isinstance(query, str) else ""
     out = {"success": False, "query": query, "results": [], "result_count": 0}
@@ -1101,7 +1105,7 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         instance = os.environ.get("SEARXNG_INSTANCE") or DEFAULT_INSTANCE
     instance = instance.strip()
 
-    requested = (provider or os.environ.get("SMART3W_SEARCH_PROVIDER") or "searxng").strip().lower()
+    requested = resolve_requested_provider(provider if isinstance(provider, str) else "")
     chain, skipped = resolve_chain(
         requested,
         fallback,
@@ -1242,7 +1246,14 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             },
         },
     })
-    out["fallback_used"] = requested not in ("auto", used_provider)
+    if requested == "free":
+        # 免费优先策略：只有落到未声明为免费的 provider 时才算发生了付费后备。
+        out["fallback_used"] = used_provider not in free_provider_chain()
+    elif requested == "priority":
+        # 已过滤掉停用/缺配置来源；只有首个可用来源失败后落到后续来源才算回退。
+        out["fallback_used"] = used_provider != chain[0]
+    else:
+        out["fallback_used"] = requested not in ("auto", used_provider)
     if first_searxng is not None and used_provider == "searxng":
         out["instance"] = first_searxng.get("instance")
         for key in ("answers", "corrections", "suggestions", "infoboxes"):

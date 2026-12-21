@@ -1,7 +1,7 @@
 ---
 name: smart3w
-description: 智能网页抓取路由 + SearXNG 搜索 + 学术检索，支持 OpenAlex/Crossref 论文搜索、作品、引用、参考文献与开放获取全文，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持 SearXNG / DeepSeek / Tavily / Brave 多 provider、查询操作符（site/lang/after/before/短语/排除词）、统一重排、去重与来源多样性、多实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
-version: 2.15.1
+description: 智能网页抓取路由 + SearXNG 搜索 + 学术检索，支持 OpenAlex/Crossref 论文搜索、作品、引用、参考文献与开放获取全文，支持 PDF/Office 文档解析、搜索即读、站点地图发现、递归抓取、CSS/XPath 结构化抽取与真实浏览器交互（点击/登录/翻页）；HTTP 模式提供 `/ui/` 搜索 API 控制台（WebUI），可配置调用优先级与免费清单、管理密钥并真实测试 API 连通性。支持 4 种明确语义的抓取方式：get 使用 Python HTTP（逐跳 SSRF/robots，失败回退 curl），fetch 使用内置 scrapling 包装器（DynamicFetcher + --real-chrome），stealthy 使用内置 scrapling 包装器（StealthyFetcher + --real-chrome），抓取后都会复检最终 URL，smart 按 Python HTTP → curl → fetch → stealthy 自动降级。结果在页面显式声明发布时间时附带 `published_at` / `published_at_source`；支持并发批量抓取、URL 去重缓存、robots.txt 检查与按域名限速；搜索支持 SearXNG / DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝多 provider、查询操作符（site/lang/after/before/短语/排除词）、统一重排、去重与来源多样性、多实例故障转移与语言/时间/分类/安全搜索/引擎参数。默认输出尽量为 Markdown：普通网页提取正文并尽量保留图片为 Markdown 图片链接，微信文章按正文段落输出并保留插图。
+version: 2.16.0
 license: MIT
 ---
 
@@ -180,7 +180,7 @@ cargo build --release --locked
 
 | 工具 | 说明 |
 | --- | --- |
-| `smart3w_search` | 多 provider 搜索（SearXNG / DeepSeek / Tavily / Brave，多 key 轮换与冷却）、查询操作符、统一重排、去重与来源多样性、TTL 缓存；`read_top` 可直接复用正文或按单条预算并行抓取前 N 条 |
+| `smart3w_search` | 多 provider 搜索（SearXNG / DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝，多 key 轮换与冷却）、查询操作符、统一重排、去重与来源多样性、TTL 缓存；`read_top` 可直接复用正文或按单条预算并行抓取前 N 条 |
 | `smart3w_scholar` | 学术检索（OpenAlex / Crossref）：论文搜索、作品详情、引用、参考文献与开放获取全文；独立于通用搜索 provider 链，全文抓取复用 `smart3w_fetch` 安全策略 |
 | `smart3w_fetch` | 单 URL 抓取（smart/get/fetch/stealthy，缓存 + robots + 限速；自动解析 PDF/Office；可选 `query` 相关段落筛选与 `max_age_seconds` 缓存新鲜度） |
 | `smart3w_crawl` | 批量抓取显式 URL，或用 `seed_url` + `max_depth`/`max_pages` 递归 BFS 抓取；`run_async=true` 提交后台任务 |
@@ -201,9 +201,11 @@ cargo build --release --locked
 
 ### 搜索 provider、操作符与重排
 
-- **provider**：`smart3w_search(provider="searxng|deepseek|tavily|brave|auto")`；默认由 `SMART3W_SEARCH_PROVIDER` 决定（空 = searxng）。`auto` 时站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG，`need_content` 优先 DeepSeek/Tavily。`intent` 只用于本地重排；DeepSeek provider 额外将 `intent`（截断 128 字符）作为 `ori_question`，并将 `language`/`time_range` 映射为 `lang:`/`after:` 操作符（`language` 取主语言代码，如 `zh-CN`→`zh`）。
+- **provider**：`smart3w_search(provider="searxng|deepseek|tavily|brave|exa|firecrawl|yuanbao|auto|free|priority")`。优先级：单次显式 `provider` > WebUI 保存的默认策略 > `SMART3W_SEARCH_PROVIDER` > `searxng`。`priority` 严格按 WebUI 卡片顺序选首个已启用且配置完整的来源（停用或缺 key 自动跳过；运行中首个可用来源失败后落到下一来源时 `fallback_used=true`）。`auto` 时站点/语言/时间过滤优先外部 provider，`engines`/`categories` 优先 SearXNG，`need_content` 优先 DeepSeek/Tavily/Exa/Firecrawl/元宝。`intent` 只用于本地重排；DeepSeek provider 额外将 `intent`（截断 128 字符）作为 `ori_question`，并将 `language`/`time_range` 映射为 `lang:`/`after:` 操作符（`language` 取主语言代码，如 `zh-CN`→`zh`）。
+- **新增 provider 与免费优先**：`exa`（Exa Search API）、`firecrawl`（Firecrawl v2 Search）、`yuanbao`（腾讯云元宝搜索 SearchPro，服务 API KEY 模式）均已接入统一 `SearchResult`、重排与健康冷却，支持 `site:` / `-site:`、日期与 `time_range`（按上游支持范围）及 `need_content`。`provider="free"`（或 WebUI 默认策略 / `SMART3W_SEARCH_PROVIDER=free`）先按实际生效的免费清单尝试：WebUI 保存值优先（保存空清单表示显式无免费来源），否则 `SMART3W_SEARCH_FREE_PROVIDERS`（逗号分隔，默认仅 `searxng`；空/无效回退 `searxng`）。免费清单全部失败后先按 `fallback` / `SMART3W_SEARCH_FALLBACKS`，再按 WebUI 卡片顺序（默认顺序）尝试其余已启用且配置完整的来源。免费清单由用户声明，不探测真实计费/剩余额度；落到清单外 provider 时 `fallback_used=true`。`auto` 不保证免费优先。
+- **WebUI（仅 HTTP 模式）**：浏览器打开 `/ui/`，用 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 中的现有 token 登录（内存 Cookie 会话，`HttpOnly` + `SameSite=Strict` + `Path=/ui`，HTTPS 下带 `Secure`；重启失效）；页面自动附带 `X-Smart3W-UI: 1` CSRF 头，管理 API 也接受 Bearer。可拖拽/上下按钮重排全部 7 个来源、启停、把任意来源声明为“免费”、设置默认策略（env / free / priority / auto / 单个 provider）、为各 provider 增删密钥并真实测试连通性；标记免费不会探测套餐或额度。环境变量 key 只读，WebUI 保存的 key 追加去重，页面只返回掩码/指纹且仅能删除 WebUI 自己添加的 key。测试按钮会真实调用（默认 `query="OpenAI"`、`count=3`、不取正文），可能耗费额度；它绕过已有冷却直接调用所选密钥（未指定时优先未冷却的 key）并记录健康结果，不自动轮换其他 key。保存修改后下一次搜索生效，MCP 缓存会按路由配置签名隔离。配置写到 `SMART3W_PROVIDER_CONFIG_FILE`（否则 `SMART3W_JOB_STATE` 同目录，否则 `SMART3W_HOME`/默认 `~/.smart3w` 下的 `provider_config.json`）；WebUI 保存的 key 为磁盘明文（POSIX `0600`），需按密钥保护/备份且勿提交 Git。写入只做进程内加锁，按单进程/单 worker 使用，不支持多 worker 共享。显式 `provider` 参数不受 WebUI 默认策略影响；需要免费优先时可由用户设置策略或显式传 `provider="free"`/`"priority"`。
 - **降级**：`fallback="tavily,searxng"` 或环境变量 `SMART3W_SEARCH_FALLBACKS`；参数错误立即返回；配额、鉴权与 bot 风控可换 provider，网络/超时/服务端错误/无效响应也可降级；无 key 的 provider 自动跳过并记录到 `provider_skipped`。
-- **provider 健康与多 key**：DeepSeek / Tavily / Brave 可用 `SMART3W_*_API_KEYS`（逗号/分号/换行分隔，优先于单 key 变量）。失败分类为 `auth` / `quota` / `rate_limit` / `bot_wall` / `server_error` / `timeout` / `network` / `invalid_response` / `client_error` / `unknown`；前四类按 key 冷却并自动轮换其它 key，服务级类别按 provider 冷却。默认冷却依次为 15 分钟 / 6 小时 / 60 秒 / 5 分钟 / 30 秒 / 20 秒 / 20 秒 / 60 秒；上游 `Retry-After` 显式值优先，受 `SMART3W_PROVIDER_COOLDOWN_MAX` 上限约束（默认 86400 秒，最大 7 天）。默认仅内存，`SMART3W_PROVIDER_HEALTH_FILE` 指向可写 JSON 文件时跨进程持久化；只存 key 指纹，不存明文或原始上游错误体。`provider_failures` 在外部 provider 失败时列出类别、可重试性、HTTP 状态与冷却剩余秒数（某 key 失败但后来轮换成功也可能保留该条，不等于最终失败）；`doctor` 的 `providers` 仅展示健康快照，不发起额外请求。
+- **provider 健康与多 key**：DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝可用 `SMART3W_*_API_KEYS`（逗号/分号/换行分隔，优先于单 key 变量；元宝也接受 `YUANBAO_SEARCH_API_KEYS`）。失败分类为 `auth` / `quota` / `rate_limit` / `bot_wall` / `server_error` / `timeout` / `network` / `invalid_response` / `client_error` / `unknown`；前四类按 key 冷却并自动轮换其它 key，服务级类别按 provider 冷却。默认冷却依次为 15 分钟 / 6 小时 / 60 秒 / 5 分钟 / 30 秒 / 20 秒 / 20 秒 / 60 秒；上游 `Retry-After` 显式值优先，受 `SMART3W_PROVIDER_COOLDOWN_MAX` 上限约束（默认 86400 秒，最大 7 天）。默认仅内存，`SMART3W_PROVIDER_HEALTH_FILE` 指向可写 JSON 文件时跨进程持久化；只存 key 指纹，不存明文或原始上游错误体。`provider_failures` 在外部 provider 失败时列出类别、可重试性、HTTP 状态与冷却剩余秒数（某 key 失败但后来轮换成功也可能保留该条，不等于最终失败）；`doctor` 的 `providers` 仅展示健康快照，不发起额外请求。
 - **查询操作符**：`site:example.com`、`-site:example.com`、`lang:zh`、`after:2025-01-01`、`before:2025-12-31`、`"exact phrase"`、`-exclude`；解析结果写入顶层 `params.operators`，并在本地按域名/短语/日期过滤。
 - **统一字段**：每条结果含 `rerank_score`（0-3）、`authority`（0-4）、`summary`、`published_at`、`site_name`、`provider`；排序权重为相关性 0.45、权威 0.25、时效 0.15、共识 0.15，并做近重复合并与同域最多 2 条（不足回填）。DeepSeek/Tavily 结果额外带 `provider_score`、`provider_signal`（0-1）、`quality`（high/medium/low），仅作同分 tiebreaker；`authority=-1` 按未知回退域名规则。
 - **SearXNG 透传**：每条结果带 `category`、主引擎 `engine`、`positions`、`engine_positions`（引擎→原始位置，合并取最早）与 `extra`。`extra` 仅保留白名单中的非空标量或标量列表：`author` / `source` 通用；`images` 的 `img_src` / `thumbnail_src` / `resolution` / `img_format`；`science` 的 `doi` / `pdf_url` / `html_url` / `journal` / `publisher` / `authors` / `date_of_publication` / `issn` / `isbn`；`it` 的 `package_name` / `homepage` / `source_code_url` / `license_name` / `license_url` / `maintainer` / `tags` / `popularity`。发布时间可解析时返回 `published_at` / `published_at_source`，解析失败保留 `published_raw`。
@@ -320,14 +322,21 @@ cargo build --release --locked
 | `SEARXNG_INSTANCE` | `https://searxng.example.com:59826` | SearXNG 实例地址（示例域名为占位） |
 | `SEARXNG_INSTANCES` | 空 | 备用 SearXNG 实例（逗号分隔）；主实例报错或 0 条时自动兜底 |
 | `SMART3W_SEARXNG_PAGE_SIZE` | `0` | 每页条数假设；`0`=按首页自适应，实例页大小小于 10 时显式设置以恢复翻页 |
-| `SMART3W_SEARCH_PROVIDER` | `searxng` | 默认搜索 provider：`searxng` / `deepseek` / `tavily` / `brave` / `auto`；单次 `provider` 参数优先 |
+| `SMART3W_SEARCH_PROVIDER` | `searxng` | 默认搜索策略：`searxng` / `deepseek` / `tavily` / `brave` / `exa` / `firecrawl` / `yuanbao` / `auto` / `free` / `priority`。优先级：单次显式 `provider` > WebUI 默认策略 > 本变量 > `searxng` |
 | `SMART3W_SEARCH_FALLBACKS` | `searxng` | 降级顺序（逗号分隔）；无 key 的 provider 自动跳过 |
 | `SMART3W_DEEPSEEK_API_KEY` | 空 | DeepSeek Search key（也接受 `DEEPSEEK_API_KEY`） |
 | `SMART3W_TAVILY_API_KEY` | 空 | Tavily key（也接受 `TAVILY_API_KEY`） |
 | `SMART3W_BRAVE_API_KEY` | 空 | Brave key（也接受 `BRAVE_SEARCH_API_KEY` / `BRAVE_API_KEY`） |
 | `SMART3W_DEEPSEEK_API_KEYS` / `SMART3W_TAVILY_API_KEYS` / `SMART3W_BRAVE_API_KEYS` | 空 | 各 provider 的多个 key（逗号/分号/换行分隔，优先于单 key 变量；也接受对应的无前缀复数变量） |
+| `SMART3W_SEARCH_FREE_PROVIDERS` | `searxng` | 免费优先顺序（逗号分隔，如 `searxng,yuanbao`）；WebUI 保存的免费清单（包括显式空清单）优先于此变量。仅按用户声明排序，不探测计费；本变量空/无效回退 `searxng` |
+| `SMART3W_EXA_API_KEY` / `SMART3W_FIRECRAWL_API_KEY` / `SMART3W_YUANBAO_API_KEY` | 空 | Exa / Firecrawl / 腾讯云元宝搜索的 key；元宝用服务 API KEY（Bearer），也接受 `EXA_API_KEY` / `FIRECRAWL_API_KEY` / `YUANBAO_API_KEY` 等别名 |
+| `SMART3W_EXA_API_KEYS` / `SMART3W_FIRECRAWL_API_KEYS` / `SMART3W_YUANBAO_API_KEYS` | 空 | 各 provider 的多个 key（逗号/分号/换行分隔，优先于单 key；也接受对应的无前缀复数变量及 `YUANBAO_SEARCH_API_KEYS`） |
 | `SMART3W_PROVIDER_HEALTH_FILE` | 空（仅内存） | provider 冷却状态持久化文件，只存 key 指纹；容器建议可写挂载目录下路径 |
 | `SMART3W_PROVIDER_COOLDOWN_MAX` | `86400` | 单次冷却上限秒数（含 `Retry-After`），最大 7 天 |
+| `SMART3W_PROVIDER_CONFIG_FILE` | 见说明 | WebUI 持久化 JSON 路径：显式设置优先，否则 `SMART3W_JOB_STATE` 同目录，否则 `SMART3W_HOME`（默认 `~/.smart3w`）下的 `provider_config.json`。含 WebUI 保存的明文 API key（POSIX `0600`）；仅当前进程内加锁、单进程/单 worker 使用，请限制访问并勿提交 Git |
+| `SMART3W_UI_SESSION_TTL` | `43200` | WebUI 会话绝对有效期（秒），范围 60-604800；仅内存，重启失效 |
+| `SMART3W_UI_MAX_SESSIONS` | `128` | WebUI 内存会话上限，范围 1-4096，满额淘汰最早到期会话 |
+| `SMART3W_UI_LOGIN_RATE_LIMIT` | `10` | 每客户端 IP 每分钟登录尝试上限，范围 1-1000；独立于业务限流 |
 | `SMART3W_OPENALEX_API_KEY` | 空 | 可选 OpenAlex API key（也接受 `OPENALEX_API_KEY`），仅用于 `smart3w_scholar` 元数据请求，不作用于通用网页搜索 |
 | `SMART3W_SSL_VERIFY` | `1` | 是否校验 TLS 证书；自签证书实例可设为 `0`（不推荐） |
 | `SMART3W_MAX_DOWNLOAD_BYTES` | `52428800` | 单次下载上限（字节）；Python HTTP 与 curl 生效，scrapling/stealthy 无法强制中断 |
@@ -339,9 +348,9 @@ cargo build --release --locked
 | `SMART3W_BROWSER_HEADLESS` | `1` | 浏览器是否无头运行 |
 | `SMART3W_BROWSER_NO_SANDBOX` | `0` | 是否给 Chrome 加 `--no-sandbox`；root 容器自动启用。默认镜像为非 root；若容器内核限制 Chrome 沙箱导致交互失败，可设为 `1`（降低隔离） |
 | `SMART3W_HOST` | `127.0.0.1` | MCP HTTP 监听地址；Docker 镜像与 Compose 同样默认 `127.0.0.1`；对外监听时必须配置 token |
-| `SMART3W_AUTH_TOKEN` | 空 | HTTP 模式必填：静态 Bearer token（至少 16 字符）。未配置时 Streamable HTTP 模式拒绝启动；配置后除 `/healthz` 外请求需带 `Authorization: Bearer <token>`，每 token 每分钟默认限流 600 次；stdio 模式不需要 |
-| `SMART3W_AUTH_TOKENS` | 空 | 可选：多个 token（逗号分隔），每个 token 对应独立 owner；任务与浏览器 profile 按 owner 隔离 |
-| `SMART3W_AUTH_RATE_LIMIT` | `600` | 每个 token（显式 `SMART3W_ALLOW_INSECURE=1` 时为 `local`）每分钟请求数上限 |
+| `SMART3W_AUTH_TOKEN` | 空 | HTTP 模式必填：静态 Bearer token（至少 16 字符）。未配置时 Streamable HTTP 模式拒绝启动。配置后 `/mcp` 需带 `Authorization: Bearer <token>`；`/ui/` 登录页公开、用同一 token 登录换取内存会话 Cookie（管理 API 也接受 Bearer），`/healthz` 公开；每 token 每分钟默认限流 600 次；stdio 模式不需要 |
+| `SMART3W_AUTH_TOKENS` | 空 | 可选：多个 token（逗号分隔），每个 token 对应独立 owner；任务、浏览器 profile 与 WebUI 登录会话按 owner 隔离（搜索 provider 配置为全局共享） |
+| `SMART3W_AUTH_RATE_LIMIT` | `600` | 每个 token（显式 `SMART3W_ALLOW_INSECURE=1` 时为 `local`）每分钟请求数上限；MCP 与 WebUI 业务 API 共用 per-owner 配额，超限返回 429 + `Retry-After`；登录另有按 IP 计算的登录限流 |
 | `SMART3W_ALLOW_INSECURE` | `0` | 仅限本机开发的逃生阀：设为 `1` 才允许无 token 启动 HTTP 服务并匿名放行（仍限流），切勿用于公网或共享环境 |
 | `SMART3W_REQUEST_BUDGET_SECONDS` | `110` | 单次 MCP 请求总时长预算（秒） |
 | `SMART3W_MAX_CONCURRENT_FETCHES` | `8` | 进程内并发抓取上限 |

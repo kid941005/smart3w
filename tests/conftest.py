@@ -8,3 +8,7 @@ os.environ.setdefault(
     "SMART3W_JOB_STATE",
     str(Path(tempfile.mkdtemp(prefix="smart3w-jobs-")) / "jobs.json"),
 )
+os.environ.setdefault(
+    "SMART3W_PROVIDER_CONFIG_FILE",
+    str(Path(tempfile.mkdtemp(prefix="smart3w-providers-")) / "provider_config.json"),
+)

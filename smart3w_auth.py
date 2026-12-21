@@ -159,13 +159,25 @@ class BearerAuthMiddleware:
 
     def __init__(self, app, registry: TokenRegistry, limiter: AuthRateLimiter | None = None,
                  health_path: str = HEALTH_PATH, version: str = "",
-                 allow_insecure: bool = False):
+                 allow_insecure: bool = False,
+                 delegate_prefixes: Iterable[str] = ()):
         self.app = app
         self.registry = registry
         self.limiter = limiter
         self.health_path = health_path
         self.version = version
         self.allow_insecure = bool(allow_insecure)
+        # 仅用于交给自带完整鉴权的子系统（如 /ui WebUI）；默认空，不改变原有 fail-closed 行为。
+        self.delegate_prefixes = tuple(
+            str(prefix).strip() for prefix in delegate_prefixes if str(prefix).strip().startswith("/")
+        )
+
+    def _is_delegated(self, path: str) -> bool:
+        for prefix in self.delegate_prefixes:
+            base = prefix.rstrip("/") or "/"
+            if base == "/" or path == base or path.startswith(base + "/"):
+                return True
+        return False
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -176,6 +188,9 @@ class BearerAuthMiddleware:
             body, headers = _json_body({"status": "ok", "version": self.version})
             await send({"type": "http.response.start", "status": 200, "headers": headers})
             await send({"type": "http.response.body", "body": body})
+            return
+        if self._is_delegated(path):
+            await self.app(scope, receive, send)
             return
 
         token = ""

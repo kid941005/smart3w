@@ -7,16 +7,13 @@ from smart3w_query import parse_query
 
 
 def _clear_keys(monkeypatch):
+    for provider in sp.PROVIDERS.values():
+        for name in (*provider.key_envs, *provider.multi_key_envs):
+            monkeypatch.delenv(name, raising=False)
     for name in (
-        "SMART3W_DEEPSEEK_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "SMART3W_TAVILY_API_KEY",
-        "TAVILY_API_KEY",
-        "SMART3W_BRAVE_API_KEY",
-        "BRAVE_SEARCH_API_KEY",
-        "BRAVE_API_KEY",
         "SMART3W_SEARCH_PROVIDER",
         "SMART3W_SEARCH_FALLBACKS",
+        "SMART3W_SEARCH_FREE_PROVIDERS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -267,10 +264,10 @@ def test_brave_reads_web_results(monkeypatch):
 
 def test_resolve_chain_auto_prefers_external_for_site_operator(monkeypatch):
     _clear_keys(monkeypatch)
-    for name in ("SMART3W_DEEPSEEK_API_KEY", "SMART3W_TAVILY_API_KEY", "SMART3W_BRAVE_API_KEY"):
-        monkeypatch.setenv(name, "key")
+    for name in sp.EXTERNAL_PROVIDER_ORDER:
+        monkeypatch.setenv(sp.PROVIDERS[name].key_envs[0], "key")
     chain, skipped = sp.resolve_chain("auto", "", parse_query("site:example.com q"))
-    assert chain == ["deepseek", "tavily", "brave", "searxng"]
+    assert chain == ["deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "searxng"]
     assert skipped == []
 
 

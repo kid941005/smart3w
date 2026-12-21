@@ -1,0 +1,679 @@
+"""Smart3W 搜索 API 管理台（/ui）：排序、免费优先、启用开关、密钥与连通性测试。
+
+管理页与 MCP 共享同一个服务进程和静态 Bearer 认证配置，但不复用 MCP 的 Authorization
+请求头：浏览器登录后使用 HttpOnly + SameSite=Strict 的短期会话 Cookie；所有写操作和
+登录请求还要求 X-Smart3W-UI: 1 头，避免跨站表单提交。API 响应永不返回密钥明文。
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import os
+import secrets
+import threading
+import time
+from typing import Any, Awaitable, Callable
+
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.routing import Mount, Route
+
+from smart3w_auth import OWNER_LOCAL, AuthRateLimiter, TokenRegistry, reset_owner, set_owner
+from smart3w_provider_config import (
+    PROVIDER_NAMES,
+    SEARXNG,
+    ProviderConfigError,
+    ProviderKeyNotFound,
+    add_provider_key,
+    canonical_provider,
+    effective_priority_order,
+    load_provider_config,
+    provider_config_path,
+    remove_provider_key,
+    set_default_provider,
+    set_free_providers,
+    set_provider_enabled,
+    set_provider_order,
+)
+from smart3w_search_providers import (
+    ProviderError,
+    free_provider_chain,
+    get_provider_health_store,
+    key_fingerprint,
+    provider_key_entries,
+    test_provider_connection,
+)
+from smart3w_webui_page import PAGE_HTML
+
+UI_CSRF_HEADER = "x-smart3w-ui"
+UI_CSRF_VALUE = "1"
+UI_COOKIE_PATH = "/ui"
+MAX_JSON_BODY = 64 * 1024
+MAX_LOGIN_BODY = 8 * 1024
+
+PROVIDER_META: dict[str, dict[str, str]] = {
+    "searxng": {
+        "label": "SearXNG",
+        "description": "自托管元搜索，无需 API Key；默认的免费搜索来源。",
+        "docs_url": "https://docs.searxng.org/",
+        "accent": "teal",
+        "monogram": "SX",
+    },
+    "deepseek": {
+        "label": "DeepSeek Search",
+        "description": "DeepSeek tools/search 接口，支持时效与查询改写。",
+        "docs_url": "https://api-docs.deepseek.com/",
+        "accent": "blue",
+        "monogram": "DS",
+    },
+    "tavily": {
+        "label": "Tavily",
+        "description": "面向 AI Agent 的搜索 API，支持正文、摘要与域名过滤。",
+        "docs_url": "https://docs.tavily.com/",
+        "accent": "violet",
+        "monogram": "TV",
+    },
+    "brave": {
+        "label": "Brave Search",
+        "description": "独立网页索引，支持时效、语言与站点过滤。",
+        "docs_url": "https://api-dashboard.search.brave.com/app/documentation/web-search",
+        "accent": "amber",
+        "monogram": "BR",
+    },
+    "exa": {
+        "label": "Exa",
+        "description": "面向研究与语义检索的搜索 API，可选返回正文。",
+        "docs_url": "https://docs.exa.ai/",
+        "accent": "cyan",
+        "monogram": "EX",
+    },
+    "firecrawl": {
+        "label": "Firecrawl",
+        "description": "网页搜索与抓取，可按需同时返回页面正文。",
+        "docs_url": "https://docs.firecrawl.dev/",
+        "accent": "orange",
+        "monogram": "FC",
+    },
+    "yuanbao": {
+        "label": "元宝搜索（腾讯云）",
+        "description": "腾讯云元宝搜索 SearchPro API，支持时效与站点范围。",
+        "docs_url": "https://cloud.tencent.com/document/api/1806/121811",
+        "accent": "red",
+        "monogram": "YB",
+    },
+}
+
+
+class WebUISessionStore:
+    """进程内管理台会话表：随机 token、空闲/绝对过期、容量上限与显式撤销。"""
+
+    COOKIE_NAME = "smart3w_ui_session"
+
+    def __init__(
+        self,
+        ttl_seconds: int = 12 * 3600,
+        max_sessions: int = 128,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        try:
+            ttl = int(ttl_seconds)
+        except (TypeError, ValueError):
+            ttl = 12 * 3600
+        try:
+            limit = int(max_sessions)
+        except (TypeError, ValueError):
+            limit = 128
+        self.ttl_seconds = max(60, min(ttl, 7 * 24 * 3600))
+        self.max_sessions = max(1, min(limit, 4096))
+        self._clock = clock or time.time
+        self._sessions: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
+
+    def _purge_locked(self, now: float) -> None:
+        expired = [token for token, item in self._sessions.items() if item["expires_at"] <= now]
+        for token in expired:
+            self._sessions.pop(token, None)
+
+    def create(self, owner: str) -> str:
+        token = secrets.token_urlsafe(32)
+        now = self._clock()
+        with self._lock:
+            self._purge_locked(now)
+            if len(self._sessions) >= self.max_sessions:
+                oldest = min(self._sessions, key=lambda item: self._sessions[item]["expires_at"])
+                self._sessions.pop(oldest, None)
+            self._sessions[token] = {
+                "owner": owner,
+                "created_at": now,
+                "expires_at": now + self.ttl_seconds,
+            }
+        return token
+
+    def owner_for(self, token: str) -> str | None:
+        if not token:
+            return None
+        now = self._clock()
+        with self._lock:
+            item = self._sessions.get(token)
+            if item is None:
+                return None
+            if item["expires_at"] <= now:
+                self._sessions.pop(token, None)
+                return None
+            return str(item["owner"])
+
+    def revoke(self, token: str) -> None:
+        if token:
+            with self._lock:
+                self._sessions.pop(token, None)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._sessions)
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def _normalized_path(scope: dict[str, Any]) -> str:
+    """返回挂载点内的应用路径；Starlette 子应用中间件仍能看到完整 path 和 root_path。"""
+    path = scope.get("path") or "/"
+    if not isinstance(path, str):
+        path = str(path)
+    if not path.startswith("/"):
+        path = "/" + path
+    root = scope.get("root_path") or ""
+    if isinstance(root, str) and root not in ("", "/"):
+        prefix = root.rstrip("/")
+        if path == prefix:
+            return "/"
+        if path.startswith(prefix + "/"):
+            return path[len(prefix):] or "/"
+    return path
+
+
+def _cookie_value(header_value: bytes | str | None, name: str) -> str:
+    if not header_value:
+        return ""
+    text = header_value.decode("latin-1") if isinstance(header_value, bytes) else header_value
+    for chunk in text.split(";"):
+        key, sep, value = chunk.strip().partition("=")
+        if sep and key.strip() == name:
+            return value.strip().strip('"')
+    return ""
+
+
+def _is_https(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    forwarded = request.headers.get("x-forwarded-proto", "")
+    return forwarded.split(",")[0].strip().lower() == "https"
+
+
+def _error_response(status: int, error_code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        {"success": False, "error": error_code.lower(), "error_code": error_code, "message": message},
+        status_code=status,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+class _HTTPProblem(Exception):
+    def __init__(self, status: int, error_code: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.error_code = error_code
+        self.message = message
+
+
+def _api(handler: Callable[[Request], Awaitable[Response]]) -> Callable[[Request], Awaitable[Response]]:
+    @functools.wraps(handler)
+    async def wrapped(request: Request) -> Response:
+        try:
+            response = await handler(request)
+            response.headers.setdefault("Cache-Control", "no-store")
+            return response
+        except _HTTPProblem as exc:
+            return _error_response(exc.status, exc.error_code, exc.message)
+        except ProviderKeyNotFound as exc:
+            return _error_response(404, "KEY_NOT_FOUND", str(exc))
+        except ProviderConfigError as exc:
+            return _error_response(409, "CONFIG_ERROR", str(exc))
+        except ProviderError as exc:
+            code = str(getattr(exc, "code", "") or "PROVIDER_ERROR")
+            status = 404 if code in ("UNKNOWN_PROVIDER", "KEY_NOT_FOUND") else 400
+            return _error_response(status, code, str(exc))
+
+    return wrapped
+
+
+async def _read_json_body(request: Request, max_bytes: int = MAX_JSON_BODY) -> dict[str, Any]:
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise _HTTPProblem(415, "UNSUPPORTED_MEDIA_TYPE", "请求必须使用 application/json")
+    declared = request.headers.get("content-length")
+    if declared:
+        try:
+            if int(declared) > max_bytes:
+                raise _HTTPProblem(413, "PAYLOAD_TOO_LARGE", "请求体过大")
+        except ValueError:
+            raise _HTTPProblem(400, "INVALID_REQUEST", "Content-Length 无效") from None
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise _HTTPProblem(413, "PAYLOAD_TOO_LARGE", "请求体过大")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    if not raw.strip():
+        return {}
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise _HTTPProblem(400, "INVALID_JSON", "请求体不是有效的 JSON") from None
+    if not isinstance(payload, dict):
+        raise _HTTPProblem(400, "INVALID_REQUEST", "请求体必须是 JSON 对象")
+    return payload
+
+
+def _require_provider_name(value: object) -> str:
+    name = canonical_provider(value)
+    if name not in PROVIDER_NAMES:
+        raise _HTTPProblem(404, "UNKNOWN_PROVIDER", f"未知 provider: {value}")
+    return name
+
+
+def build_ui_state(version: str = "") -> dict[str, Any]:
+    """组装管理台状态；只包含密钥掩码、来源与健康摘要，绝不包含密钥明文。"""
+    config_error = ""
+    try:
+        config = load_provider_config(strict=True)
+    except ProviderConfigError as exc:
+        config_error = str(exc)
+        config = load_provider_config(strict=False)
+    priority = effective_priority_order(config)
+    disabled = set(config.get("disabled") or [])
+    raw_env_free = (os.environ.get("SMART3W_SEARCH_FREE_PROVIDERS") or "").strip()
+    if config.get("free_order") is not None:
+        free_source = "webui"
+    elif raw_env_free:
+        free_source = "env"
+    else:
+        free_source = "default"
+    free_list = free_provider_chain() if not config_error else list(config.get("free_order") or [SEARXNG])
+    env_provider = (os.environ.get("SMART3W_SEARCH_PROVIDER") or SEARXNG).strip().lower() or SEARXNG
+    webui_default = config.get("default_provider")
+    strategy_mode = str(webui_default) if webui_default else env_provider
+    health = get_provider_health_store()
+    providers: list[dict[str, Any]] = []
+    for name in priority:
+        meta = PROVIDER_META[name]
+        is_external = name != SEARXNG
+        keys: list[dict[str, Any]] = []
+        if is_external:
+            try:
+                keys = provider_key_entries(name, health=health)
+            except ProviderError:
+                keys = []
+        provider = _provider_object(name)
+        key_envs = list(provider.key_envs) if provider is not None else []
+        multi_envs = list(provider.multi_key_envs) if provider is not None else []
+        providers.append(
+            {
+                "name": name,
+                **meta,
+                "enabled": name not in disabled,
+                "free": name in free_list,
+                "available": True if not is_external else bool(keys),
+                "endpoint": provider.base_url if provider is not None else "SEARXNG_INSTANCE",
+                "key_envs": key_envs,
+                "multi_key_envs": multi_envs,
+                "keys": keys,
+                "key_count": len(keys),
+                "supports_keys": is_external,
+            }
+        )
+    return {
+        "version": version,
+        "config_error": config_error,
+        "config_file": str(provider_config_path()),
+        "order": priority,
+        "order_source": "webui" if config.get("order") is not None else "default",
+        "free": {
+            "providers": free_list,
+            "source": free_source,
+            "env_value": raw_env_free,
+        },
+        "strategy": {
+            "mode": strategy_mode,
+            "source": "webui" if webui_default else "env",
+            "env_provider": env_provider,
+            "webui_default": webui_default,
+        },
+        "providers": providers,
+    }
+
+
+def _provider_object(name: str) -> Any:
+    if name == SEARXNG:
+        return None
+    from smart3w_search_providers import PROVIDERS
+
+    return PROVIDERS.get(name)
+
+
+class WebUISecurityMiddleware:
+    """保护 /ui 挂载点下的 API：Cookie/Bearer 认证、CSRF 头和按 owner 限流。"""
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        registry: TokenRegistry,
+        limiter: AuthRateLimiter | None,
+        sessions: WebUISessionStore,
+        allow_insecure: bool = False,
+    ) -> None:
+        self.app = app
+        self.registry = registry
+        self.limiter = limiter
+        self.sessions = sessions
+        self.allow_insecure = allow_insecure
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = _normalized_path(scope)
+        method = str(scope.get("method") or "GET").upper()
+        headers = {
+            key.decode("latin-1").lower(): value.decode("latin-1")
+            for key, value in (scope.get("headers") or [])
+        }
+        public_page = path == "/" and method in ("GET", "HEAD")
+        login = path == "/api/login" and method == "POST"
+        if public_page or login or method == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+        owner: str | None = None
+        if "authorization" in headers:
+            raw = headers["authorization"].strip()
+            token = raw[7:].strip() if raw.lower().startswith("bearer ") else ""
+            owner = self.registry.owner_for(token) if token else None
+        else:
+            token = _cookie_value(headers.get("cookie"), self.sessions.COOKIE_NAME)
+            owner = self.sessions.owner_for(token) if token else None
+        if owner is None and len(self.registry) == 0 and self.allow_insecure:
+            owner = OWNER_LOCAL
+        if owner is None:
+            message = "需要登录管理台或提供有效的 Bearer token"
+            response = _error_response(401, "UI_AUTH_REQUIRED", message)
+            await response(scope, receive, send)
+            return
+        if method not in ("GET", "HEAD", "OPTIONS"):
+            ui_header = headers.get(UI_CSRF_HEADER, "").strip()
+            if ui_header != UI_CSRF_VALUE:
+                response = _error_response(403, "CSRF_REQUIRED", "缺少 X-Smart3W-UI: 1 请求头")
+                await response(scope, receive, send)
+                return
+        if self.limiter is not None and not self.limiter.allow(owner):
+            response = _error_response(429, "RATE_LIMITED", "请求过于频繁，请稍后再试")
+            response.headers["Retry-After"] = "60"
+            await response(scope, receive, send)
+            return
+        owner_token = set_owner(owner)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_owner(owner_token)
+
+
+def _make_routes(
+    *,
+    registry: TokenRegistry,
+    sessions: WebUISessionStore,
+    login_limiter: AuthRateLimiter | None,
+    allow_insecure: bool,
+    version: str,
+) -> list[Route]:
+    def _session_cookie(request: Request) -> str:
+        return _cookie_value(request.headers.get("cookie"), sessions.COOKIE_NAME)
+
+    def _page(request: Request) -> HTMLResponse:
+        nonce = secrets.token_urlsafe(18)
+        html = PAGE_HTML.replace("__CSP_NONCE__", nonce).replace("__SMART3W_VERSION__", version)
+        response = HTMLResponse(html)
+        response.headers["Content-Security-Policy"] = (
+            f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+            "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; "
+            "frame-ancestors 'none'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @_api
+    async def _login(request: Request) -> Response:
+        if request.headers.get(UI_CSRF_HEADER, "").strip() != UI_CSRF_VALUE:
+            raise _HTTPProblem(403, "CSRF_REQUIRED", "缺少 X-Smart3W-UI: 1 请求头")
+        body = await _read_json_body(request, MAX_LOGIN_BODY)
+        client_ip = request.client.host if request.client else "unknown"
+        if login_limiter is not None and not login_limiter.allow("login:" + client_ip):
+            response = _error_response(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试")
+            response.headers["Retry-After"] = "60"
+            return response
+        token = body.get("token")
+        if not isinstance(token, str) or not token.strip():
+            raise _HTTPProblem(400, "INVALID_REQUEST", "请输入访问 Token")
+        if len(registry) == 0:
+            if allow_insecure:
+                return JSONResponse({"success": True, "insecure": True})
+            raise _HTTPProblem(401, "AUTH_REQUIRED", "服务尚未配置 SMART3W_AUTH_TOKEN")
+        owner = registry.owner_for(token.strip())
+        if owner is None:
+            raise _HTTPProblem(401, "INVALID_TOKEN", "Token 无效，请检查后重试")
+        session_token = sessions.create(owner)
+        response = JSONResponse({"success": True})
+        response.set_cookie(
+            sessions.COOKIE_NAME,
+            session_token,
+            max_age=sessions.ttl_seconds,
+            path=UI_COOKIE_PATH,
+            httponly=True,
+            samesite="strict",
+            secure=_is_https(request),
+        )
+        return response
+
+    @_api
+    async def _logout(request: Request) -> Response:
+        token = _session_cookie(request)
+        if token:
+            sessions.revoke(token)
+        response = JSONResponse({"success": True})
+        response.delete_cookie(
+            sessions.COOKIE_NAME,
+            path=UI_COOKIE_PATH,
+            httponly=True,
+            samesite="strict",
+            secure=_is_https(request),
+        )
+        return response
+
+    @_api
+    async def _state(request: Request) -> Response:
+        return JSONResponse(build_ui_state(version))
+
+    @_api
+    async def _order(request: Request) -> Response:
+        body = await _read_json_body(request)
+        order = body.get("order")
+        if not isinstance(order, list):
+            raise _HTTPProblem(400, "INVALID_REQUEST", "order 必须是 provider 名称数组")
+        set_provider_order(order)
+        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+    @_api
+    async def _default_provider(request: Request) -> Response:
+        body = await _read_json_body(request)
+        value = body.get("value")
+        if not isinstance(value, str) or not value.strip():
+            raise _HTTPProblem(400, "INVALID_REQUEST", "value 不能为空")
+        set_default_provider(value)
+        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+    @_api
+    async def _free_providers(request: Request) -> Response:
+        body = await _read_json_body(request)
+        names = body.get("providers")
+        if not isinstance(names, list):
+            raise _HTTPProblem(400, "INVALID_REQUEST", "providers 必须是 provider 名称数组")
+        set_free_providers(names)
+        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+    @_api
+    async def _provider_enabled(request: Request) -> Response:
+        name = _require_provider_name(request.path_params.get("provider"))
+        body = await _read_json_body(request)
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            raise _HTTPProblem(400, "INVALID_REQUEST", "enabled 必须是布尔值")
+        set_provider_enabled(name, enabled)
+        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+    @_api
+    async def _add_key(request: Request) -> Response:
+        name = _require_provider_name(request.path_params.get("provider"))
+        if name == SEARXNG:
+            raise _HTTPProblem(400, "KEY_NOT_APPLICABLE", "SearXNG 不使用 API Key")
+        body = await _read_json_body(request)
+        raw_key = body.get("key")
+        if not isinstance(raw_key, str):
+            raise _HTTPProblem(400, "INVALID_REQUEST", "key 必须是字符串")
+        cleaned = raw_key.strip()
+        if not cleaned:
+            raise _HTTPProblem(400, "INVALID_REQUEST", "请输入 API Key")
+        if len(cleaned) > 8192 or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise _HTTPProblem(400, "INVALID_KEY", "API Key 格式无效")
+        fingerprint = key_fingerprint(name, cleaned)
+        existing = provider_key_entries(name)
+        if any(item.get("fingerprint") == fingerprint for item in existing):
+            raise _HTTPProblem(409, "KEY_DUPLICATE", "该 API Key 已存在（环境变量或 WebUI 配置），无需重复添加")
+        add_provider_key(name, cleaned)
+        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+    @_api
+    async def _delete_key(request: Request) -> Response:
+        name = _require_provider_name(request.path_params.get("provider"))
+        if name == SEARXNG:
+            raise _HTTPProblem(400, "KEY_NOT_APPLICABLE", "SearXNG 不使用 API Key")
+        fingerprint = str(request.path_params.get("fingerprint") or "").strip()
+        remove_provider_key(name, fingerprint)
+        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+    @_api
+    async def _test_provider(request: Request) -> Response:
+        name = _require_provider_name(request.path_params.get("provider"))
+        body = await _read_json_body(request)
+        fingerprint = body.get("fingerprint", "")
+        if fingerprint is None:
+            fingerprint = ""
+        if not isinstance(fingerprint, str):
+            raise _HTTPProblem(400, "INVALID_REQUEST", "fingerprint 必须是字符串")
+        fingerprint = fingerprint.strip()
+        if fingerprint and (len(fingerprint) != 16 or any(ch not in "0123456789abcdef" for ch in fingerprint)):
+            raise _HTTPProblem(400, "INVALID_REQUEST", "fingerprint 格式无效")
+        if name == SEARXNG and fingerprint:
+            raise _HTTPProblem(400, "KEY_NOT_APPLICABLE", "SearXNG 不使用 API Key")
+        result = await run_in_threadpool(test_provider_connection, name, fingerprint)
+        return JSONResponse(result)
+
+    return [
+        Route("/", _page, methods=["GET"]),
+        Route("/api/login", _login, methods=["POST"]),
+        Route("/api/logout", _logout, methods=["POST"]),
+        Route("/api/state", _state, methods=["GET"]),
+        Route("/api/order", _order, methods=["POST"]),
+        Route("/api/default-provider", _default_provider, methods=["POST"]),
+        Route("/api/free-providers", _free_providers, methods=["POST"]),
+        Route("/api/providers/{provider}/enabled", _provider_enabled, methods=["POST"]),
+        Route("/api/providers/{provider}/keys", _add_key, methods=["POST"]),
+        Route("/api/providers/{provider}/keys/{fingerprint}", _delete_key, methods=["DELETE"]),
+        Route("/api/providers/{provider}/test", _test_provider, methods=["POST"]),
+    ]
+
+
+def build_webui_app(
+    *,
+    registry: TokenRegistry,
+    limiter: AuthRateLimiter | None = None,
+    sessions: WebUISessionStore | None = None,
+    login_limiter: AuthRateLimiter | None = None,
+    allow_insecure: bool = False,
+    version: str = "",
+) -> Starlette:
+    # 不要用 or：WebUISessionStore 定义了 __len__，空会话表为假值，会丢弃 attach_webui 传入的配置。
+    store = sessions if sessions is not None else WebUISessionStore()
+    routes = _make_routes(
+        registry=registry,
+        sessions=store,
+        login_limiter=login_limiter,
+        allow_insecure=allow_insecure,
+        version=version,
+    )
+    app = Starlette(routes=routes)
+    app.state.webui_sessions = store
+    app.add_middleware(
+        WebUISecurityMiddleware,
+        registry=registry,
+        limiter=limiter,
+        sessions=store,
+        allow_insecure=allow_insecure,
+    )
+    return app
+
+
+def attach_webui(
+    app: Any,
+    *,
+    registry: TokenRegistry,
+    limiter: AuthRateLimiter | None = None,
+    allow_insecure: bool = False,
+    version: str = "",
+) -> Starlette:
+    """把管理台挂载到 MCP Starlette 应用的 /ui 下；返回管理台子应用。"""
+    router = getattr(app, "router", None)
+    routes = getattr(router, "routes", None)
+    if routes is None or not hasattr(routes, "append"):
+        raise TypeError("attach_webui 需要带 router.routes 的 Starlette 应用")
+    if any(getattr(route, "path", "") == "/ui" for route in routes):
+        raise RuntimeError("/ui 已挂载")
+    sessions = WebUISessionStore(
+        ttl_seconds=_env_int("SMART3W_UI_SESSION_TTL", 12 * 3600, 60, 7 * 24 * 3600),
+        max_sessions=_env_int("SMART3W_UI_MAX_SESSIONS", 128, 1, 4096),
+    )
+    login_limiter = AuthRateLimiter(_env_int("SMART3W_UI_LOGIN_RATE_LIMIT", 10, 1, 1000))
+    ui_app = build_webui_app(
+        registry=registry,
+        limiter=limiter,
+        sessions=sessions,
+        login_limiter=login_limiter,
+        allow_insecure=allow_insecure,
+        version=version,
+    )
+    routes.append(Mount("/ui", app=ui_app))
+    return ui_app

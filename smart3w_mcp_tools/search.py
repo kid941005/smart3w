@@ -3,6 +3,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from smart3w_mcp_tools._server import srv
+from smart3w_provider_config import search_routing_signature
 
 
 def _attach_search_content(
@@ -130,7 +131,7 @@ def smart3w_search(
     need_content: bool = False,
     include_raw: bool = False,
 ) -> dict[str, object]:
-    """Search the web via可切换 provider（SearXNG / DeepSeek / Tavily / Brave）.
+    """Search the web via可切换 provider（SearXNG / DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝）.
 
     统一输出契约 + 查询操作符 + 轻量重排 + 多实例 fallback + TTL 缓存。
 
@@ -144,7 +145,11 @@ def smart3w_search(
         engines: 指定引擎，逗号分隔，如 google,bing（空表示 SearXNG 默认）
         read_top: 是否顺带读取前 N 条结果正文（0-5；0 表示不读，默认 0）
         content_max_chars: 每条正文最大字符数（0 表示不截断，默认 5000）
-        provider: 搜索 provider：searxng/deepseek/tavily/brave/auto；留空读 SMART3W_SEARCH_PROVIDER
+        provider: 搜索 provider：searxng/deepseek/tavily/brave/exa/firecrawl/yuanbao/auto/free/priority。
+            留空时按 WebUI 默认策略 > SMART3W_SEARCH_PROVIDER > searxng 决定；显式 provider 优先于两者。
+            priority 按 WebUI 卡片顺序选择首个已启用且配置完整的来源；auto 按查询特征选择；
+            free 为免费优先策略：先按 WebUI 保存的免费清单，否则按 SMART3W_SEARCH_FREE_PROVIDERS
+            （逗号分隔，默认 searxng），免费来源全部失败后再按 fallback 及其余卡片顺序回退。
         fallback: 逗号分隔的 fallback 链；留空读 SMART3W_SEARCH_FALLBACKS
         intent: 原始问题/意图，用于本地重排；DeepSeek 会作为 ori_question（截断 128 字符）发送，不拼进搜索关键词
         need_content: 让支持正文的 provider 直接返回 content；read_top>0 时自动开启
@@ -282,6 +287,7 @@ def smart3w_search(
         intent,
         want_content,
         include_raw,
+        search_routing_signature(provider),
     )
     cached_entry = srv.SEARCH_CACHE.get_with_age(cache_key)
     if cached_entry is not None:

@@ -18,6 +18,8 @@ services:
       # 外部搜索 provider（可选）：.env 中的 key 需显式传入容器，服务默认仍只用 SearXNG。
       SMART3W_SEARCH_PROVIDER: ${SMART3W_SEARCH_PROVIDER:-searxng}
       SMART3W_SEARCH_FALLBACKS: ${SMART3W_SEARCH_FALLBACKS:-searxng}
+      # provider=free 时的免费优先顺序（逗号分隔）；默认仅自托管 SearXNG。不会自动探测各家的免费额度。
+      SMART3W_SEARCH_FREE_PROVIDERS: ${SMART3W_SEARCH_FREE_PROVIDERS:-searxng}
       SMART3W_DEEPSEEK_API_KEY: ${SMART3W_DEEPSEEK_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       SMART3W_DEEPSEEK_API_KEYS: ${SMART3W_DEEPSEEK_API_KEYS:-}
@@ -32,9 +34,31 @@ services:
       SMART3W_BRAVE_API_KEYS: ${SMART3W_BRAVE_API_KEYS:-}
       BRAVE_SEARCH_API_KEYS: ${BRAVE_SEARCH_API_KEYS:-}
       BRAVE_API_KEYS: ${BRAVE_API_KEYS:-}
+      SMART3W_EXA_API_KEY: ${SMART3W_EXA_API_KEY:-}
+      EXA_API_KEY: ${EXA_API_KEY:-}
+      SMART3W_EXA_API_KEYS: ${SMART3W_EXA_API_KEYS:-}
+      EXA_API_KEYS: ${EXA_API_KEYS:-}
+      SMART3W_FIRECRAWL_API_KEY: ${SMART3W_FIRECRAWL_API_KEY:-}
+      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
+      SMART3W_FIRECRAWL_API_KEYS: ${SMART3W_FIRECRAWL_API_KEYS:-}
+      FIRECRAWL_API_KEYS: ${FIRECRAWL_API_KEYS:-}
+      SMART3W_YUANBAO_API_KEY: ${SMART3W_YUANBAO_API_KEY:-}
+      YUANBAO_API_KEY: ${YUANBAO_API_KEY:-}
+      YUANBAO_SEARCH_API_KEY: ${YUANBAO_SEARCH_API_KEY:-}
+      TENCENT_YUANBAO_API_KEY: ${TENCENT_YUANBAO_API_KEY:-}
+      SMART3W_YUANBAO_API_KEYS: ${SMART3W_YUANBAO_API_KEYS:-}
+      YUANBAO_API_KEYS: ${YUANBAO_API_KEYS:-}
+      YUANBAO_SEARCH_API_KEYS: ${YUANBAO_SEARCH_API_KEYS:-}
+      TENCENT_YUANBAO_API_KEYS: ${TENCENT_YUANBAO_API_KEYS:-}
       # 冷却状态默认写入已挂载的 /data/jobs（uid 10001 可写），跨容器重启复用。
       SMART3W_PROVIDER_HEALTH_FILE: ${SMART3W_PROVIDER_HEALTH_FILE:-/data/jobs/provider_health.json}
       SMART3W_PROVIDER_COOLDOWN_MAX: ${SMART3W_PROVIDER_COOLDOWN_MAX:-86400}
+      # WebUI 持久化配置（包含 WebUI 保存的明文 API Key）；仅挂载目录可读写，切勿提交或分享
+      SMART3W_PROVIDER_CONFIG_FILE: ${SMART3W_PROVIDER_CONFIG_FILE:-/data/jobs/provider_config.json}
+      # /ui 控制台：登录会话绝对有效期（秒）、内存会话上限、每 IP 每分钟登录尝试上限
+      SMART3W_UI_SESSION_TTL: ${SMART3W_UI_SESSION_TTL:-43200}
+      SMART3W_UI_MAX_SESSIONS: ${SMART3W_UI_MAX_SESSIONS:-128}
+      SMART3W_UI_LOGIN_RATE_LIMIT: ${SMART3W_UI_LOGIN_RATE_LIMIT:-10}
       # 学术检索（可选）：仅用于 OpenAlex 元数据请求
       SMART3W_OPENALEX_API_KEY: ${SMART3W_OPENALEX_API_KEY:-}
       OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
@@ -53,7 +77,7 @@ services:
       # host 网络下实际监听端口，同时用于健康检查
       SMART3W_PORT: ${SMART3W_PORT:-50826}
       SMART3W_TIMEOUT: ${SMART3W_TIMEOUT:-30}
-      # 鉴权（默认 fail-closed）：不设置 token 时 HTTP 服务拒绝启动；设置后请求需带 Authorization: Bearer <token>（至少 16 个字符）
+      # 鉴权（默认 fail-closed）：不设置 token 时 HTTP 服务拒绝启动；/mcp 需带 Authorization: Bearer <token>（至少 16 个字符），/ui 用同一 token 登录控制台
       SMART3W_AUTH_TOKEN: ${SMART3W_AUTH_TOKEN:-}
       # 可选：多个 token（逗号分隔），每个 token 对应独立 owner，任务与浏览器 profile 相互隔离
       SMART3W_AUTH_TOKENS: ${SMART3W_AUTH_TOKENS:-}

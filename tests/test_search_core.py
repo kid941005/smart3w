@@ -180,3 +180,51 @@ def test_search_web_auto_selection_is_not_reported_as_fallback(monkeypatch):
     out = core.search_web("q", provider="auto")
     assert out["success"] is True
     assert out["fallback_used"] is False
+
+
+def test_search_web_free_strategy_uses_free_provider_without_fallback_flag(monkeypatch):
+    _clear_search_env(monkeypatch)
+    monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "tavily")
+    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["tavily"], []))
+    monkeypatch.setattr(
+        core,
+        "search_external",
+        lambda *args, **kwargs: [
+            {
+                "title": "T",
+                "url": "https://example.com/a",
+                "snippet": "S",
+                "provider": "tavily",
+                "provider_rank": 0,
+                "engines": ["tavily"],
+            }
+        ],
+    )
+    out = core.search_web("q", count=5, provider="free")
+    assert out["success"] is True
+    assert out["provider"] == "tavily"
+    assert out["fallback_used"] is False
+
+
+def test_search_web_free_strategy_reports_paid_provider_fallback(monkeypatch):
+    _clear_search_env(monkeypatch)
+    monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "searxng")
+    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["exa"], []))
+    monkeypatch.setattr(
+        core,
+        "search_external",
+        lambda *args, **kwargs: [
+            {
+                "title": "T",
+                "url": "https://example.com/a",
+                "snippet": "S",
+                "provider": "exa",
+                "provider_rank": 0,
+                "engines": ["exa"],
+            }
+        ],
+    )
+    out = core.search_web("q", count=5, provider="free")
+    assert out["success"] is True
+    assert out["provider"] == "exa"
+    assert out["fallback_used"] is True
