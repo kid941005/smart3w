@@ -33,7 +33,6 @@ from smart3w_auth import (
 from smart3w_budget import ByteBudget, request_deadline  # noqa: F401 - ByteBudget 供 smart3w_mcp_tools 经 srv 使用
 from smart3w_content import filter_content
 from smart3w_core import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
-    DEFAULT_INSTANCE,
     FETCH_MODES,
     SEARCH_TIME_RANGES,
     SitemapError,
@@ -65,6 +64,7 @@ from smart3w_interact import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 
     run_interaction,
     validate_profile,
 )
+from smart3w_provider_config import effective_searxng_instance
 from smart3w_search_providers import provider_health_status  # noqa: F401 - 供 doctor 通过 srv 报告 provider 健康状态
 from smart3w_url_utils import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
     normalize_url,
@@ -122,7 +122,6 @@ def _log_startup(transport: str, host: str, port: int, path: str) -> None:
 
 SERVER_DIR = Path(__file__).resolve().parent
 FETCH_SH = SERVER_DIR / "scripts" / "fetch.sh"
-SEARXNG_INSTANCE = os.environ.get("SEARXNG_INSTANCE", DEFAULT_INSTANCE)
 
 # 与 scripts/fetch.sh 的默认尝试次数保持一致（下方会显式传给 fetch.sh）
 FETCH_RETRY = 2
@@ -355,7 +354,7 @@ def _fetch_process_env(respect_robots: bool | None = None) -> dict[str, str]:
     """构造 fetch.sh 子进程环境：注入解释器/实例配置，但绝不传递鉴权 token。"""
     env = {
         **os.environ,
-        "SEARXNG_INSTANCE": SEARXNG_INSTANCE,
+        "SEARXNG_INSTANCE": effective_searxng_instance(),
         # 让 fetch.sh 使用当前 Python 解释器，避免 Windows/venv 下找不到 python3
         "SMART3W_PYTHON": sys.executable,
         "PYTHONIOENCODING": "utf-8",

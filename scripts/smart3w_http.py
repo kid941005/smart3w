@@ -30,9 +30,8 @@ except ImportError:  # 延迟到实际抓取时再提示，--check-policy 仍可
 
 from smart3w_url_utils import (  # noqa: E402
     env_flag,
-    host_bypasses_proxy,
     is_private_ip,
-    proxy_url,
+    proxy_for_url,
     resolve_target_ips,
     url_policy_error,
 )
@@ -82,45 +81,9 @@ def _url_policy_error(url: str) -> str | None:
     return url_policy_error(url)
 
 
-def _httpx_proxy_url() -> str | None:
-    """返回 httpx 可接受的显式代理地址；socks5h 转为 socks5。"""
-    raw = proxy_url()
-    if not raw:
-        return None
-    lower = raw.lower()
-    if lower.startswith("socks5h://"):
-        return "socks5://" + raw[len("socks5h://") :]
-    if lower.startswith("socks://"):
-        return "socks5://" + raw[len("socks://") :]
-    return raw
-
-
-def _env_proxy_url(url: str) -> str | None:
-    """按目标 scheme 读取环境代理；不修改 os.environ，避免污染同进程其他 httpx 客户端。"""
-    scheme = urllib.parse.urlsplit(url).scheme.lower()
-    keys = (
-        ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
-        if scheme == "https"
-        else ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
-    )
-    for key in keys:
-        value = (os.environ.get(key) or "").strip()
-        if value:
-            lower = value.lower()
-            if lower.startswith("socks5h://"):
-                return "socks5://" + value[len("socks5h://") :]
-            if lower.startswith("socks://"):
-                return "socks5://" + value[len("socks://") :]
-            return value
-    return None
-
-
 def _proxy_for(url: str) -> str | None:
-    """显式配置优先；命中 NO_PROXY 的目标直连。"""
-    host = urllib.parse.urlsplit(url).hostname or ""
-    if host_bypasses_proxy(host):
-        return None
-    return _httpx_proxy_url() or _env_proxy_url(url)
+    """兼容内部调用名；显式代理优先与 NO_PROXY 规则统一在 smart3w_url_utils。"""
+    return proxy_for_url(url)
 
 
 def _pinned_ip_for(url: str) -> str | None:

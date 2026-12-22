@@ -25,6 +25,7 @@ from smart3w_url_utils import (  # noqa: F401  # 向后兼容：继续从本模�
     normalize_url,
     resolve_target_ips,
     ssrf_blocked,
+    urllib_explicit_proxy_handler,
 )
 from smart3w_version import __version__
 
@@ -123,8 +124,13 @@ class RobotsChecker:
         self.max_entries = max(1, int(max_entries))
         self._cache: dict[tuple[str, str], tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
         self._lock = threading.Lock()
-        # 所有 robots.txt 请求（含重定向）都必须经过 URL 策略校验
-        self._opener = urllib.request.build_opener(PolicyRedirectHandler())
+        # 所有 robots.txt 请求（含重定向）都必须经过 URL 策略校验；仅配置
+        # SMART3W_PROXY_URL 时显式加代理处理器，未配置时保留 urllib 默认环境行为。
+        proxy_handler = urllib_explicit_proxy_handler()
+        self._opener = urllib.request.build_opener(
+            PolicyRedirectHandler(),
+            *([proxy_handler] if proxy_handler is not None else []),
+        )
 
     def _load(self, scheme: str, origin: str) -> urllib.robotparser.RobotFileParser | None:
         """抓取并解析 robots.txt。

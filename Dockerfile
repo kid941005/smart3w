@@ -1,7 +1,7 @@
 # Smart3W MCP Server - Docker image
 # =============================================================================
 # Build: docker build -t smart3w-mcp .
-# Run:   docker run -p 50826:50826 -e SMART3W_HOST=0.0.0.0 -e SMART3W_AUTH_TOKEN=<随机token> -e SEARXNG_INSTANCE=... smart3w-mcp
+# Run:   docker run -p 50826:50826 -e SMART3W_HOST=0.0.0.0 -e SMART3W_AUTH_TOKEN=<随机token> smart3w-mcp
 # =============================================================================
 
 # ---------- Rust 加速后端构建阶段 ----------
@@ -83,7 +83,6 @@ RUN chmod +x scripts/fetch.sh && pip install --no-cache-dir --no-deps . \
 # --------------------------------------------------------------------------
 # Runtime
 # --------------------------------------------------------------------------
-ENV SEARXNG_INSTANCE=https://searxng.example.com:59826
 # 默认只监听容器内回环地址，避免无意暴露。bridge 网络下需要 -p 映射对外时，
 # 必须显式设置 SMART3W_HOST=0.0.0.0，并同时配置 SMART3W_AUTH_TOKEN（至少 16 字符）；
 # 未配置 token 时服务 fail-closed 拒绝启动（本机开发可显式 SMART3W_ALLOW_INSECURE=1）。
@@ -95,7 +94,12 @@ ENV SMART3W_RS_BIN=/usr/local/bin/smart3w-rs
 ENV SMART3W_BUILD_COMMIT=${SMART3W_BUILD_COMMIT} \
     SMART3W_BUILD_TIME=${SMART3W_BUILD_TIME} \
     HOME=/home/smart3w \
-    SMART3W_PROVIDER_CONFIG_FILE=/data/jobs/provider_config.json
+    SMART3W_PROVIDER_CONFIG_FILE=/data/jobs/provider_config.json \
+    SMART3W_JOB_STATE=/data/jobs/jobs.json \
+    SMART3W_PROVIDER_HEALTH_FILE=/data/jobs/provider_health.json \
+    SMART3W_PROFILE_DIR=/data/profiles \
+    SMART3W_CHROME=/opt/google/chrome/chrome \
+    SMART3W_CHROME_PATH=/opt/google/chrome/chrome
 
 EXPOSE 50826
 

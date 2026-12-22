@@ -40,6 +40,7 @@ def test_defaults_do_not_create_file(config_env):
         "disabled": [],
         "default_provider": None,
         "keys": {},
+        "searxng_instance": None,
     }
     assert cfg.effective_priority_order() == ["searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao"]
     assert not config_env.exists()
@@ -146,7 +147,18 @@ def test_add_key_deduplicates_and_remove_only_targets_stored_key(config_env, mon
         cfg.remove_provider_key("exa", "")
 
 
-@pytest.mark.parametrize("payload", [b"{bad json", b"[]", b"{\"version\": 99}", b"{\"order\": 5}", b"{\"keys\": []}"])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"{bad json",
+        b"[]",
+        b'{"version": 99}',
+        b'{"order": 5}',
+        b'{"keys": []}',
+        b'{"searxng_instance": "ftp://search.example.com"}',
+        b'{"searxng_instance": 42}',
+    ],
+)
 def test_corrupt_or_invalid_config_strict_raises_runtime_falls_back(config_env, payload):
     config_env.parent.mkdir(parents=True, exist_ok=True)
     config_env.write_bytes(payload)
@@ -249,3 +261,81 @@ def test_resolve_chain_webui_default_applies_when_request_is_empty(config_env):
     usable, _ = sp.resolve_chain("", "", parse_query("test query"))
     # 免费清单之后是 fallback（默认 searxng），再按 WebUI 优先级补入其余可用 provider。
     assert usable[:3] == ["brave", "searxng", "exa"]
+
+
+# ---------- SearXNG 实例地址（WebUI 配置） ----------
+
+
+def test_searxng_instance_defaults_precedence_persist_and_clear(config_env, monkeypatch):
+    assert cfg.DEFAULT_SEARXNG_INSTANCE == "https://searxng.example.com:59826"
+    assert cfg.effective_searxng_instance() == cfg.DEFAULT_SEARXNG_INSTANCE
+    monkeypatch.setenv("SEARXNG_INSTANCE", "https://env-search.example.com/base/")
+    assert cfg.effective_searxng_instance() == "https://env-search.example.com/base/"
+    # 调用方本次显式指定的地址仍然优先，不被管理台或环境变量劫持。
+    explicit = "https://caller-search.example.com"
+    assert cfg.effective_searxng_instance(explicit) == explicit
+    saved = cfg.set_searxng_instance("  https://saved-search.example.com/searx/  ")
+    assert saved["searxng_instance"] == "https://saved-search.example.com/searx"
+    stored = json.loads(config_env.read_text(encoding="utf-8"))
+    assert stored["searxng_instance"] == "https://saved-search.example.com/searx"
+    assert cfg.effective_searxng_instance() == "https://saved-search.example.com/searx"
+    assert cfg.effective_searxng_instance(explicit) == explicit
+    # 清除 WebUI 覆盖后依次回退环境变量、内置默认值。
+    assert cfg.set_searxng_instance(None)["searxng_instance"] is None
+    assert cfg.effective_searxng_instance() == "https://env-search.example.com/base/"
+    cfg.set_searxng_instance("https://saved-again.example.com")
+    cfg.set_searxng_instance("   ")
+    assert cfg.effective_searxng_instance() == "https://env-search.example.com/base/"
+    monkeypatch.delenv("SEARXNG_INSTANCE")
+    assert cfg.effective_searxng_instance() == cfg.DEFAULT_SEARXNG_INSTANCE
+
+
+def test_searxng_instance_roundtrip_preserves_other_webui_settings(config_env):
+    cfg.add_provider_key("exa", "exa-preserved-key-123")
+    cfg.set_default_provider("free")
+    cfg.set_provider_enabled("firecrawl", False)
+    cfg.set_searxng_instance("http://[::1]:8080/searx/")
+    saved = cfg.set_searxng_instance(None)
+    assert saved["searxng_instance"] is None
+    assert saved["keys"]["exa"] == ["exa-preserved-key-123"]
+    assert saved["default_provider"] == "free"
+    assert saved["disabled"] == ["firecrawl"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        123,
+        ["https://example.com"],
+        "search.example.com",
+        "ftp://search.example.com",
+        "http://",
+        "https://example.com:bad",
+        "https://user:pass@example.com",
+        "https://example.com/search?q=x",
+        "https://example.com/#fragment",
+        "https://example.com/a b",
+        "https://example.com/a\nb",
+        "https://example.com/backslash\\x",
+        "https://" + "a" * 2048,
+    ],
+)
+def test_searxng_instance_rejects_invalid_values_without_modifying_file(config_env, bad):
+    with pytest.raises(cfg.ProviderConfigError) as caught:
+        cfg.set_searxng_instance(bad)
+    assert "pass@" not in str(caught.value)
+    assert not config_env.exists()
+
+
+def test_searxng_instance_policy_and_routing_signature(config_env, monkeypatch):
+    initial = cfg.search_routing_signature()
+    monkeypatch.setenv("SEARXNG_INSTANCE", "https://env-signature.example.com")
+    env_changed = cfg.search_routing_signature()
+    assert env_changed != initial
+    cfg.set_searxng_instance("https://webui-signature.example.com/")
+    saved_changed = cfg.search_routing_signature()
+    assert saved_changed != env_changed
+    cfg.set_searxng_instance(None)
+    assert cfg.search_routing_signature() == env_changed
+    cfg.set_searxng_instance("https://webui-signature.example.com/")
+    assert cfg.search_routing_signature() == saved_changed

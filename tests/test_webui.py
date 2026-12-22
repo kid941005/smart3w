@@ -165,6 +165,7 @@ def test_root_redirect_to_ui_slash_is_delegated(make_ui):
         ("GET", "/ui/api/state/"),
         ("POST", "/ui/api/order"),
         ("POST", "/ui/api/logout"),
+        ("POST", "/ui/api/searxng-instance"),
         ("DELETE", "/ui/api/providers/exa/keys/0123456789abcdef"),
     ],
 )
@@ -714,8 +715,112 @@ def test_corrupt_config_is_reported_but_does_not_crash_state_or_mutations(make_u
         client.post("/ui/api/order", json={"order": DEFAULT_ORDER}, headers=CSRF),
         client.post("/ui/api/providers/exa/keys", json={"key": "exa-unit-secret-0000000000000003"}, headers=CSRF),
         client.post("/ui/api/default-provider", json={"value": "free"}, headers=CSRF),
+        client.post("/ui/api/searxng-instance", json={"url": "https://valid.example.com"}, headers=CSRF),
     ):
         assert response.status_code == 409 and response.json()["error_code"] == "CONFIG_ERROR"
     # 损坏文件不会被一次写操作悄悄覆盖。
     assert ui_env.read_text(encoding="utf-8") == "{broken json"
 
+
+# ---------- SearXNG 实例地址编辑 ----------
+
+
+def test_searxng_editor_markup_has_save_reset_and_current_instance(make_ui):
+    page = make_ui().client.get("/ui/").text
+    assert 'id="searxng-instance-input"' in page
+    assert 'class="searxng-form"' in page
+    assert 'data-action="reset-searxng"' in page
+    assert "/api/searxng-instance" in page
+    assert "saveSearxng" in page and "resetSearxng" in page
+
+
+def test_searxng_instance_state_save_reset_and_persistence(make_ui, monkeypatch, ui_env):
+    client = _logged_in(make_ui).client
+    initial = client.get("/ui/api/state").json()
+    assert initial["searxng"] == {
+        "effective": "https://searxng.example.com:59826",
+        "webui_value": None,
+        "env_value": "",
+        "default": "https://searxng.example.com:59826",
+        "source": "default",
+    }
+    assert _provider(initial, "searxng")["endpoint"] == "https://searxng.example.com:59826"
+    # 环境变量在尚未保存 WebUI 值时生效，并在状态中标明来源。
+    monkeypatch.setenv("SEARXNG_INSTANCE", "https://env-instance.example.com/searx/")
+    env_state = client.get("/ui/api/state").json()
+    assert env_state["searxng"]["source"] == "env"
+    assert env_state["searxng"]["effective"] == "https://env-instance.example.com/searx/"
+    assert env_state["searxng"]["env_value"] == "https://env-instance.example.com/searx/"
+    assert _provider(env_state, "searxng")["endpoint"] == "https://env-instance.example.com/searx/"
+    # 保存地址不应覆盖其他 WebUI 设置，且会规范化尾部斜杠。
+    order = ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao"]
+    assert client.post("/ui/api/order", json={"order": order}, headers=CSRF).status_code == 200
+    saved = client.post(
+        "/ui/api/searxng-instance",
+        json={"url": "  https://saved-instance.example.com/searx/  "},
+        headers=CSRF,
+    )
+    assert saved.status_code == 200, saved.text
+    payload = saved.json()
+    assert payload["success"] is True
+    state = payload["state"]
+    assert state["searxng"] == {
+        "effective": "https://saved-instance.example.com/searx",
+        "webui_value": "https://saved-instance.example.com/searx",
+        "env_value": "https://env-instance.example.com/searx/",
+        "default": "https://searxng.example.com:59826",
+        "source": "webui",
+    }
+    assert _provider(state, "searxng")["endpoint"] == "https://saved-instance.example.com/searx"
+    assert state["order"] == order
+    stored = json.loads(ui_env.read_text(encoding="utf-8"))
+    assert stored["searxng_instance"] == "https://saved-instance.example.com/searx"
+    assert stored["order"] == order
+    # 新的登录会话（模拟页面重新加载/另一个浏览器）看到同一配置。
+    other = _logged_in(make_ui).client
+    persisted = other.get("/ui/api/state").json()
+    assert persisted["searxng"]["source"] == "webui"
+    assert persisted["searxng"]["effective"] == "https://saved-instance.example.com/searx"
+    # null 清除 WebUI 覆盖：存在环境变量时跟随环境变量，否则使用内置默认。
+    reset = other.post("/ui/api/searxng-instance", json={"url": None}, headers=CSRF)
+    assert reset.status_code == 200 and reset.json()["success"] is True
+    state = reset.json()["state"]
+    assert state["searxng"]["source"] == "env"
+    assert state["searxng"]["webui_value"] is None
+    assert _provider(state, "searxng")["endpoint"] == "https://env-instance.example.com/searx/"
+    stored = json.loads(ui_env.read_text(encoding="utf-8"))
+    assert stored["searxng_instance"] is None and stored["order"] == order
+    monkeypatch.delenv("SEARXNG_INSTANCE")
+    default_state = other.get("/ui/api/state").json()
+    assert default_state["searxng"]["source"] == "default"
+    assert _provider(default_state, "searxng")["endpoint"] == "https://searxng.example.com:59826"
+
+
+def test_searxng_instance_endpoint_rejects_bad_requests_without_writing(make_ui, monkeypatch, ui_env):
+    env = _logged_in(make_ui)
+    client = env.client
+    for payload in ({}, {"url": 123}, {"url": ["https://example.com"]}, {"url": {"value": "x"}}):
+        response = client.post("/ui/api/searxng-instance", json=payload, headers=CSRF)
+        assert response.status_code == 400, response.text
+        assert response.json()["error_code"] == "INVALID_REQUEST"
+    leaked = "do-not-reflect-this-secret"
+    for bad in (
+        "ftp://search.example.com",
+        "search.example.com",
+        "https://user:" + leaked + "@search.example.com",
+        "https://search.example.com/?token=" + leaked,
+        "https://search.example.com:badport",
+    ):
+        response = client.post("/ui/api/searxng-instance", json={"url": bad}, headers=CSRF)
+        assert response.status_code == 409, response.text
+        assert response.json()["error_code"] == "CONFIG_ERROR"
+        assert leaked not in response.text
+    assert not ui_env.exists()
+    assert _provider(client.get("/ui/api/state").json(), "searxng")["endpoint"] == "https://searxng.example.com:59826"
+    # 写入需要登录与 CSRF；未登录的请求即使带 CSRF 也不能改地址。
+    denied = client.post("/ui/api/searxng-instance", json={"url": "https://evil.example.com"})
+    assert denied.status_code == 403 and denied.json()["error_code"] == "CSRF_REQUIRED"
+    assert make_ui().client.post(
+        "/ui/api/searxng-instance", json={"url": "https://evil.example.com"}, headers=CSRF
+    ).status_code == 401
+    assert not ui_env.exists()

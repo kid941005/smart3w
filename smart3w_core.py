@@ -17,6 +17,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from smart3w_dates import normalize_published_at
+from smart3w_provider_config import DEFAULT_SEARXNG_INSTANCE, effective_searxng_instance
 from smart3w_provider_health import classify_provider_error
 from smart3w_query import parse_query
 from smart3w_rank import finalize_results
@@ -33,9 +34,10 @@ from smart3w_url_utils import (
     normalize_url,
     url_policy_error,
     url_shape_error,
+    urllib_explicit_proxy_handler,
 )
 
-DEFAULT_INSTANCE = "https://searxng.example.com:59826"
+DEFAULT_INSTANCE = DEFAULT_SEARXNG_INSTANCE
 SEARCH_TIMEOUT = 30
 SITEMAP_TIMEOUT = 15
 MAX_SITEMAP_BYTES = 10 * 1024 * 1024
@@ -93,9 +95,11 @@ class _SitemapRedirectHandler(PolicyRedirectHandler):
 
 def _open_sitemap(req):
     """用带逐跳校验的 opener 打开 sitemap 请求。"""
+    proxy_handler = urllib_explicit_proxy_handler()
     opener = urllib.request.build_opener(
         _SitemapRedirectHandler(),
         urllib.request.HTTPSHandler(context=_ssl_context()),
+        *([proxy_handler] if proxy_handler is not None else []),
     )
     return opener.open(req, timeout=SITEMAP_TIMEOUT)
 
@@ -114,9 +118,11 @@ class _SearchRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 def _open_search(req, timeout=SEARCH_TIMEOUT):
     """用带 URL 形状校验的 opener 打开 SearXNG 请求（不做私网拦截）。"""
+    proxy_handler = urllib_explicit_proxy_handler()
     opener = urllib.request.build_opener(
         _SearchRedirectHandler(),
         urllib.request.HTTPSHandler(context=_ssl_context()),
+        *([proxy_handler] if proxy_handler is not None else []),
     )
     try:
         requested = float(timeout)
@@ -900,9 +906,7 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
         out["error"] = "include_raw 必须是布尔值"
         return out
 
-    if not isinstance(instance, str) or not instance.strip():
-        instance = os.environ.get("SEARXNG_INSTANCE") or DEFAULT_INSTANCE
-    instance = instance.strip()
+    instance = effective_searxng_instance(instance if isinstance(instance, str) else "")
     errors: list[str] = []
     merged: dict[str, dict] = {}
     used_instance = None
@@ -1101,9 +1105,7 @@ def search_web(query, count=10, instance=None, language="", time_range="",
     parsed = parse_query(query)
     if parsed.language:
         language = parsed.language
-    if not isinstance(instance, str) or not instance.strip():
-        instance = os.environ.get("SEARXNG_INSTANCE") or DEFAULT_INSTANCE
-    instance = instance.strip()
+    instance = effective_searxng_instance(instance if isinstance(instance, str) else "")
 
     requested = resolve_requested_provider(provider if isinstance(provider, str) else "")
     chain, skipped = resolve_chain(

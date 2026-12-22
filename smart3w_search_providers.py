@@ -26,6 +26,7 @@ from smart3w_provider_config import (
     PROVIDER_NAMES,
     SEARXNG,
     effective_priority_order,
+    effective_searxng_instance,
     load_provider_config,
     resolve_requested_provider,
 )
@@ -38,6 +39,7 @@ from smart3w_provider_health import (
     parse_retry_after,
 )
 from smart3w_query import ParsedQuery, parse_query
+from smart3w_url_utils import proxy_for_url
 
 DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
@@ -282,8 +284,16 @@ def _request_json(
 ) -> tuple[int, dict[str, Any]]:
     """请求固定 provider endpoint，流式读取并限制响应大小。"""
     chunks: list[bytes] = []
+    # 与抓取路径共用同一套选择逻辑：SMART3W_PROXY_URL 优先于标准代理变量，
+    # NO_PROXY 命中则直连。关闭 trust_env 避免 httpx 重复解析方括号 IPv6 的 NO_PROXY。
+    proxy = proxy_for_url(url)
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=True) as client:
+        with httpx.Client(
+            timeout=timeout,
+            follow_redirects=False,
+            trust_env=False,
+            proxy=proxy,
+        ) as client:
             with client.stream(method, url, headers=headers, params=params, json=json_body) as response:
                 status = response.status_code
                 if status < 200 or status >= 300:
@@ -882,7 +892,7 @@ def provider_names() -> list[str]:
 
 def provider_status() -> list[dict[str, Any]]:
     return [
-        {"name": "searxng", "available": True, "key_env": [], "base_url": "配置的 SEARXNG_INSTANCE"},
+        {"name": "searxng", "available": True, "key_env": [], "base_url": effective_searxng_instance()},
         *[PROVIDERS[name].status() for name in EXTERNAL_PROVIDER_ORDER],
     ]
 
@@ -1095,9 +1105,9 @@ def test_provider_connection(
     if name == SEARXNG:
         if target_fingerprint:
             raise ProviderError("SearXNG 不使用 API Key", code="KEY_NOT_FOUND", retryable=False)
-        from smart3w_core import DEFAULT_INSTANCE, _search_searxng
+        from smart3w_core import _search_searxng
 
-        instance = (os.environ.get("SEARXNG_INSTANCE") or "").strip() or DEFAULT_INSTANCE
+        instance = effective_searxng_instance()
         try:
             data = _search_searxng(query, 3, instance=instance)
         except Exception:

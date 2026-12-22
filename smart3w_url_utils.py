@@ -169,6 +169,68 @@ def proxy_configured() -> bool:
     return any((os.environ.get(name) or "").strip() for name in _PROXY_ENV_KEYS)
 
 
+def _normalize_proxy_url(value: str) -> str:
+    """把 socks:// 与 socks5h:// 规范化为 httpx 可识别的 socks5://。"""
+    lower = value.lower()
+    if lower.startswith("socks5h://"):
+        return "socks5://" + value[len("socks5h://"):]
+    if lower.startswith("socks://"):
+        return "socks5://" + value[len("socks://"):]
+    return value
+
+
+def explicit_proxy_url() -> str | None:
+    """返回规范化的显式 SMART3W_PROXY_URL；未配置时返回 None。"""
+    return _normalize_proxy_url(proxy_url()) or None
+
+
+def proxy_for_url(url: str) -> str | None:
+    """按目标地址选择代理：显式 SMART3W_PROXY_URL 优先，其次标准环境变量。
+
+    命中 NO_PROXY（含方括号 IPv6）时返回 None，由调用方直连。标准代理变量
+    仅在显式变量未配置时回退，便于非 Docker 环境沿用系统约定。
+    """
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname or ""
+        scheme = parsed.scheme.lower()
+    except ValueError:
+        host = ""
+        scheme = ""
+    if host and host_bypasses_proxy(host):
+        return None
+    explicit = explicit_proxy_url()
+    if explicit:
+        return explicit
+    keys = (
+        ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
+        if scheme == "https"
+        else ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+    )
+    for key in keys:
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            return _normalize_proxy_url(raw)
+    return None
+
+
+class _ExplicitProxyHandler(urllib.request.ProxyHandler):
+    """显式 SMART3W_PROXY_URL 的 urllib 处理器，按统一 NO_PROXY 规则直连。"""
+
+    def proxy_open(self, req, proxy, type):
+        if req.host and host_bypasses_proxy(req.host):
+            return None
+        return super().proxy_open(req, proxy, type)
+
+
+def urllib_explicit_proxy_handler() -> urllib.request.ProxyHandler | None:
+    """显式代理配置时返回专用处理器；未配置返回 None，保留 urllib 默认行为。"""
+    explicit = explicit_proxy_url()
+    if not explicit:
+        return None
+    return _ExplicitProxyHandler({"http": explicit, "https": explicit})
+
+
 def trust_proxy_dns() -> bool:
     """是否信任代理侧解析目标域名。
 

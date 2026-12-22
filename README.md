@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.16.2-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.17.0-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -16,7 +16,7 @@
 | 🎓 **学术检索** | OpenAlex / Crossref：论文搜索、作品、引用、参考文献与开放获取全文 |
 | 🩺 **Provider 健康管理** | 外部 provider 故障分类、按 key/服务冷却、多 key 轮换与可选持久化 |
 | 📄 **网页抓取** | 分层策略架构，稳定可靠 |
-| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui/` 管理页：用现有 token 登录，可排序、启停、标记免费来源、设置默认策略、管理密钥并真实测试连通性 |
+| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui/` 管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、设置默认策略、管理密钥并真实测试连通性 |
 | 📚 **文档解析** | PDF / Word / Excel / PowerPoint / CSV 自动转 Markdown |
 | ⚡ **Rust 加速** | 可选 sidecar 二进制加速 HTML→Markdown / PDF / XLSX / CSV，缺失或失败自动回退纯 Python |
 | 🧾 **搜索即读** | 可选直接读取前 N 条搜索结果的正文 |
@@ -140,7 +140,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.16.2 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.17.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -212,10 +212,11 @@ the agent harness（DSH）的 `cordis.patch.yml` 需要显式写 `transport`，�
 
 ### 搜索 API 控制台（WebUI）
 
-HTTP 模式（`streamable-http`）内置可选的浏览器控制台，地址 `http://<host>:<port>/ui/`（stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；只管理搜索 provider，不会修改环境变量里已有的密钥。
+HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<host>:<port>/ui/`（stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；管理搜索 provider 及 SearXNG 主实例地址，不会修改环境变量里已有的密钥。
 
 - **登录与会话**：浏览器打开 `/ui/`，输入现有的 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 之一即可登录；控制台权限等同于持有该 token。登录成功后使用内存会话 Cookie（`Path=/ui`、`HttpOnly`、`SameSite=Strict`，HTTPS 请求带 `Secure`），密钥不会通过 Cookie 或 URL 传递。重启服务会清空登录会话，但磁盘上的 provider 配置保留。管理 API 也接受 `Authorization: Bearer <token>`；写请求需要页面的 `X-Smart3W-UI: 1` 请求头，这是页面自动发送的 CSRF 防护，正常浏览器操作无需手动设置。
 - **调整调用顺序**：拖动卡片或用上移/下移按钮重排全部 7 个来源（SearXNG、DeepSeek、Tavily、Brave、Exa、Firecrawl、元宝）；顺序保存在配置中，不只是页面本地状态。
+- **SearXNG 地址**：在 SearXNG 卡片编辑主实例地址（仅 `http://` / `https://`，拒绝 userinfo、query/fragment 与非法端口；保存时去掉首尾空白和尾部 `/`）。保存会写入配置并在下一次搜索、连通性测试与 `doctor --check-search` 生效；“恢复跟随环境变量”只清除 WebUI 覆盖。优先级：调用方显式传入的实例地址 > WebUI 保存值 > `SEARXNG_INSTANCE` > 内置默认占位地址。备用实例 `SEARXNG_INSTANCES` 仍由环境变量提供，WebUI 暂不管理。
 - **启停与免费声明**：每个卡片可启用/停用；可把任一来源标记为“免费”。标记由用户自行声明，Smart3W 不探测套餐、价格或剩余额度，也不验证上游免费资格。
 - **默认策略**：可选“跟随环境变量”（不保存覆盖，仍读取 `SMART3W_SEARCH_PROVIDER`）、`free` 免费优先、`priority` 按卡片顺序、`auto` 自动按查询特征，或优先单个 provider。MCP 调用显式传 `provider` 时始终以该参数为准；`provider` 留空时优先使用 WebUI 保存的默认策略，其次才是环境变量与 `searxng`。
   - `priority`：严格选卡片顺序中第一个已启用且配置完整的来源；停用或缺 key 的来源直接被跳过（不算运行中回退）。首个可用来源请求失败后落到下一个来源，才返回 `fallback_used=true`。
@@ -223,7 +224,7 @@ HTTP 模式（`streamable-http`）内置可选的浏览器控制台，地址 `ht
   - `auto` 按查询特征选择，不保证免费优先，也不报告 `fallback_used`。
 - **密钥管理**：环境变量中的 API key 只读并排在前面；通过页面保存的 key 按 provider 追加到其后并自动去重，不替换环境变量配置。页面只返回掩码指纹，不回显明文；页面只能移除自己保存的 key，不能删除环境变量中的 key。修改启停、顺序、免费清单、策略或增删 key 后，下一次 MCP 搜索即读取新配置并隔离旧路由的缓存，无需重启。
 - **连通性测试**：卡片上的“测试连通性”或单把密钥的“测试此密钥”会真实发起一次小规模查询（`query="OpenAI"`、`count=3`、不取正文），可能消耗免费额度或付费额度，并受上游健康冷却/重试规则影响。测试绕过已有冷却直接针对所选密钥（未指定时优先未冷却的 key）发起一次调用，成功/失败会记入该密钥的健康状态，但不会自动轮换到其他 key。结果返回时延、结果数和脱敏错误类别；缺少 key、配额不足、鉴权失败等都会直接显示。
-- **持久化与保护**：Docker 镜像默认将配置保存到 `/data/jobs/provider_config.json`；容器挂载 `./smart3w_data:/data/jobs` 后即持久化，**Compose 不需要再显式设置路径变量**。其他运行方式或需覆盖路径时：`SMART3W_PROVIDER_CONFIG_FILE` 优先，否则若设置了 `SMART3W_JOB_STATE` 则为同目录的 `provider_config.json`，否则为 `SMART3W_HOME`（默认 `~/.smart3w`）下的 `provider_config.json`。写入采用校验后的原子替换；POSIX 下文件权限为 `0600`。文件包含 WebUI 保存的**明文 API key**，请按密钥保护、备份，切勿提交到 Git 或发给他人。配置写入只在当前进程内加锁，按默认单进程（单 worker）运行；多 worker 或跨进程共享配置不受支持。
+- **持久化与保护**：Docker 镜像默认将配置保存到 `/data/jobs/provider_config.json`；容器挂载 `./smart3w_data:/data/jobs` 后即持久化，**Compose 不需要再显式设置路径变量**。排序、策略、免费清单、密钥与 SearXNG 地址保存在同一份配置中。其他运行方式或需覆盖路径时：`SMART3W_PROVIDER_CONFIG_FILE` 优先，否则若设置了 `SMART3W_JOB_STATE` 则为同目录的 `provider_config.json`，否则为 `SMART3W_HOME`（默认 `~/.smart3w`）下的 `provider_config.json`。写入采用校验后的原子替换；POSIX 下文件权限为 `0600`。文件包含 WebUI 保存的**明文 API key**，请按密钥保护、备份，切勿提交到 Git 或发给他人。配置写入只在当前进程内加锁，按默认单进程（单 worker）运行；多 worker 或跨进程共享配置不受支持。
 
 ---
 
@@ -244,7 +245,7 @@ HTTP 模式（`streamable-http`）内置可选的浏览器控制台，地址 `ht
 - `--engines google,bing`：指定引擎
 - `--include-raw`：为每条 SearXNG 结果附带上游原始 `raw` 对象（默认关闭；增大输出与缓存）
 
-多实例容灾：主 `SEARXNG_INSTANCE` 失败时，会自动按 `SEARXNG_INSTANCES`（逗号分隔）中的备用实例依次兜底。
+多实例容灾：主实例（调用方显式地址 > WebUI 保存值 > `SEARXNG_INSTANCE` > 内置默认地址）失败时，会自动按 `SEARXNG_INSTANCES`（逗号分隔）中的备用实例依次兜底。
 
 当请求的 `count` 超过单页结果数时，会自动请求 `pageno` 后续页（最多 10 页），直到够数或没有新增结果。
 
@@ -309,7 +310,7 @@ CLI 的 `search` 在 `success=false`（参数错误、无可用实例等）时�
 
 用于检查 `curl`、Python 解释器（`SMART3W_PYTHON`，默认 `python3`）、`scrapling`、Python 模块 `httpx` / `readability` / `bs4`，以及自动探测到的 Chrome 是否可用。
 
-传入 `--check-search` 时，还会额外检查 `SEARXNG_INSTANCE` 的连通性；该检查会发起真实网络请求。MCP `smart3w_doctor` 始终附带 `providers` 只读快照：每个外部 provider 是否配置、key 数量与逐 key 的健康状态（`ready` / `cooling`、类别、剩余冷却秒数、最近成功/失败时间与连续失败次数），不返回 key 明文，也不发起额外检索。
+传入 `--check-search` 时，还会额外检查生效的主 SearXNG 实例（WebUI 保存值 > `SEARXNG_INSTANCE` > 内置默认地址）的连通性；该检查会发起真实网络请求。MCP `smart3w_doctor` 始终附带 `providers` 只读快照：每个外部 provider 是否配置、key 数量与逐 key 的健康状态（`ready` / `cooling`、类别、剩余冷却秒数、最近成功/失败时间与连续失败次数），不返回 key 明文，也不发起额外检索。
 
 ---
 
@@ -422,6 +423,8 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 
 ---
 
+> **部署精简（v2.17.0）**：仓库 `docker-compose.yml` 只向容器传入 4 个基础设施变量：`SMART3W_AUTH_TOKEN`、`SMART3W_HOST`、`SMART3W_PORT`，以及可选的 `SMART3W_PROXY_URL`。搜索 API Key、SearXNG 主实例地址、调用顺序、启停、免费清单与默认策略全部在 `/ui/` 设置并保存到 `./smart3w_data`（容器内 `/data/jobs`）；镜像已内置配置文件、任务状态、provider 健康状态、浏览器 profile 与 Chrome 的路径默认值，无需在 Compose 重复设置。下表仍完整列出底层可用的环境变量，供 CLI、非 Docker 或需要显式覆盖的高级部署使用；不需要把它们搬进 Compose。
+
 ## 环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -432,14 +435,14 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | `SMART3W_AUTH_RATE_LIMIT` | `600` | 每个 token（显式不安全模式下为 `local`）每分钟请求数上限；MCP 与 WebUI 业务 API 共用每个 owner 的配额，超限返回 HTTP 429 与 `Retry-After`。登录另有按 IP 计算的限流 |
 | `SMART3W_ALLOW_INSECURE` | `0` | 仅限本机开发的逃生阀：设为 `1` 时允许在未配置 token 的情况下启动 HTTP 服务并匿名放行（仍限流）；会记录告警，切勿在公网或共享环境使用 |
 | `SMART3W_PYTHON` | 空（使用 `python3`） | `fetch.sh` 调用的 Python 解释器；MCP 服务会自动传入当前解释器 |
-| `SMART3W_CHROME` | 空（自动探测） | `fetch` / `stealthy` 使用的 Chrome 可执行文件路径 |
-| `SMART3W_CHROME_PATH` | 空（自动探测） | `smart3w_interact` 使用的 Chrome 路径；未设置时自动探测 |
-| `SMART3W_PROFILE_DIR` | `~/.smart3w/profiles` | 浏览器登录态 profile 存放目录；容器部署建议挂载持久卷 |
-| `SMART3W_JOB_STATE` | `~/.smart3w/jobs.json` | 后台任务状态持久化文件；容器部署建议挂载持久卷。重启后未完成任务标记为 `failed`，避免出现永远 `running` 的假象 |
+| `SMART3W_CHROME` | 空（自动探测）；Docker 镜像 `/opt/google/chrome/chrome` | `fetch` / `stealthy` 使用的 Chrome 可执行文件路径 |
+| `SMART3W_CHROME_PATH` | 空（自动探测）；Docker 镜像 `/opt/google/chrome/chrome` | `smart3w_interact` 使用的 Chrome 路径；未设置时自动探测 |
+| `SMART3W_PROFILE_DIR` | `~/.smart3w/profiles`；Docker 镜像 `/data/profiles` | 浏览器登录态 profile 存放目录；镜像已指向持久化目录并默认挂载 `./smart3w_profiles` |
+| `SMART3W_JOB_STATE` | `~/.smart3w/jobs.json`；Docker 镜像 `/data/jobs/jobs.json` | 后台任务状态持久化文件。重启后未完成任务标记为 `failed`，避免出现永远 `running` 的假象 |
 | `SMART3W_BROWSER_HEADLESS` | `1` | 浏览器是否无头运行（`1` / `0`） |
 | `SMART3W_BROWSER_NO_SANDBOX` | `0` | 是否给 Chrome 加 `--no-sandbox`；root 容器会自动启用。默认镜像为非 root；若容器内核限制 Chrome 沙箱导致 `smart3w_interact` 启动失败，可设为 `1`（会降低浏览器隔离） |
-| `SEARXNG_INSTANCE` | `https://searxng.example.com:59826` | SearXNG 地址（主实例；示例域名为占位） |
-| `SEARXNG_INSTANCES` | 空 | 备用 SearXNG 实例（逗号分隔）；主实例报错或返回 0 条时自动兜底 |
+| `SEARXNG_INSTANCE` | `https://searxng.example.com:59826` | SearXNG 主实例地址（内置占位默认值）。WebUI 保存值优先于此变量，建议在 `/ui/` 的 SearXNG 卡片设置；调用方显式传入的实例地址优先于两者。CLI/非 Docker 可继续用本变量 |
+| `SEARXNG_INSTANCES` | 空 | 备用 SearXNG 实例（逗号分隔，仅环境变量，WebUI 暂不管理）；主实例报错或返回 0 条时自动兜底 |
 | `SMART3W_SEARXNG_PAGE_SIZE` | `0` | SearXNG 实例每页条数的假设值；`0` 表示按首页实际条数自适应（首页不足假设值时不再空翻页）。实例页大小小于 10 时显式设置可恢复翻页 |
 | `SMART3W_SEARCH_PROVIDER` | `searxng` | 默认搜索策略：`searxng` / `deepseek` / `tavily` / `brave` / `exa` / `firecrawl` / `yuanbao` / `auto` / `free` / `priority`。优先级：单次显式 `provider` > WebUI 默认策略 > 本变量 > `searxng` |
 | `SMART3W_SEARCH_FALLBACKS` | `searxng` | 首个 provider 失败后的降级顺序（逗号分隔）；无 key 的 provider 自动跳过 |
@@ -456,7 +459,7 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | `SMART3W_FIRECRAWL_API_KEYS` | 空 | Firecrawl 多个 key（逗号/分号/换行分隔，优先于单 key；也接受 `FIRECRAWL_API_KEYS`） |
 | `SMART3W_YUANBAO_API_KEY` | 空 | 腾讯云元宝搜索服务 API KEY（`Authorization: Bearer`；也接受 `YUANBAO_API_KEY` / `YUANBAO_SEARCH_API_KEY` / `TENCENT_YUANBAO_API_KEY`） |
 | `SMART3W_YUANBAO_API_KEYS` | 空 | 元宝搜索多个 key（逗号/分号/换行分隔，优先于单 key；也接受 `YUANBAO_API_KEYS` / `YUANBAO_SEARCH_API_KEYS` / `TENCENT_YUANBAO_API_KEYS`） |
-| `SMART3W_PROVIDER_HEALTH_FILE` | 空（仅内存） | 外部 provider 冷却与 key 健康状态的持久化 JSON 文件；只保存 key 指纹与时间，不保存明文 key。容器部署建议指向已挂载的可写目录，如 `/data/jobs/provider_health.json` |
+| `SMART3W_PROVIDER_HEALTH_FILE` | 空（仅内存）；Docker 镜像 `/data/jobs/provider_health.json` | 外部 provider 冷却与 key 健康状态的持久化 JSON 文件；只保存 key 指纹与时间，不保存明文 key。镜像已指向已挂载的可写目录，显式覆盖仍生效 |
 | `SMART3W_PROVIDER_COOLDOWN_MAX` | `86400` | 单次故障冷却秒数上限（包括上游 `Retry-After`），最大 7 天；无效或非正值回退默认 |
 | `SMART3W_PROVIDER_CONFIG_FILE` | Docker 镜像：`/data/jobs/provider_config.json`；其他运行方式见说明 | WebUI 持久化 JSON 路径。Docker 镜像已内置默认值，只要挂载 `/data/jobs` 即可持久化，Compose 无需重复设置；其他运行方式未显式设置时，在 `SMART3W_JOB_STATE` 同目录，否则在 `SMART3W_HOME`（默认 `~/.smart3w`）下保存为 `provider_config.json`。显式环境变量始终优先。文件含 WebUI 保存的明文 API key（POSIX 权限 `0600`），只用于当前单进程/单 worker，请保护并勿提交 Git |
 | `SMART3W_UI_SESSION_TTL` | `43200` | WebUI 登录会话绝对有效期（秒），范围 60-604800；会话仅存于内存，重启失效 |
@@ -493,10 +496,10 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | `SMART3W_MIN_INTERVAL` | `0.2` | 同一域名两次请求的最小间隔（秒） |
 | `SMART3W_ALLOW_PRIVATE_IPS` | `0` | 是否放行内网/保留地址（SSRF 防护；`1` 关闭拦截，仅限内网可信环境） |
 | `SMART3W_ALLOWED_HOSTS` | 空 | 可选主机白名单，逗号分隔；支持精确域名、IP 和 `*.example.com`。设置后只允许白名单主机 |
-| `SMART3W_PROXY_URL` | 空 | 显式出口代理；同时用于 Python HTTP、curl 与 scrapling。支持 `http://`、`https://`、`socks5h://` |
+| `SMART3W_PROXY_URL` | 空 | 显式出口代理，优先于标准代理变量；同时用于抓取（Python HTTP、curl、scrapling）、外部/学术搜索 provider、SearXNG 搜索及其回退、Sitemap 与 robots.txt。支持 `http://`、`https://`、`socks5h://`；SOCKS 仅用于 httpx/curl 路径，`urllib` 路径仅支持 HTTP(S) 代理 |
 | `SMART3W_TRUST_PROXY_DNS` | `0` | 设为 `1` 时，未被 `NO_PROXY` 命中的主机名交由代理侧解析；必须同时配置 `SMART3W_PROXY_URL`，且代理必须实施出口白名单 |
-| `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` | 空 | 标准代理变量；用于 `urllib` 搜索/Sitemap 与 curl。`socks://` 在 Python HTTP 路径中会规范为 `socks5://` |
-| `NO_PROXY` | 空 | 不走代理的主机列表；使用代理时应包含 `localhost,127.0.0.1,::1,searxng` 等内部目标 |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` | 空 | 标准代理变量；未配置 `SMART3W_PROXY_URL` 时作为回退，对抓取、外部/学术搜索 provider、SearXNG 搜索及回退、Sitemap、robots.txt 与 curl 生效。`socks://` / `socks5h://` 在 httpx/curl 路径会规范为 `socks5://` |
+| `NO_PROXY` | 空 | 不走代理的主机列表，显式代理与标准回退均遵守；支持精确主机、`.example.com` / `*.example.com` 后缀、`*` 与带方括号的 IPv6 字面量。使用代理时应包含 `localhost,127.0.0.1,::1,searxng` 等内部目标 |
 | `MCP_TRANSPORT` | `streamable-http` | MCP 传输方式（`stdio` / `streamable-http`） |
 | `MCP_PATH` | `/mcp` | Streamable HTTP 端点路径 |
 
@@ -504,7 +507,7 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 SEARXNG_INSTANCE="https://your-searxng.com" ./scripts/fetch.sh search "关键词"
 ```
 
-Docker Compose 代理示例（代理运行在宿主机）：
+可选覆盖示例：经宿主机代理访问外网（仓库模板只需填写 `SMART3W_PROXY_URL`；以下其他代理变量属于底层高级覆盖，不是模板必需项）：
 
 ```yaml
 services:
@@ -520,7 +523,7 @@ services:
       NO_PROXY: localhost,127.0.0.1,::1,searxng
 ```
 
-浏览器交互 profile 与后台任务状态持久化示例（容器重建后登录态和任务记录仍保留）：
+持久化：镜像已内置浏览器 profile、任务状态、provider 健康状态与 Chrome 路径默认值（`/data/profiles`、`/data/jobs/jobs.json`、`/data/jobs/provider_health.json`、`/opt/google/chrome/chrome`），Compose 只需保留数据卷挂载与可选的 `SMART3W_PROXY_URL`。下面的路径环境变量属于可选覆盖示例，常规部署无需添加：
 
 ```yaml
 services:
@@ -799,6 +802,13 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.17.0
+
+- **部署（Compose 极简）**：仓库 `docker-compose.yml` 只向容器传入 `SMART3W_AUTH_TOKEN`、`SMART3W_HOST`、`SMART3W_PORT` 与可选的 `SMART3W_PROXY_URL` 四项基础设施变量，其余搜索设置全部在 `/ui/` 完成。挂载 `./smart3w_data:/data/jobs` 后，WebUI 保存的 SearXNG 主实例地址、provider 顺序、启停、免费清单、默认策略与 API Key 随镜像默认的 `/data/jobs/provider_config.json` 持久化；显式环境变量仍可作为高级覆盖。新增回归测试校验 Compose 环境键集合与 Dockerfile 内置路径。
+- **WebUI（SearXNG 地址编辑器）**：SearXNG 卡片可保存、修改或恢复主实例地址，仅接受 `http`/`https`，拒绝 userinfo、query/fragment 与非法端口，保存时去除首尾空白与尾部 `/`；状态区显示生效值与来源。生效优先级固定为调用方显式传入的实例地址 > WebUI 保存值 > `SEARXNG_INSTANCE` > 内置默认占位地址，“恢复”只清除 WebUI 覆盖。保存/恢复会更新路由缓存签名，对下一次搜索、连通性测试与 `doctor --check-search` 立即生效；备用 `SEARXNG_INSTANCES` 仍仅由环境变量提供。
+- **代理（搜索与抓取统一遵循）**：`SMART3W_PROXY_URL` 现在同时作用于外部/学术搜索 provider、SearXNG 搜索与回退、Sitemap、robots.txt 与全部抓取路径；未配置显式代理时，抓取与上述请求统一回退到标准 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`。显式代理优先、`NO_PROXY` 目标直连（含带方括号的 IPv6 与后缀域）；httpx 请求改由统一选择器决定代理并关闭 `trust_env`，避免重复解析方括号 IPv6 `NO_PROXY` 触发 `InvalidURL`，同时保留 `socks5h` 规范化。
+- **验证**：全量 637 例通过、1 例环境跳过，`ruff check .` 与 `mypy`（29 个源文件）通过；新增代理优先级/回退/直连、外部 provider 客户端参数、SearXNG/Sitemap opener 与 robots handler 回归，及 SearXNG 地址保存/恢复/缓存隔离/MCP 路由测试。另以隔离的本地真实进程、fake SearXNG 与 Chrome 无头端到端验证登录、地址保存/恢复、连通性测试、修改后下一次 MCP 搜索生效与页面重载持久化，未调用真实第三方搜索 API。
 
 ### 2.16.2
 

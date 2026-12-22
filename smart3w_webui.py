@@ -23,6 +23,7 @@ from starlette.routing import Mount, Route
 
 from smart3w_auth import OWNER_LOCAL, AuthRateLimiter, TokenRegistry, reset_owner, set_owner
 from smart3w_provider_config import (
+    DEFAULT_SEARXNG_INSTANCE,
     PROVIDER_NAMES,
     SEARXNG,
     ProviderConfigError,
@@ -37,6 +38,7 @@ from smart3w_provider_config import (
     set_free_providers,
     set_provider_enabled,
     set_provider_order,
+    set_searxng_instance,
 )
 from smart3w_search_providers import (
     ProviderError,
@@ -316,6 +318,15 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
     env_provider = (os.environ.get("SMART3W_SEARCH_PROVIDER") or SEARXNG).strip().lower() or SEARXNG
     webui_default = config.get("default_provider")
     strategy_mode = str(webui_default) if webui_default else env_provider
+    raw_env_instance = (os.environ.get("SEARXNG_INSTANCE") or "").strip()
+    saved_instance = config.get("searxng_instance")
+    if isinstance(saved_instance, str) and saved_instance.strip():
+        instance_source = "webui"
+    elif raw_env_instance:
+        instance_source = "env"
+    else:
+        instance_source = "default"
+    effective_instance = saved_instance or raw_env_instance or DEFAULT_SEARXNG_INSTANCE
     health = get_provider_health_store()
     providers: list[dict[str, Any]] = []
     for name in priority:
@@ -337,7 +348,7 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
                 "enabled": name not in disabled,
                 "free": name in free_list,
                 "available": True if not is_external else bool(keys),
-                "endpoint": provider.base_url if provider is not None else "SEARXNG_INSTANCE",
+                "endpoint": provider.base_url if provider is not None else effective_instance,
                 "key_envs": key_envs,
                 "multi_key_envs": multi_envs,
                 "keys": keys,
@@ -361,6 +372,13 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
             "source": "webui" if webui_default else "env",
             "env_provider": env_provider,
             "webui_default": webui_default,
+        },
+        "searxng": {
+            "effective": effective_instance,
+            "webui_value": saved_instance if isinstance(saved_instance, str) else None,
+            "env_value": raw_env_instance,
+            "default": DEFAULT_SEARXNG_INSTANCE,
+            "source": instance_source,
         },
         "providers": providers,
     }
@@ -546,6 +564,17 @@ def _make_routes(
         return JSONResponse({"success": True, "state": build_ui_state(version)})
 
     @_api
+    async def _searxng_instance(request: Request) -> Response:
+        body = await _read_json_body(request)
+        if "url" not in body:
+            raise _HTTPProblem(400, "INVALID_REQUEST", "缺少 url 字段")
+        url = body.get("url")
+        if url is not None and not isinstance(url, str):
+            raise _HTTPProblem(400, "INVALID_REQUEST", "url 必须是字符串或 null")
+        set_searxng_instance(url)
+        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+    @_api
     async def _provider_enabled(request: Request) -> Response:
         name = _require_provider_name(request.path_params.get("provider"))
         body = await _read_json_body(request)
@@ -610,6 +639,7 @@ def _make_routes(
         Route("/api/order", _order, methods=["POST"]),
         Route("/api/default-provider", _default_provider, methods=["POST"]),
         Route("/api/free-providers", _free_providers, methods=["POST"]),
+        Route("/api/searxng-instance", _searxng_instance, methods=["POST"]),
         Route("/api/providers/{provider}/enabled", _provider_enabled, methods=["POST"]),
         Route("/api/providers/{provider}/keys", _add_key, methods=["POST"]),
         Route("/api/providers/{provider}/keys/{fingerprint}", _delete_key, methods=["DELETE"]),

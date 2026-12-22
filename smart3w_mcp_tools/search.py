@@ -3,7 +3,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from smart3w_mcp_tools._server import srv
-from smart3w_provider_config import search_routing_signature
+from smart3w_provider_config import effective_searxng_instance, search_routing_signature
 
 
 def _attach_search_content(
@@ -296,12 +296,13 @@ def smart3w_search(
         return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data
 
         # 直接调用核心模块：不再经过 fetch.sh / 子进程，减少一次进程与 JSON 往返
+    instance = effective_searxng_instance()
     try:
         deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
         data = srv.search_web(
             query,
             count,
-            srv.SEARXNG_INSTANCE,
+            instance,
             language=language,
             time_range=time_range,
             categories=categories,

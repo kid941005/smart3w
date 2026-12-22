@@ -2,6 +2,7 @@
 from urllib.parse import urlsplit
 
 from smart3w_mcp_tools._server import srv
+from smart3w_provider_config import effective_searxng_instance
 
 
 def _origin_of(url: str) -> str:
@@ -222,7 +223,7 @@ def smart3w_map(
 
     if search:
         try:
-            search_data = srv.search_web(search, min(20, max(1, limit)), srv.SEARXNG_INSTANCE)
+            search_data = srv.search_web(search, min(20, max(1, limit)), effective_searxng_instance())
         except Exception as exc:
             search_data = {"success": False, "error": str(exc)}
         if search_data.get("success"):

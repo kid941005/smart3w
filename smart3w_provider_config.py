@@ -16,6 +16,7 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from smart3w_provider_health import key_fingerprint
 
@@ -23,6 +24,8 @@ SEARXNG = "searxng"
 EXTERNAL_PROVIDER_ORDER = ("deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao")
 PROVIDER_NAMES = (SEARXNG, *EXTERNAL_PROVIDER_ORDER)
 DEFAULT_FREE_PROVIDERS = (SEARXNG,)
+DEFAULT_SEARXNG_INSTANCE = "https://searxng.example.com:59826"
+MAX_SEARXNG_INSTANCE_CHARS = 2048
 CONFIG_VERSION = 1
 MAX_CONFIG_FILE_BYTES = 1024 * 1024
 MAX_API_KEY_CHARS = 8192
@@ -76,6 +79,7 @@ def _empty_config() -> dict[str, Any]:
         "disabled": [],
         "default_provider": None,
         "keys": {},
+        "searxng_instance": None,
     }
 
 
@@ -90,6 +94,31 @@ def validate_api_key(value: object) -> str:
     if any(ord(ch) < 33 or ord(ch) == 127 or ch.isspace() for ch in key):
         raise ProviderConfigError("API Key 不能包含空白或控制字符")
     return key
+
+
+def validate_searxng_instance(value: object) -> str:
+    """校验 SearXNG 基地址；不把可能含凭据的原始串写入错误信息。"""
+    if not isinstance(value, str):
+        raise ProviderConfigError("SearXNG 实例地址必须是字符串")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ProviderConfigError("SearXNG 实例地址不能为空")
+    if len(cleaned) > MAX_SEARXNG_INSTANCE_CHARS:
+        raise ProviderConfigError("SearXNG 实例地址过长")
+    if "\\" in cleaned or any(ord(ch) <= 32 or ord(ch) == 127 for ch in cleaned):
+        raise ProviderConfigError("SearXNG 实例地址不能包含空白、控制字符或反斜杠")
+    try:
+        parsed = urlsplit(cleaned)
+        parsed.port
+    except ValueError:
+        raise ProviderConfigError("SearXNG 实例地址格式无效（请检查端口或 IPv6 地址）") from None
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ProviderConfigError("SearXNG 实例地址必须是完整的 http:// 或 https:// 地址")
+    if parsed.username is not None or parsed.password is not None:
+        raise ProviderConfigError("SearXNG 实例地址不能包含用户名或密码")
+    if parsed.query or parsed.fragment:
+        raise ProviderConfigError("SearXNG 实例地址不能包含查询参数或 # 片段")
+    return cleaned.rstrip("/")
 
 
 def _normalize_name_list(value: object, field: str, *, allowed: tuple[str, ...]) -> list[str]:
@@ -163,6 +192,12 @@ def _validate_config(data: object) -> dict[str, Any]:
         if cleaned:
             keys[name] = cleaned
 
+    raw_instance = data.get("searxng_instance")
+    if raw_instance is None or (isinstance(raw_instance, str) and not raw_instance.strip()):
+        searxng_instance = None
+    else:
+        searxng_instance = validate_searxng_instance(raw_instance)
+
     return {
         "version": CONFIG_VERSION,
         "order": order,
@@ -170,6 +205,7 @@ def _validate_config(data: object) -> dict[str, Any]:
         "disabled": disabled,
         "default_provider": default_provider,
         "keys": keys,
+        "searxng_instance": searxng_instance,
     }
 
 
@@ -326,6 +362,30 @@ def set_default_provider(value: object) -> dict[str, Any]:
     return _mutate(mutate)
 
 
+def set_searxng_instance(value: object) -> dict[str, Any]:
+    """保存 SearXNG 主实例地址；None 或空字符串清除覆盖，重新跟随环境变量。"""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        normalized = None
+    else:
+        normalized = validate_searxng_instance(value)
+
+    def mutate(config: dict[str, Any]) -> None:
+        config["searxng_instance"] = normalized
+
+    return _mutate(mutate)
+
+
+def effective_searxng_instance(explicit: str = "") -> str:
+    """生效的 SearXNG 主实例：调用方显式值 → WebUI 保存值 → 环境变量 → 默认实例。"""
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    saved = load_provider_config(strict=False).get("searxng_instance")
+    if isinstance(saved, str) and saved.strip():
+        return saved.strip()
+    env_value = (os.environ.get("SEARXNG_INSTANCE") or "").strip()
+    return env_value or DEFAULT_SEARXNG_INSTANCE
+
+
 def add_provider_key(name: object, key: object) -> dict[str, Any]:
     canonical = _require_provider(name, external=True)
     cleaned = validate_api_key(key)
@@ -400,6 +460,7 @@ def search_routing_signature(provider: str = "") -> str:
     payload = {
         "requested": requested,
         "config": config,
+        "searxng_instance": effective_searxng_instance(),
         "env_free": (os.environ.get("SMART3W_SEARCH_FREE_PROVIDERS") or "").strip(),
         "env_fallback": (os.environ.get("SMART3W_SEARCH_FALLBACKS") or "").strip(),
     }

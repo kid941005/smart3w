@@ -8,6 +8,7 @@ PAGE_HTML = r'''<!doctype html>
 <meta name="color-scheme" content="light">
 <meta name="referrer" content="no-referrer">
 <title>Smart3W · 搜索 API 控制台</title>
+<link rel="icon" href="data:,">
 <style nonce="__CSP_NONCE__">
 :root{
   --bg:#f2efe7;
@@ -343,6 +344,12 @@ a{color:inherit}
 .key-input{flex:1 1 240px;min-width:0;height:38px;padding:0 11px;border:1px solid var(--line-strong);border-radius:9px;background:#fff;color:var(--ink);font-size:13px;outline:none;transition:border-color .16s ease,box-shadow .16s ease}
 .key-input::placeholder{color:#9b978d;font-size:12px}
 .key-input:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(15,107,95,.13)}
+.searxng-config{display:flex;flex-direction:column;gap:9px}
+.searxng-current{display:flex;align-items:center;flex-wrap:wrap;gap:7px 10px;padding:9px 11px;border:1px solid #e5e0d5;border-radius:10px;background:var(--surface-2)}
+.searxng-source{font-size:11px;font-weight:700;color:#0e6b5d;white-space:nowrap}
+.searxng-current code{font-family:var(--font-mono);font-size:11.6px;line-height:1.65;color:#3c4842;overflow-wrap:anywhere;word-break:break-all}
+.searxng-form{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.searxng-form .key-input{flex:1 1 300px;font-family:var(--font-mono);font-size:12px}
 .searxng-note{font-size:12.2px;line-height:1.8;color:var(--muted)}
 .searxng-note code{padding:1px 5px;border:1px solid var(--line);border-radius:5px;background:var(--surface-2);font-family:var(--font-mono);font-size:10.8px;color:#4b5751;overflow-wrap:anywhere}
 .provider-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px 14px;margin-top:13px}
@@ -744,7 +751,7 @@ a{color:inherit}
     return '<div class="key-item"><div class="key-row"><code class="key-mask">' + esc(k.masked || '••••••••') + '</code><span class="key-source">' + esc(k.source_label || k.source || '') + '</span>' + healthChip + '<span class="key-actions"><button type="button" class="link-btn" data-action="test-key" data-provider="' + esc(p.name) + '" data-fingerprint="' + esc(k.fingerprint) + '"' + (testing ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试此密钥') + '</button>' + remove + '</span></div>' + renderTestPanel(resultKey, 'compact') + '</div>';
   }
 
-  function renderProviderBody(p) {
+  function renderProviderBody(p, data) {
     var inner = '';
     if (p.supports_keys) {
       var envNames = (p.key_envs || []).slice(0, 2).join(' / ') || '服务商标准环境变量';
@@ -762,10 +769,25 @@ a{color:inherit}
       inner += '<div class="keys-head"><p class="keys-title">API Keys · ' + (p.keys || []).length + '</p><span class="keys-hint">环境变量中的密钥优先读取，且不能在 WebUI 中移除</span></div>' +
         empty + '<div class="key-list">' + keyHtml + '</div>' + addForm;
     } else {
-      inner += '<p class="searxng-note">无需 API Key。实例地址由 <code>SEARXNG_INSTANCE</code> 指定；在未保存 WebUI 免费配置时，可用 <code>SMART3W_SEARCH_FREE_PROVIDERS</code> 设置默认免费来源。</p>';
+      var sx = data.searxng || {};
+      var sxValue = typeof sx.effective === 'string' ? sx.effective : '';
+      var sxSource = { webui: 'WebUI 配置', env: '环境变量 SEARXNG_INSTANCE', default: '默认地址' }[sx.source] || '默认地址';
+      var sxResetDisabled = sx.source === 'webui' ? '' : ' disabled';
+      inner += '<div class="searxng-config">' +
+        '<div class="keys-head"><p class="keys-title">搜索实例地址</p><span class="keys-hint">保存后用于后续搜索、连通性测试与后台抓取，无需重启</span></div>' +
+        '<div class="searxng-current"><span class="searxng-source">当前生效 · ' + esc(sxSource) + '</span><code>' + esc(sxValue) + '</code></div>' +
+        '<form class="searxng-form" autocomplete="off" novalidate>' +
+          '<label class="sr-only" for="searxng-instance-input">SearXNG 实例地址</label>' +
+          '<input class="key-input" id="searxng-instance-input" name="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://127.0.0.1:8080 或 https://search.example.com" value="' + esc(sxValue) + '">' +
+          '<button type="submit" class="btn btn-primary btn-small">保存地址</button>' +
+          '<button type="button" class="btn btn-outline btn-small" data-action="reset-searxng"' + sxResetDisabled + '>恢复跟随环境变量</button>' +
+        '</form>' +
+        '<p class="searxng-note">无需 API Key。支持 http:// 或 https:// 基地址。WebUI 保存的地址优先于 <code>SEARXNG_INSTANCE</code>；取消保存后重新跟随环境变量，环境变量未设置时使用默认地址。</p>' +
+      '</div>';
     }
     var testing = !!App.testing[p.name];
-    inner += '<div class="provider-footer"><span class="footer-hint">测试会真实调用一次搜索 API（query: OpenAI），结果会更新该密钥的健康状态。</span><button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '"' + (testing ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试连通性') + '</button></div>';
+    var footerHint = p.supports_keys ? '测试会真实调用一次搜索 API（query: OpenAI），结果会更新该密钥的健康状态。' : '测试会真实调用一次 SearXNG（query: OpenAI），不消耗第三方 API 配额。';
+    inner += '<div class="provider-footer"><span class="footer-hint">' + footerHint + '</span><button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '"' + (testing ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试连通性') + '</button></div>';
     inner += renderTestPanel(p.name, '');
     return '<div class="provider-body">' + inner + '</div>';
   }
@@ -775,12 +797,7 @@ a{color:inherit}
     if (p.free) chips.push('<span class="chip chip-free">★ 免费来源</span>');
     if (!p.enabled) chips.push('<span class="chip chip-disabled">已停用</span>');
     if (!p.available) chips.push('<span class="chip chip-nokey">缺少 API Key</span>');
-    var meta = '';
-    if (p.supports_keys) {
-      meta = '<span>接口：<code>' + esc(p.endpoint) + '</code></span>';
-    } else {
-      meta = '<span>接口：由环境变量 <code>SEARXNG_INSTANCE</code> 指定</span>';
-    }
+    var meta = '<span>接口：<code>' + esc(p.endpoint) + '</code></span>';
     if (p.docs_url) {
       meta += '<a class="docs-link" href="' + esc(p.docs_url) + '" target="_blank" rel="noopener noreferrer">官方文档 ↗</a>';
     }
@@ -807,7 +824,7 @@ a{color:inherit}
           '</div>' +
         '</div>' +
       '</div>' +
-      renderProviderBody(p) +
+      renderProviderBody(p, data) +
     '</article>';
   }
 
@@ -979,6 +996,23 @@ a{color:inherit}
     }
   }
 
+  async function saveSearxng(form) {
+    if (!App.data || App.busy) return;
+    var input = form.querySelector('input[name="url"]');
+    var value = input ? input.value.trim() : '';
+    if (!value) {
+      showToast('请输入 SearXNG 实例地址', 'error');
+      if (input) input.focus();
+      return;
+    }
+    await mutate('/api/searxng-instance', { url: value }, { toast: 'SearXNG 实例地址已保存' });
+  }
+
+  async function resetSearxng() {
+    if (!App.data || App.busy) return;
+    await mutate('/api/searxng-instance', { url: null }, { toast: '已恢复跟随环境变量，未设置时使用默认地址' });
+  }
+
   async function addKey(name) {
     if (!App.data || App.busy) return;
     var raw = String(App.drafts[name] || '').trim();
@@ -1016,6 +1050,10 @@ a{color:inherit}
     if (!btn || btn.disabled || !App.data) return;
     var action = btn.dataset.action;
     var name = btn.dataset.provider || '';
+    if (action === 'reset-searxng') {
+      resetSearxng();
+      return;
+    }
     if (!name) return;
     if (action === 'move-up' || action === 'move-down') {
       if (App.busy) return;
@@ -1064,6 +1102,12 @@ a{color:inherit}
   });
 
   providerList.addEventListener('submit', function (ev) {
+    var searxngForm = ev.target.closest('form.searxng-form');
+    if (searxngForm) {
+      ev.preventDefault();
+      saveSearxng(searxngForm);
+      return;
+    }
     var form = ev.target.closest('form.add-key-form');
     if (!form) return;
     ev.preventDefault();

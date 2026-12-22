@@ -1,17 +1,19 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
 from smart3w_mcp_tools._server import srv
+from smart3w_provider_config import effective_searxng_instance
 
 
 def _check_search_health() -> dict[str, object]:
     """真实搜索一次，汇总实例可用性与引擎降级原因（不因引擎 CAPTCHA 让 doctor 失败）。"""
+    instance = effective_searxng_instance()
     try:
-        data = srv.search_web("smart3w", count=3, instance=srv.SEARXNG_INSTANCE)
+        data = srv.search_web("smart3w", count=3, instance=instance)
     except Exception as exc:  # pragma: no cover - 诊断信息不应导致工具失败
         return {"status": "error", "success": False, "error": str(exc)}
     summary: dict[str, object] = {
         "status": "ok" if data.get("success") else "error",
         "success": bool(data.get("success")),
-        "instance": data.get("instance") or srv.SEARXNG_INSTANCE,
+        "instance": data.get("instance") or instance,
         "result_count": data.get("result_count", 0),
     }
     unresponsive = data.get("unresponsive_engines")
