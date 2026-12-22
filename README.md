@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.16.1-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.16.2-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -140,7 +140,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.16.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.16.2 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -799,6 +799,11 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.16.2
+
+- **部署（Compose 精简）**：仓库自带 `docker-compose.yml` 不再显式透传 `SMART3W_PROVIDER_CONFIG_FILE`，直接使用镜像内置默认值 `/data/jobs/provider_config.json`。Compose 只需保留 `./smart3w_data:/data/jobs` 挂载；需要自定义路径的用户仍可自行添加该环境变量。新增回归测试防止示例 Compose 再次引入冗余透传。
+- **验证**：全量 596 例通过、1 例环境跳过，`ruff check .` 与 `mypy`（29 个源文件）通过。仅调整 Compose 示例与文档/版本，不改变搜索、WebUI 或镜像默认路径逻辑。
 
 ### 2.16.1
 

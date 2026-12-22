@@ -56,3 +56,9 @@ def test_compose_override_remains_available(tmp_path, monkeypatch):
     custom = tmp_path / "provider_config.json"
     monkeypatch.setenv("SMART3W_PROVIDER_CONFIG_FILE", str(custom))
     assert cfg.provider_config_path() == custom
+
+
+def test_compose_relies_on_image_default_config_path():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "SMART3W_PROVIDER_CONFIG_FILE:" not in compose
+    assert "- ./smart3w_data:/data/jobs" in compose
