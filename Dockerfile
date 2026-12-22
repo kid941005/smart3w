@@ -91,9 +91,11 @@ ENV SMART3W_HOST=127.0.0.1
 ENV SMART3W_PORT=50826
 ENV SMART3W_TIMEOUT=30
 ENV SMART3W_RS_BIN=/usr/local/bin/smart3w-rs
+# WebUI 保存的配置默认落到持久化目录；Compose 无需再显式传路径。
 ENV SMART3W_BUILD_COMMIT=${SMART3W_BUILD_COMMIT} \
     SMART3W_BUILD_TIME=${SMART3W_BUILD_TIME} \
-    HOME=/home/smart3w
+    HOME=/home/smart3w \
+    SMART3W_PROVIDER_CONFIG_FILE=/data/jobs/provider_config.json
 
 EXPOSE 50826
 

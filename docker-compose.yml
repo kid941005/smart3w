@@ -53,7 +53,8 @@ services:
       # 冷却状态默认写入已挂载的 /data/jobs（uid 10001 可写），跨容器重启复用。
       SMART3W_PROVIDER_HEALTH_FILE: ${SMART3W_PROVIDER_HEALTH_FILE:-/data/jobs/provider_health.json}
       SMART3W_PROVIDER_COOLDOWN_MAX: ${SMART3W_PROVIDER_COOLDOWN_MAX:-86400}
-      # WebUI 持久化配置（包含 WebUI 保存的明文 API Key）；仅挂载目录可读写，切勿提交或分享
+      # WebUI 持久化配置（包含 WebUI 保存的明文 API Key）；镜像已默认 /data/jobs/provider_config.json，
+      # 挂载 /data/jobs 即可持久化；此处透传只是保留通过环境变量自定义路径的能力。切勿提交或分享该文件
       SMART3W_PROVIDER_CONFIG_FILE: ${SMART3W_PROVIDER_CONFIG_FILE:-/data/jobs/provider_config.json}
       # /ui 控制台：登录会话绝对有效期（秒）、内存会话上限、每 IP 每分钟登录尝试上限
       SMART3W_UI_SESSION_TTL: ${SMART3W_UI_SESSION_TTL:-43200}

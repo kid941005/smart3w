@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.16.0-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.16.1-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -140,7 +140,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.16.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.16.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -223,7 +223,7 @@ HTTP 模式（`streamable-http`）内置可选的浏览器控制台，地址 `ht
   - `auto` 按查询特征选择，不保证免费优先，也不报告 `fallback_used`。
 - **密钥管理**：环境变量中的 API key 只读并排在前面；通过页面保存的 key 按 provider 追加到其后并自动去重，不替换环境变量配置。页面只返回掩码指纹，不回显明文；页面只能移除自己保存的 key，不能删除环境变量中的 key。修改启停、顺序、免费清单、策略或增删 key 后，下一次 MCP 搜索即读取新配置并隔离旧路由的缓存，无需重启。
 - **连通性测试**：卡片上的“测试连通性”或单把密钥的“测试此密钥”会真实发起一次小规模查询（`query="OpenAI"`、`count=3`、不取正文），可能消耗免费额度或付费额度，并受上游健康冷却/重试规则影响。测试绕过已有冷却直接针对所选密钥（未指定时优先未冷却的 key）发起一次调用，成功/失败会记入该密钥的健康状态，但不会自动轮换到其他 key。结果返回时延、结果数和脱敏错误类别；缺少 key、配额不足、鉴权失败等都会直接显示。
-- **持久化与保护**：配置保存到 `SMART3W_PROVIDER_CONFIG_FILE`；未显式设置时，若设置了 `SMART3W_JOB_STATE` 则为同目录的 `provider_config.json`，否则为 `SMART3W_HOME`（默认 `~/.smart3w`）下的 `provider_config.json`。写入采用校验后的原子替换；POSIX 下文件权限为 `0600`。文件包含 WebUI 保存的**明文 API key**，请按密钥保护、备份，切勿提交到 Git 或发给他人。配置写入只在当前进程内加锁，按默认单进程（单 worker）运行；多 worker 或跨进程共享配置不受支持。
+- **持久化与保护**：Docker 镜像默认将配置保存到 `/data/jobs/provider_config.json`；容器挂载 `./smart3w_data:/data/jobs` 后即持久化，**Compose 不需要再显式设置路径变量**。其他运行方式或需覆盖路径时：`SMART3W_PROVIDER_CONFIG_FILE` 优先，否则若设置了 `SMART3W_JOB_STATE` 则为同目录的 `provider_config.json`，否则为 `SMART3W_HOME`（默认 `~/.smart3w`）下的 `provider_config.json`。写入采用校验后的原子替换；POSIX 下文件权限为 `0600`。文件包含 WebUI 保存的**明文 API key**，请按密钥保护、备份，切勿提交到 Git 或发给他人。配置写入只在当前进程内加锁，按默认单进程（单 worker）运行；多 worker 或跨进程共享配置不受支持。
 
 ---
 
@@ -458,7 +458,7 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | `SMART3W_YUANBAO_API_KEYS` | 空 | 元宝搜索多个 key（逗号/分号/换行分隔，优先于单 key；也接受 `YUANBAO_API_KEYS` / `YUANBAO_SEARCH_API_KEYS` / `TENCENT_YUANBAO_API_KEYS`） |
 | `SMART3W_PROVIDER_HEALTH_FILE` | 空（仅内存） | 外部 provider 冷却与 key 健康状态的持久化 JSON 文件；只保存 key 指纹与时间，不保存明文 key。容器部署建议指向已挂载的可写目录，如 `/data/jobs/provider_health.json` |
 | `SMART3W_PROVIDER_COOLDOWN_MAX` | `86400` | 单次故障冷却秒数上限（包括上游 `Retry-After`），最大 7 天；无效或非正值回退默认 |
-| `SMART3W_PROVIDER_CONFIG_FILE` | 见说明 | WebUI 持久化 JSON 路径：显式设置优先，否则在 `SMART3W_JOB_STATE` 同目录，否则在 `SMART3W_HOME`（默认 `~/.smart3w`）下保存为 `provider_config.json`。文件含 WebUI 保存的明文 API key（POSIX 权限 `0600`），只用于当前单进程/单 worker，请保护并勿提交 Git |
+| `SMART3W_PROVIDER_CONFIG_FILE` | Docker 镜像：`/data/jobs/provider_config.json`；其他运行方式见说明 | WebUI 持久化 JSON 路径。Docker 镜像已内置默认值，只要挂载 `/data/jobs` 即可持久化，Compose 无需重复设置；其他运行方式未显式设置时，在 `SMART3W_JOB_STATE` 同目录，否则在 `SMART3W_HOME`（默认 `~/.smart3w`）下保存为 `provider_config.json`。显式环境变量始终优先。文件含 WebUI 保存的明文 API key（POSIX 权限 `0600`），只用于当前单进程/单 worker，请保护并勿提交 Git |
 | `SMART3W_UI_SESSION_TTL` | `43200` | WebUI 登录会话绝对有效期（秒），范围 60-604800；会话仅存于内存，重启失效 |
 | `SMART3W_UI_MAX_SESSIONS` | `128` | WebUI 内存会话上限，范围 1-4096；满额时淘汰最早到期的会话 |
 | `SMART3W_UI_LOGIN_RATE_LIMIT` | `10` | 每个客户端 IP 每分钟登录尝试上限，范围 1-1000；与 MCP 业务限流分开计算 |
@@ -537,6 +537,8 @@ services:
 ```
 
 首次部署前建议先创建目录：`mkdir -p smart3w_profiles smart3w_data`。
+
+Docker 镜像默认将 WebUI 配置保存到 `/data/jobs/provider_config.json`。使用上面的数据卷挂载后配置会自动持久化，无需在 Compose 中设置 `SMART3W_PROVIDER_CONFIG_FILE`；只有需要把配置放到其他路径时才显式设置该变量。容器 UID `10001` 必须能写入宿主机的 `./smart3w_data`，否则 WebUI 保存会失败；浏览器 profile 仍在 `/data/profiles` 中单独持久化。
 
 容器以非 root 用户运行（镜像内 uid/gid 默认 `10001:10001`），宿主机挂载目录需可写：
 
@@ -797,6 +799,11 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.16.1
+
+- **部署（WebUI 配置默认路径）**：Docker 镜像默认设置 `SMART3W_PROVIDER_CONFIG_FILE=/data/jobs/provider_config.json`，WebUI 保存的策略、排序与 API Key 会直接写入已挂载的 `/data/jobs` 数据卷；Compose 不再需要显式传入该路径变量。显式环境变量仍可覆盖默认路径，镜像内 `/data/jobs` 已创建并由运行用户 `smart3w`（UID 10001）拥有。非 Docker 运行方式沿用原有默认路径；仅更新镜像默认值，不改变已保存配置的格式、搜索策略或密钥行为。新增镜像默认值与显式覆盖回归测试，README / SKILL.md 同步。
+- **验证**：全量 595 例通过、1 例环境跳过，`ruff check .` 与 `mypy`（29 个源文件）通过。未改动搜索与 WebUI 请求逻辑。
 
 ### 2.16.0
 
