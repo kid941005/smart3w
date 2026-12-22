@@ -364,6 +364,45 @@ a{color:inherit}
 .result-title{font-weight:700}
 .result-meta{margin-top:1px;font-size:11px;opacity:.8;overflow-wrap:anywhere}
 .result-message{margin-top:3px;font-size:11.5px;opacity:.9;overflow-wrap:anywhere}
+.runtime-section,.usage-section{margin-top:30px}
+.runtime-panel,.usage-panel{padding:20px 22px;border:1px solid rgba(190,184,171,.75);border-radius:18px;background:rgba(255,253,248,.88);box-shadow:0 14px 36px -28px rgba(35,43,36,.4)}
+.runtime-intro{margin:0 0 14px;font-size:12.5px;line-height:1.75;color:var(--muted)}
+.runtime-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:15px 16px}
+.runtime-group{min-width:0}
+.runtime-group-title{margin:0 0 9px;font-size:12px;font-weight:800;letter-spacing:.08em;color:#38604c;text-transform:uppercase}
+.runtime-fields{display:flex;flex-direction:column;gap:9px}
+.runtime-field{padding:10px 11px;border:1px solid var(--line);border-radius:12px;background:#fffdf8}
+.runtime-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.runtime-field label{font-size:12.4px;font-weight:700;color:#25342d}
+.runtime-source{flex:0 0 auto;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:700;background:var(--surface-2);color:#766f62}
+.runtime-source.is-webui{background:#e2f4e9;color:#1f6b46}
+.runtime-input-row{display:flex;align-items:center;gap:7px}
+.runtime-input{width:100%;min-width:0;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:#fff;font-family:var(--font-mono);font-size:12.4px;color:#2c3732;outline:none}
+.runtime-input:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(45,113,84,.12)}
+.runtime-unit{flex:0 0 auto;font-size:11.4px;color:#807b70}
+.runtime-desc{margin:6px 0 0;font-size:11.2px;line-height:1.6;color:#7c776c}
+.runtime-meta{margin-top:4px;font-size:10.7px;color:#969083}
+.runtime-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:9px;margin-top:15px;padding-top:13px;border-top:1px solid var(--line)}
+.runtime-status{margin-right:auto;font-size:11.5px;line-height:1.6;color:#7a756a}
+.runtime-status.has-override{color:#1f6b46;font-weight:700}
+.usage-intro{margin:0 0 13px;font-size:12.5px;line-height:1.75;color:var(--muted)}
+.usage-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.usage-toolbar-note{font-size:11.3px;line-height:1.6;color:#847f74}
+.usage-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:11px}
+.usage-card{padding:12px 13px;border:1px solid var(--line);border-radius:12px;background:#fffdf8;min-width:0}
+.usage-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.usage-card-title{font-size:12.5px;font-weight:800;color:#27362f}
+.usage-state{flex:0 0 auto;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700;background:var(--surface-2);color:#716b5e}
+.usage-state.ok{background:#e2f4e9;color:#1f6b46}
+.usage-state.unsupported,.usage-state.missing_key{background:#f3efe2;color:#776a44}
+.usage-state.error{background:#fbe8e4;color:#8a342a}
+.usage-summary{margin:0;font-size:12px;line-height:1.65;color:#3a4841;overflow-wrap:anywhere}
+.usage-detail{margin:4px 0 0;font-size:11.2px;line-height:1.6;color:#807b70;overflow-wrap:anywhere}
+.usage-note{margin:7px 0 0;font-size:11px;line-height:1.6;color:#8a8579}
+.usage-links{margin-top:7px;font-size:11px}
+.usage-keys{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:11px;line-height:1.65;color:#68645a;overflow-wrap:anywhere}
+.usage-query-btn{min-width:150px}
+@media (max-width:700px){.runtime-panel,.usage-panel{padding:16px}.runtime-actions{align-items:stretch}.runtime-actions .btn{width:100%}.runtime-status{width:100%}}
 .page-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;margin-top:28px;padding-top:16px;border-top:1px solid rgba(199,192,178,.6);font-size:11px;line-height:1.7;color:#8a867b}
 /* Toasts */
 .toast-region{position:fixed;right:22px;bottom:22px;z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(360px,calc(100vw - 32px));pointer-events:none}
@@ -510,6 +549,42 @@ a{color:inherit}
       </div>
       <div id="provider-list" class="provider-list" aria-live="off"></div>
     </section>
+    <section class="runtime-section" aria-labelledby="runtime-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow dark">RUNTIME DEFAULTS</p>
+          <h2 id="runtime-title">运行期设置</h2>
+          <p class="section-sub">调整搜索条数、递归深度、超时与结果缓存的默认值；保存后立即用于后续 MCP 调用，无需重启。调用方显式传入的参数仍优先。</p>
+        </div>
+        <span id="runtime-chip" class="chip chip-order">—</span>
+      </div>
+      <form id="runtime-form" class="runtime-panel" autocomplete="off" novalidate>
+        <p class="runtime-intro">这里只设置“省略参数时”的默认值及运行预算。改变 TTL 或容量会清空内存缓存，使新策略立即生效；环境变量与内置默认值仍作为底层回退。</p>
+        <div id="runtime-fields" class="runtime-grid"></div>
+        <div class="runtime-actions">
+          <span id="runtime-status" class="runtime-status" role="status"></span>
+          <button id="runtime-reset-btn" type="button" class="btn btn-outline btn-small">清除全部 WebUI 覆盖</button>
+          <button id="runtime-save-btn" type="submit" class="btn btn-primary btn-small">保存运行期设置</button>
+        </div>
+      </form>
+    </section>
+    <section class="usage-section" aria-labelledby="usage-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow dark">API USAGE &amp; QUOTA</p>
+          <h2 id="usage-title">搜索 API 额度与用量</h2>
+          <p class="section-sub">按需只读查询官方用量/余额接口，不会发起搜索、不消耗搜索额度。能查到的真实数据才展示；需要控制台或额外管理员权限的来源会明确标注，不会用本地计数冒充官方剩余额度。</p>
+        </div>
+      </div>
+      <div class="usage-panel">
+        <p class="usage-intro">余额与套餐上限以服务商实时返回为准；每个搜索方式逐密钥查询，密钥仅以掩码与来源展示。</p>
+        <div class="usage-toolbar">
+          <span id="usage-status" class="usage-toolbar-note" role="status">尚未查询。额度接口只读，可能需要数秒。</span>
+          <button id="usage-query-btn" type="button" class="btn btn-outline btn-small usage-query-btn">查询所有可用额度</button>
+        </div>
+        <div id="usage-list" class="usage-list"></div>
+      </div>
+    </section>
     <footer class="page-foot">
       <span>Smart3W <span id="foot-version"></span> · 配置保存后即时生效</span>
       <span>API 密钥仅保存在服务端 · 界面只显示掩码与指纹</span>
@@ -522,7 +597,7 @@ a{color:inherit}
   'use strict';
 
   var BASE = window.location.pathname.replace(/\/+$/, '') || '/ui';
-  var App = { data: null, busy: false, testing: {}, results: {}, drafts: {}, dragName: null };
+  var App = { data: null, busy: false, testing: {}, results: {}, drafts: {}, runtimeDrafts: {}, usage: null, usageLoading: false, usageRequest: 0, dragName: null };
 
   var bootView = document.getElementById('boot-view');
   var bootSpinner = bootView.querySelector('.spinner');
@@ -540,6 +615,14 @@ a{color:inherit}
   var refreshBtn = document.getElementById('refresh-btn');
   var logoutBtn = document.getElementById('logout-btn');
   var toastRegion = document.getElementById('toast-region');
+  var runtimeForm = document.getElementById('runtime-form');
+  var runtimeFields = document.getElementById('runtime-fields');
+  var runtimeStatus = document.getElementById('runtime-status');
+  var runtimeChip = document.getElementById('runtime-chip');
+  var runtimeResetBtn = document.getElementById('runtime-reset-btn');
+  var usageList = document.getElementById('usage-list');
+  var usageQueryBtn = document.getElementById('usage-query-btn');
+  var usageStatus = document.getElementById('usage-status');
 
   var ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -617,6 +700,7 @@ a{color:inherit}
   }
 
   function showLogin(message) {
+    clearUsage();
     bootView.hidden = true;
     appView.hidden = true;
     loginView.hidden = false;
@@ -828,6 +912,208 @@ a{color:inherit}
     '</article>';
   }
 
+  function clearUsage() {
+    // 配置、密钥或登录身份变化后，旧的额度结果立即失效；同时作废仍在途的旧查询。
+    App.usageRequest += 1;
+    App.usage = null;
+    App.usageLoading = false;
+    if (usageList) usageList.innerHTML = "";
+    if (usageStatus) usageStatus.textContent = "尚未查询。额度接口只读，可能需要数秒。";
+    if (usageQueryBtn) {
+      usageQueryBtn.disabled = false;
+      usageQueryBtn.textContent = "查询所有可用额度";
+    }
+  }
+
+  function usageStatusLabel(status) {
+    return {
+      ok: "已查询",
+      partial: "部分可查",
+      error: "查询失败",
+      missing_key: "未配置密钥",
+      unsupported: "无实时额度接口"
+    }[status] || String(status || "未知状态");
+  }
+
+  function safeHttpUrl(value) {
+    return (typeof value === "string" && /^https?:\/\//i.test(value.trim())) ? value.trim() : "";
+  }
+
+  function renderUsage(usage) {
+    if (!usage) {
+      usageList.innerHTML = "";
+      usageStatus.textContent = "尚未查询。额度接口只读，可能需要数秒。";
+      return;
+    }
+    var providers = Array.isArray(usage.providers) ? usage.providers : [];
+    if (!providers.length) {
+      usageList.innerHTML = '<p class="usage-intro">本次查询没有返回任何来源结果。</p>';
+      usageStatus.textContent = "未返回来源结果";
+      return;
+    }
+    usageList.innerHTML = providers.map(function (item) {
+      var status = String(item.status || "error");
+      var statusClass = safeClass(status);
+      var html = '<article class="usage-card" data-provider="' + esc(item.provider || "") + '">' +
+        '<div class="usage-card-head"><div class="usage-card-title">' + esc(item.label || item.provider || "") + '</div>' +
+        '<span class="usage-state ' + statusClass + '">' + esc(usageStatusLabel(status)) + '</span></div>' +
+        '<p class="usage-summary">' + esc(item.summary || "暂无结果") + '</p>';
+      if (item.quota_note) html += '<p class="usage-note">额度说明：' + esc(item.quota_note) + '</p>';
+      if (item.note) html += '<p class="usage-note">' + esc(item.note) + '</p>';
+      var links = [];
+      var docsUrl = safeHttpUrl(item.docs_url);
+      var consoleUrl = safeHttpUrl(item.console_url);
+      if (docsUrl) links.push('<a class="docs-link" href="' + esc(docsUrl) + '" target="_blank" rel="noopener noreferrer">官方文档 ↗</a>');
+      if (consoleUrl) links.push('<a class="docs-link" href="' + esc(consoleUrl) + '" target="_blank" rel="noopener noreferrer">服务商控制台 ↗</a>');
+      if (links.length) html += '<div class="usage-links">' + links.join(' · ') + '</div>';
+      var keys = Array.isArray(item.keys) ? item.keys : [];
+      if (keys.length) {
+        html += '<div class="usage-keys">' + keys.map(function (key) {
+          var bits = [key.source_label || key.source || "密钥", key.masked || "", usageStatusLabel(key.status), key.summary || ""];
+          return '<div>' + esc(bits.filter(function (part) { return !!part; }).join(" · ")) + '</div>';
+        }).join("") + '</div>';
+      }
+      return html + '</article>';
+    }).join("");
+    var counts = usage.counts || {};
+    var summaryParts = ["已查询 " + providers.length + " 个来源"];
+    if (usage.checked_at) summaryParts.push(String(usage.checked_at));
+    if (counts.ok != null) summaryParts.push("成功 " + counts.ok);
+    if (counts.partial) summaryParts.push("部分 " + counts.partial);
+    if (counts.error) summaryParts.push("失败 " + counts.error);
+    if (counts.missing_key) summaryParts.push("缺少密钥 " + counts.missing_key);
+    if (counts.unsupported) summaryParts.push("无实时接口 " + counts.unsupported);
+    usageStatus.textContent = summaryParts.join(" · ");
+  }
+
+  async function queryUsage() {
+    if (!App.data || App.usageLoading) return;
+    App.usageLoading = true;
+    var requestId = ++App.usageRequest;
+    usageQueryBtn.disabled = true;
+    usageQueryBtn.textContent = "查询中…";
+    usageStatus.textContent = "正在只读查询各来源的官方额度接口…";
+    try {
+      var res = await api("/api/provider-usage/query", { method: "POST", body: {} });
+      if (requestId !== App.usageRequest) return;
+      App.usage = res.usage;
+      renderUsage(App.usage);
+    } catch (error) {
+      if (requestId !== App.usageRequest) return;
+      var redirected = handleError(error);
+      if (!redirected) {
+        usageStatus.textContent = "查询失败：" + (error.message || "请稍后重试");
+        if (usageList && !usageList.innerHTML) usageList.innerHTML = '<p class="usage-intro">暂时无法取得额度结果，请稍后重试。</p>';
+      }
+    } finally {
+      if (requestId === App.usageRequest) {
+        App.usageLoading = false;
+        usageQueryBtn.disabled = false;
+        usageQueryBtn.textContent = "查询所有可用额度";
+      }
+    }
+  }
+
+  function renderRuntime(data) {
+    var fields = (data.runtime && data.runtime.fields) || [];
+    var groups = [];
+    var byGroup = {};
+    fields.forEach(function (f) {
+      if (!Object.prototype.hasOwnProperty.call(byGroup, f.group)) { byGroup[f.group] = []; groups.push(f.group); }
+      byGroup[f.group].push(f);
+    });
+    var overrides = fields.filter(function (f) { return f.override !== null && f.override !== undefined; }).length;
+    if (!fields.length) {
+      runtimeFields.innerHTML = '<p class="runtime-intro">暂无可用运行期设置。</p>';
+      runtimeChip.textContent = "使用环境变量/内置默认";
+      runtimeStatus.textContent = "暂无可用运行期设置";
+      runtimeResetBtn.disabled = true;
+      return;
+    }
+    runtimeFields.innerHTML = groups.map(function (group) {
+      var cards = byGroup[group].map(function (f) {
+        var hasDraft = Object.prototype.hasOwnProperty.call(App.runtimeDrafts, f.key);
+        var display = hasDraft ? App.runtimeDrafts[f.key] : String(f.value);
+        var inherited = (f.override === null || f.override === undefined) && f.source === "webui";
+        var source = inherited ? "继承 WebUI 抓取 TTL" : (f.source === "webui" ? "WebUI 覆盖" : (f.source === "env" ? "跟随环境变量" : "内置默认"));
+        var cls = f.source === "webui" ? " is-webui" : "";
+        var id = "runtime-" + safeClass(f.key);
+        return '<div class="runtime-field"><div class="runtime-field-head"><label for="' + id + '">' + esc(f.label) + '</label><span class="runtime-source' + cls + '">' + esc(source) + '</span></div>' +
+          '<div class="runtime-input-row"><input class="runtime-input" id="' + id + '" type="number" inputmode="numeric" step="1" min="' + esc(String(f.min)) + '" max="' + esc(String(f.max)) + '" value="' + esc(display) + '" data-runtime-key="' + esc(f.key) + '" aria-describedby="runtime-desc-' + safeClass(f.key) + '"><span class="runtime-unit">' + esc(f.unit) + '</span></div>' +
+          '<p class="runtime-desc" id="runtime-desc-' + safeClass(f.key) + '">' + esc(f.description) + '</p>' +
+          '<div class="runtime-meta">范围 ' + esc(String(f.min)) + '–' + esc(String(f.max)) + ' ' + esc(f.unit) + ' · 当前生效值 ' + esc(String(f.value)) + '</div></div>';
+      }).join("");
+      return '<div class="runtime-group"><h3 class="runtime-group-title">' + esc(group) + '</h3><div class="runtime-fields">' + cards + '</div></div>';
+    }).join("");
+    runtimeChip.textContent = overrides ? ("WebUI 覆盖 " + overrides + " 项") : "全部使用环境变量/内置默认";
+    runtimeStatus.textContent = overrides ? ("已保存 " + overrides + " 项覆盖；其余字段跟随环境变量或默认值。") : "当前无 WebUI 覆盖，全部跟随环境变量/内置默认。";
+    runtimeStatus.classList.toggle("has-override", !!overrides);
+    runtimeResetBtn.disabled = !overrides || !!App.busy;
+  }
+
+  async function saveRuntimeSettings(ev) {
+    if (ev) ev.preventDefault();
+    if (!App.data || App.busy) return;
+    var fields = (App.data.runtime && App.data.runtime.fields) || [];
+    var byKey = {};
+    fields.forEach(function (f) { byKey[f.key] = f; });
+    var inputs = Array.prototype.slice.call(runtimeFields.querySelectorAll("input[data-runtime-key]"));
+    var updates = {};
+    var invalid = "";
+    inputs.forEach(function (input) {
+      if (invalid) return;
+      var key = input.dataset.runtimeKey || "";
+      var spec = byKey[key];
+      if (!spec) return;
+      var raw = String(input.value).trim();
+      if (raw === "") { invalid = spec.label + " 不能为空"; return; }
+      if (!/^-?[0-9]+$/.test(raw)) { invalid = spec.label + " 必须是整数"; return; }
+      var num = Number(raw);
+      if (!Number.isSafeInteger(num) || num < spec.min || num > spec.max) {
+        invalid = spec.label + " 必须在 " + spec.min + "-" + spec.max + " " + spec.unit + " 之间";
+        return;
+      }
+      if (num !== spec.value) updates[key] = num;
+    });
+    if (invalid) { showToast(invalid, "error"); return; }
+    if (!Object.keys(updates).length) { showToast("没有修改需要保存"); return; }
+    App.busy = true;
+    try {
+      var res = await api("/api/runtime-settings", { method: "POST", body: { updates: updates } });
+      App.data = res.state;
+      App.runtimeDrafts = {};
+      App.busy = false;
+      render();
+      showToast("运行期设置已保存并立即生效");
+    } catch (error) {
+      App.busy = false;
+      handleError(error);
+      if (App.data) render();
+    }
+  }
+
+  async function resetRuntimeSettings() {
+    if (!App.data || App.busy) return;
+    var fields = (App.data.runtime && App.data.runtime.fields) || [];
+    var updates = {};
+    fields.forEach(function (f) { if (f.override !== null && f.override !== undefined) updates[f.key] = null; });
+    if (!Object.keys(updates).length) { showToast("当前没有 WebUI 覆盖需要清除"); return; }
+    if (!window.confirm("确认清除全部 WebUI 运行期覆盖，恢复跟随环境变量与内置默认值？")) return;
+    App.busy = true;
+    try {
+      var res = await api("/api/runtime-settings", { method: "POST", body: { updates: updates } });
+      App.data = res.state;
+      App.runtimeDrafts = {};
+      App.busy = false;
+      render();
+      showToast("已清除 WebUI 覆盖并立即生效");
+    } catch (error) {
+      App.busy = false;
+      handleError(error);
+      if (App.data) render();
+    }
+  }
+
   function render() {
     var data = App.data;
     if (!data) return;
@@ -851,6 +1137,7 @@ a{color:inherit}
     document.getElementById('stat-keys').textContent = String(keyCount);
     document.getElementById('order-chip').textContent = data.order_source === 'webui' ? '调用顺序：已在 WebUI 自定义' : '调用顺序：默认顺序';
     renderStrategy(data);
+    renderRuntime(data);
     providerList.innerHTML = providers.map(function (p, index) { return renderProvider(p, index, data); }).join('');
     bindDrag();
   }
@@ -929,6 +1216,7 @@ a{color:inherit}
       var res = await api(path, { method: opts.method || 'POST', body: body });
       App.busy = false;
       App.data = res.state;
+      clearUsage();
       if (opts.clearDraft) delete App.drafts[opts.clearDraft];
       if (opts.deleteResult) delete App.results[opts.deleteResult];
       render();
@@ -953,6 +1241,7 @@ a{color:inherit}
     try {
       var data = await api('/api/state');
       App.data = data;
+      clearUsage();
       render();
       if (notify) showToast('配置已刷新');
     } catch (error) {
@@ -1127,6 +1416,15 @@ a{color:inherit}
     });
   });
 
+  runtimeForm.addEventListener("submit", saveRuntimeSettings);
+  runtimeFields.addEventListener("input", function (ev) {
+    var input = ev.target.closest("input[data-runtime-key]");
+    if (!input) return;
+    App.runtimeDrafts[input.dataset.runtimeKey || ""] = input.value;
+  });
+  runtimeResetBtn.addEventListener("click", resetRuntimeSettings);
+  usageQueryBtn.addEventListener("click", queryUsage);
+
   refreshBtn.addEventListener('click', function () { refreshState(true); });
 
   logoutBtn.addEventListener('click', async function () {
@@ -1147,6 +1445,7 @@ a{color:inherit}
     App.results = {};
     App.testing = {};
     App.drafts = {};
+    clearUsage();
     logoutBtn.disabled = false;
     logoutBtn.textContent = '退出登录';
     showLogin();
@@ -1172,6 +1471,7 @@ a{color:inherit}
       App.results = {};
       App.testing = {};
       App.drafts = {};
+      clearUsage();
       await loadInitial(true);
     } catch (error) {
       loginToken.disabled = false;

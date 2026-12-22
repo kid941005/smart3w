@@ -3,12 +3,13 @@ import asyncio
 import time
 
 from smart3w_mcp_tools._server import srv
+from smart3w_runtime_settings import get_runtime_setting
 
 
 async def smart3w_interact(
     url: str,
     actions: list[dict[str, object]] | None = None,
-    timeout: int = 30,
+    timeout: int | None = None,
     wait_ms: int = 500,
     content_format: str = "markdown",
     max_content: int = 200000,
@@ -26,7 +27,7 @@ async def smart3w_interact(
         url: 起始 URL（http/https）
         actions: 动作数组；支持 goto/click/click_text/fill/press/select/check/
             uncheck/wait/wait_for_load/scroll，最多 50 个
-        timeout: 单步导航/动作超时秒数（1-120）
+        timeout: 单步导航/动作超时秒数（1-120；省略时使用 WebUI 默认单请求超时）
         wait_ms: 每个动作后的等待毫秒数（0-10000）
         content_format: 最终内容格式 markdown/html/text
         max_content: 返回内容最大字符数（0 表示不截断，最大 1000000）
@@ -40,7 +41,9 @@ async def smart3w_interact(
                content_total_length, content_truncated, actions, action_count,
                profile, duration_ms, cookies?, blocked_requests?}
     """
-    deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
+    deadline = srv.request_deadline(
+        get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
+    )
     if not isinstance(url, str):
         return {"success": False, "url": str(url), "error": "url 必须是字符串", "error_code": "INVALID_ARGUMENT"}
     url = url.strip()
@@ -48,6 +51,8 @@ async def smart3w_interact(
     url_error = await asyncio.to_thread(srv._validate_http_url, url)
     if url_error:
         return {"success": False, "url": url, "error": url_error, "error_code": "INVALID_ARGUMENT"}
+    if timeout is None:
+        timeout = get_runtime_setting("fetch_timeout", srv.DEFAULT_TIMEOUT)
     if not srv._is_int(timeout) or timeout < 1 or timeout > 120:
         return {"success": False, "url": url, "error": "timeout 必须是 1-120 的整数", "error_code": "INVALID_ARGUMENT"}
     if not srv._is_int(wait_ms) or wait_ms < 0 or wait_ms > 10000:

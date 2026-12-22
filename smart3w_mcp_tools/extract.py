@@ -4,6 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from smart3w_mcp_tools._server import srv
+from smart3w_runtime_settings import get_runtime_setting
 
 
 def smart3w_extract(
@@ -30,7 +31,7 @@ def smart3w_extract(
                           published_at?, published_at_source?}]}
     """
     if timeout is None:
-        timeout = srv.DEFAULT_TIMEOUT
+        timeout = get_runtime_setting("fetch_timeout", srv.DEFAULT_TIMEOUT)
     if isinstance(schema, str):
         try:
             schema = json.loads(schema)
@@ -81,7 +82,9 @@ def smart3w_extract(
             "error_code": "INVALID_ARGUMENT",
         }
 
-    deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
+    deadline = srv.request_deadline(
+        get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
+    )
     budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
     state = {"budget_exceeded": False}
 

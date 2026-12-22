@@ -5,6 +5,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from smart3w_mcp_tools._server import srv
+from smart3w_runtime_settings import get_runtime_setting
 
 
 def _payload_bytes(result: dict) -> int:
@@ -41,7 +42,9 @@ def _crawl_site(
     # 队列上限按 max_pages 放大但仍封顶，防止宽站/站群把 URL 与原始 HTML 无界堆积
     queue_limit = max(100, min(5000, max_pages * 10))
     truncated = False
-    deadline = time.monotonic() + srv.MAX_CRAWL_SECONDS
+    deadline = time.monotonic() + get_runtime_setting(
+        "max_crawl_seconds", srv.MAX_CRAWL_SECONDS
+    )
     deadline_exceeded = False
     budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
     budget_exceeded = False
@@ -178,8 +181,8 @@ def smart3w_crawl(
     concurrency: int = 3,
     respect_robots: bool = True,
     seed_url: str = "",
-    max_depth: int = 0,
-    max_pages: int = 20,
+    max_depth: int | None = None,
+    max_pages: int | None = None,
     same_domain: bool = True,
     path_include: str = "",
     path_exclude: str = "",
@@ -191,13 +194,13 @@ def smart3w_crawl(
         urls: 显式 URL 列表（1-100 个）；与 seed_url 二选一
         mode: Fetch strategy — smart/get/fetch/stealthy
         compress: Whether to extract readable content (True) or raw HTML (False)
-        timeout: Per-request timeout in seconds
+        timeout: Per-request timeout in seconds（省略时使用 WebUI 运行期设置）
         max_length: Maximum characters per result (0 = unlimited)
         concurrency: Parallel workers (1-8，仅显式列表模式)
         respect_robots: Whether to respect robots.txt (默认开启)
         seed_url: 递归抓取的种子 URL；提供时进入站点递归模式
-        max_depth: 递归深度（1-5；seed_url 模式下 0 视为 1）
-        max_pages: 递归抓取最多页面数（1-500）
+        max_depth: 递归深度（1-5；seed_url 模式下显式 0 视为 1；省略时使用 WebUI 运行期设置）
+        max_pages: 递归抓取最多页面数（1-500；省略时使用 WebUI 运行期设置）
         same_domain: 递归时是否只跟随同站（含子域名）链接
         path_include: 逗号分隔的路径包含模式，支持 * 通配符
         path_exclude: 逗号分隔的路径排除模式，支持 * 通配符
@@ -212,14 +215,20 @@ def smart3w_crawl(
               run_async=true 时返回 {success, job_id, status}。
     """
     if timeout is None:
-        timeout = srv.DEFAULT_TIMEOUT
+        timeout = get_runtime_setting("fetch_timeout", srv.DEFAULT_TIMEOUT)
+    recursive_requested = max_depth is not None and max_depth > 0
+    if max_depth is None:
+        max_depth = get_runtime_setting("crawl_max_depth", 1)
+    if max_pages is None:
+        max_pages = get_runtime_setting("crawl_max_pages", 20)
     url_list = list(urls) if isinstance(urls, (list, tuple)) else []
     seed = seed_url.strip() if isinstance(seed_url, str) else ""
     if not srv._is_int(max_depth) or max_depth < 0 or max_depth > 5:
         return {"success": False, "error": "max_depth 必须是 0-5 的整数", "error_code": "INVALID_ARGUMENT"}
     if not srv._is_int(max_pages) or max_pages < 1 or max_pages > 500:
         return {"success": False, "error": "max_pages 必须是 1-500 的整数", "error_code": "INVALID_ARGUMENT"}
-    if not seed and max_depth > 0:
+    # 省略 max_depth 时的运行期默认值只用于 seed_url 递归；显式 URL 列表仍按批量抓取处理。
+    if not seed and recursive_requested:
         if len(url_list) == 1:
             seed = url_list[0].strip() if isinstance(url_list[0], str) else ""
             url_list = []
@@ -362,7 +371,9 @@ def smart3w_crawl(
             "error_code": "INVALID_ARGUMENT",
         }
 
-    deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
+    deadline = srv.request_deadline(
+        get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
+    )
     budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
     state = {"budget_exceeded": False}
 

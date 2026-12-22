@@ -1,6 +1,6 @@
 """第三方搜索 provider 抽象。
 
-统一 SearXNG 之外的 DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝搜索接入。
+统一 SearXNG 之外的 DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝 / 豆包 / AnySearch 搜索接入。
 所有 endpoint 固定；API key 来自环境变量与 WebUI 保存的 provider 配置，provider 失败由核心层决定是否 fallback。
 """
 
@@ -47,6 +47,8 @@ BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 EXA_SEARCH_URL = "https://api.exa.ai/search"
 FIRECRAWL_SEARCH_URL = "https://api.firecrawl.dev/v2/search"
 YUANBAO_SEARCH_URL = "https://api.wsa.cloud.tencent.com/SearchPro"
+DOUBAO_SEARCH_URL = "https://open.feedcoopapi.com/search_api/web_search"
+ANYSEARCH_SEARCH_URL = "https://api.anysearch.com/v1/search"
 EXA_SNIPPET_TEXT_CHARS = 1_500
 MAX_PROVIDER_RESPONSE_BYTES = 4 * 1024 * 1024
 DEFAULT_PROVIDER_TIMEOUT = 20
@@ -56,6 +58,24 @@ MAX_RESULT_SUMMARY_CHARS = 2_000
 MAX_RESULT_CONTENT_CHARS = 20_000
 MAX_DEEPSEEK_QUERY_CHARS = 128
 DEEPSEEK_TIME_RANGE_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+MAX_DOUBAO_QUERY_CHARS = 100
+MAX_DOUBAO_RESULTS = 50
+MAX_DOUBAO_SITES = 20
+MAX_DOUBAO_BLOCK_HOSTS = 5
+DOUBAO_TIME_RANGES = {"day": "OneDay", "week": "OneWeek", "month": "OneMonth", "year": "OneYear"}
+DOUBAO_AUTH_ERROR_CODES = frozenset({10401, 10403, 10409})
+DOUBAO_QUOTA_ERROR_CODES = frozenset({10406, 10408, 10410, 10412})
+DOUBAO_RATE_LIMIT_ERROR_CODES = frozenset({700429})
+MAX_ANYSEARCH_RESULTS = 10
+ANYSEARCH_AUTH_ERROR_CODES = frozenset(
+    {"401", "403", "unauthorized", "forbidden", "invalid_api_key", "authentication_error"}
+)
+ANYSEARCH_QUOTA_ERROR_CODES = frozenset(
+    {"402", "quota_exceeded", "insufficient_quota", "insufficient_balance", "payment_required"}
+)
+ANYSEARCH_RATE_LIMIT_ERROR_CODES = frozenset(
+    {"429", "rate_limit", "rate_limit_exceeded", "too_many_requests"}
+)
 
 
 class ProviderError(RuntimeError):
@@ -72,6 +92,7 @@ class ProviderError(RuntimeError):
         provider_code: str = "",
         provider_message: str = "",
         category: str = "",
+        request_id: str = "",
     ):
         super().__init__(message)
         self.code = code
@@ -82,6 +103,7 @@ class ProviderError(RuntimeError):
         # provider 返回的错误说明只用于本地分类，不写入日志、状态文件或异常文本。
         self.provider_message = provider_message
         self.category = category
+        self.request_id = request_id
         self.health: dict[str, Any] | None = None
 
 
@@ -876,6 +898,264 @@ class YuanbaoProvider(SearchProvider):
         return rows
 
 
+def _doubao_error_number(error: dict[str, Any]) -> int:
+    """提取豆包错误码数字（优先 CodeN，其次数字形式的 Code）。"""
+    numeric = 0
+    raw = error.get("CodeN")
+    if not isinstance(raw, bool):
+        if isinstance(raw, int):
+            numeric = raw
+        elif isinstance(raw, str) and raw.strip().lstrip("-").isdigit():
+            numeric = int(raw.strip())
+    if not numeric:
+        raw_code = _text(error.get("Code"))
+        if raw_code.lstrip("-").isdigit():
+            numeric = int(raw_code)
+    return numeric
+
+
+def _raise_doubao_error(error: dict[str, Any]) -> None:
+    """HTTP 2xx 但响应内嵌错误时，按豆包错误码映射为可被健康分类识别的 ProviderError。"""
+    raw_code = _text(error.get("Code"))
+    raw_message = _text(error.get("Message")) or _text(error.get("message"))
+    numeric = _doubao_error_number(error)
+    provider_code = _clean_provider_code(numeric if numeric else raw_code)
+    if numeric in DOUBAO_AUTH_ERROR_CODES:
+        status, category, retryable = 403, "auth", False
+    elif numeric in DOUBAO_QUOTA_ERROR_CODES:
+        status, category, retryable = 402, "quota", False
+    elif numeric in DOUBAO_RATE_LIMIT_ERROR_CODES:
+        status, category, retryable = 429, "rate_limit", True
+    else:
+        status, category, retryable = 502, "server_error", True
+    raise ProviderError(
+        f"豆包搜索返回错误（{provider_code or 'unknown'}）",
+        code=f"HTTP_{status}",
+        retryable=retryable,
+        status=status,
+        provider_code=provider_code,
+        provider_message=raw_message[:300],
+        category=category,
+    )
+
+
+class DoubaoProvider(SearchProvider):
+    """火山引擎豆包联网搜索（web_search）。"""
+
+    name = "doubao"
+    key_envs = (
+        "SMART3W_DOUBAO_API_KEY",
+        "DOUBAO_API_KEY",
+        "DOUBAO_SEARCH_API_KEY",
+        "VOLCENGINE_SEARCH_API_KEY",
+        "VOLCENGINE_API_KEY",
+    )
+    multi_key_envs = (
+        "SMART3W_DOUBAO_API_KEYS",
+        "DOUBAO_API_KEYS",
+        "DOUBAO_SEARCH_API_KEYS",
+        "VOLCENGINE_SEARCH_API_KEYS",
+        "VOLCENGINE_API_KEYS",
+    )
+    base_url = DOUBAO_SEARCH_URL
+
+    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+        key = api_key or self.api_key()
+        if not key:
+            raise ProviderError("未配置豆包搜索 API key", code="MISSING_KEY", retryable=False)
+        search_query = _clip((parsed.cleaned or query or "").strip(), MAX_DOUBAO_QUERY_CHARS).strip()
+        if not search_query:
+            raise ProviderError("豆包搜索 query 不能为空", code="INVALID_QUERY", retryable=False)
+        limit = max(1, min(MAX_DOUBAO_RESULTS, count))
+        filters: dict[str, Any] = {"NeedUrl": True}
+        if parsed.sites:
+            filters["Sites"] = "|".join(parsed.sites[:MAX_DOUBAO_SITES])
+        if parsed.exclude_sites:
+            filters["BlockHosts"] = "|".join(parsed.exclude_sites[:MAX_DOUBAO_BLOCK_HOSTS])
+        if need_content:
+            filters["NeedContent"] = True
+        body: dict[str, Any] = {
+            "Query": search_query,
+            "SearchType": "web",
+            "Count": limit,
+            "Filter": filters,
+        }
+        # 豆包 TimeRange 支持 OneDay/OneWeek/OneMonth/OneYear 或 YYYY-MM-DD..YYYY-MM-DD。
+        if parsed.after and parsed.before:
+            body["TimeRange"] = (
+                f"{parsed.after.astimezone(timezone.utc):%Y-%m-%d}.."
+                f"{parsed.before.astimezone(timezone.utc):%Y-%m-%d}"
+            )
+        else:
+            mapped_range = DOUBAO_TIME_RANGES.get((time_range or "").strip().lower())
+            if mapped_range:
+                body["TimeRange"] = mapped_range
+        _, payload = _request_json(
+            "POST",
+            self.base_url,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json_body=body,
+            timeout=DEFAULT_PROVIDER_TIMEOUT,
+        )
+        if not isinstance(payload, dict):
+            raise ProviderError("豆包搜索返回无效响应", code="INVALID_RESPONSE", retryable=True)
+        metadata = payload.get("ResponseMetadata")
+        error = metadata.get("Error") if isinstance(metadata, dict) else None
+        if isinstance(error, dict) and error:
+            _raise_doubao_error(error)
+        result = payload.get("Result")
+        if result is None and isinstance(metadata, dict):
+            result = metadata.get("Result")
+        if not isinstance(result, dict):
+            raise ProviderError("豆包搜索返回无效响应", code="INVALID_RESPONSE", retryable=True)
+        raw_items = result.get("WebResults")
+        if raw_items is None:
+            raw_items = []
+        if not isinstance(raw_items, list):
+            raise ProviderError("豆包搜索返回无效响应", code="INVALID_RESPONSE", retryable=True)
+        rows: list[SearchResult] = []
+        for item in raw_items:
+            if len(rows) >= limit:
+                break
+            if not isinstance(item, dict):
+                continue
+            url = _text(item.get("Url"))
+            if not url:
+                continue
+            summary_text = _plain_text(item.get("Summary"))
+            snippet_text = _plain_text(item.get("Snippet"))
+            summary = summary_text or snippet_text
+            content = summary or _text(item.get("Content"))
+            published_raw = _text(item.get("PublishTime"))
+            if published_raw.startswith("1970-01-01"):
+                published_raw = ""
+            published_at, published_source = _published(published_raw, "doubao")
+            rows.append(
+                SearchResult(
+                    title=_text(item.get("Title")) or url,
+                    url=url,
+                    snippet=snippet_text or summary_text,
+                    summary=summary,
+                    content=content,
+                    provider=self.name,
+                    provider_rank=len(rows),
+                    published_at=published_at,
+                    published_at_source=published_source,
+                    site_name=_text(item.get("SiteName")) or _text(item.get("Site")),
+                )
+            )
+        return rows
+
+
+def _anysearch_safe_message(value: object, key: str = "") -> str:
+    """错误信息仅保留单行短文本，并抹掉可能被上游回显的 key / Bearer 凭据。"""
+    text = value if isinstance(value, str) else ""
+    if key:
+        text = text.replace(key, "***")
+    text = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1***", text)
+    return re.sub(r"\s+", " ", text).strip()[:300]
+
+
+def _raise_anysearch_error(payload: dict[str, Any], key: str = "") -> None:
+    raw_code = payload.get("code")
+    provider_code = _clean_provider_code(raw_code)
+    message = _anysearch_safe_message(payload.get("message"), key)
+    request_id = _clean_provider_code(payload.get("request_id") or "")
+    if provider_code in ANYSEARCH_AUTH_ERROR_CODES:
+        status, category, retryable = 403, "auth", False
+    elif provider_code in ANYSEARCH_QUOTA_ERROR_CODES:
+        status, category, retryable = 402, "quota", False
+    elif provider_code in ANYSEARCH_RATE_LIMIT_ERROR_CODES:
+        status, category, retryable = 429, "rate_limit", True
+    else:
+        status, category, retryable = 502, "server_error", True
+    detail = f"AnySearch 返回错误（{provider_code or 'unknown'}）"
+    if message:
+        detail += f": {message}"
+    if request_id:
+        detail += f" [request_id={request_id}]"
+    error = ProviderError(
+        detail,
+        code=f"HTTP_{status}",
+        retryable=retryable,
+        status=status,
+        provider_code=provider_code,
+        provider_message=message,
+        category=category,
+        request_id=request_id,
+    )
+    raise error
+
+
+class AnySearchProvider(SearchProvider):
+    """AnySearch 聚合搜索；当前接口只返回标题、链接与摘要，不包含正文。"""
+
+    name = "anysearch"
+    key_envs = (
+        "SMART3W_ANYSEARCH_API_KEY",
+        "ANYSEARCH_API_KEY",
+        "ANY_SEARCH_API_KEY",
+        "ANYSEARCH_SEARCH_API_KEY",
+    )
+    multi_key_envs = (
+        "SMART3W_ANYSEARCH_API_KEYS",
+        "ANYSEARCH_API_KEYS",
+        "ANY_SEARCH_API_KEYS",
+        "ANYSEARCH_SEARCH_API_KEYS",
+    )
+    base_url = ANYSEARCH_SEARCH_URL
+
+    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+        key = api_key or self.api_key()
+        if not key:
+            raise ProviderError("未配置 AnySearch API key", code="MISSING_KEY", retryable=False)
+        search_query = (parsed.cleaned or query or "").strip()
+        if not search_query:
+            raise ProviderError("AnySearch query 不能为空", code="INVALID_QUERY", retryable=False)
+        limit = max(1, min(MAX_ANYSEARCH_RESULTS, count))
+        # 官方接口仅承诺 query / max_results；language、time_range、站点过滤等参数不伪造。
+        body: dict[str, Any] = {"query": search_query, "max_results": limit}
+        _, payload = _request_json(
+            "POST",
+            self.base_url,
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json_body=body,
+            timeout=DEFAULT_PROVIDER_TIMEOUT,
+        )
+        if not isinstance(payload, dict):
+            raise ProviderError("AnySearch 返回无效响应", code="INVALID_RESPONSE", retryable=True)
+        if payload.get("code") not in (0, "0"):
+            _raise_anysearch_error(payload, key)
+        data = payload.get("data")
+        raw_items = data.get("results") if isinstance(data, dict) else None
+        if raw_items is None:
+            raw_items = []
+        if not isinstance(raw_items, list):
+            raise ProviderError("AnySearch 返回无效响应", code="INVALID_RESPONSE", retryable=True)
+        rows: list[SearchResult] = []
+        for item in raw_items:
+            if len(rows) >= limit:
+                break
+            if not isinstance(item, dict):
+                continue
+            url = _text(item.get("url"))
+            if not url:
+                continue
+            snippet = _text(item.get("snippet"))
+            rows.append(
+                SearchResult(
+                    title=_text(item.get("title")) or url,
+                    url=url,
+                    snippet=snippet,
+                    summary=snippet,
+                    content="",
+                    provider=self.name,
+                    provider_rank=len(rows),
+                )
+            )
+        return rows
+
+
 PROVIDERS: dict[str, SearchProvider] = {
     "deepseek": DeepSeekProvider(),
     "tavily": TavilyProvider(),
@@ -883,6 +1163,8 @@ PROVIDERS: dict[str, SearchProvider] = {
     "exa": ExaProvider(),
     "firecrawl": FirecrawlProvider(),
     "yuanbao": YuanbaoProvider(),
+    "doubao": DoubaoProvider(),
+    "anysearch": AnySearchProvider(),
 }
 
 
@@ -945,7 +1227,17 @@ def _auto_chain(parsed: ParsedQuery, need_content: bool, engines: str, categorie
     if parsed.sites or parsed.exclude_sites or parsed.language or parsed.after or parsed.before:
         return [*EXTERNAL_PROVIDER_ORDER, "searxng"]
     if need_content:
-        return ["deepseek", "tavily", "exa", "firecrawl", "yuanbao", "searxng", "brave"]
+        return [
+            "deepseek",
+            "tavily",
+            "exa",
+            "firecrawl",
+            "yuanbao",
+            "doubao",
+            "anysearch",
+            "searxng",
+            "brave",
+        ]
     return [*EXTERNAL_PROVIDER_ORDER, "searxng"]
 
 

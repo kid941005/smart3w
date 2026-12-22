@@ -19,9 +19,10 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from smart3w_provider_health import key_fingerprint
+from smart3w_runtime_settings import RuntimeSettingsError, normalize_runtime_settings
 
 SEARXNG = "searxng"
-EXTERNAL_PROVIDER_ORDER = ("deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao")
+EXTERNAL_PROVIDER_ORDER = ("deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch")
 PROVIDER_NAMES = (SEARXNG, *EXTERNAL_PROVIDER_ORDER)
 DEFAULT_FREE_PROVIDERS = (SEARXNG,)
 DEFAULT_SEARXNG_INSTANCE = "https://searxng.example.com:59826"
@@ -38,6 +39,12 @@ PROVIDER_ALIASES = {
     "firecrawl-search": "firecrawl",
     "yuanbao-search": "yuanbao",
     "tencent-yuanbao": "yuanbao",
+    "doubao-search": "doubao",
+    "volcengine": "doubao",
+    "volcengine-search": "doubao",
+    "volcengine-doubao": "doubao",
+    "any-search": "anysearch",
+    "any_search": "anysearch",
 }
 
 _CONFIG_LOCK = threading.RLock()
@@ -80,6 +87,7 @@ def _empty_config() -> dict[str, Any]:
         "default_provider": None,
         "keys": {},
         "searxng_instance": None,
+        "runtime": {},
     }
 
 
@@ -198,6 +206,11 @@ def _validate_config(data: object) -> dict[str, Any]:
     else:
         searxng_instance = validate_searxng_instance(raw_instance)
 
+    try:
+        runtime = normalize_runtime_settings(data.get("runtime", {}))
+    except RuntimeSettingsError as exc:
+        raise ProviderConfigError(str(exc)) from None
+
     return {
         "version": CONFIG_VERSION,
         "order": order,
@@ -206,6 +219,7 @@ def _validate_config(data: object) -> dict[str, Any]:
         "default_provider": default_provider,
         "keys": keys,
         "searxng_instance": searxng_instance,
+        "runtime": runtime,
     }
 
 

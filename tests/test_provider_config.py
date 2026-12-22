@@ -41,13 +41,16 @@ def test_defaults_do_not_create_file(config_env):
         "default_provider": None,
         "keys": {},
         "searxng_instance": None,
+        "runtime": {},
     }
-    assert cfg.effective_priority_order() == ["searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao"]
+    assert cfg.effective_priority_order() == [
+        "searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch"
+    ]
     assert not config_env.exists()
 
 
 def test_mutations_persist_and_reload(config_env):
-    order = ["yuanbao", "exa", "searxng", "firecrawl", "deepseek", "tavily", "brave"]
+    order = ["yuanbao", "exa", "searxng", "firecrawl", "deepseek", "tavily", "brave", "doubao", "anysearch"]
     cfg.set_provider_order(order)
     cfg.set_free_providers(["exa", "searxng", "exa"])
     cfg.set_provider_enabled("tavily", False)
@@ -229,7 +232,7 @@ def test_runtime_key_order_env_first_then_webui_and_entries_never_leak(config_en
 def test_resolve_chain_free_mode_uses_free_list_then_fallback_and_priority(config_env, monkeypatch):
     for name, key in (("exa", "exa-key-123456789"), ("brave", "brave-key-123456789"), ("yuanbao", "yb-key-123456789")):
         cfg.add_provider_key(name, key)
-    cfg.set_provider_order(["yuanbao", "brave", "exa", "searxng", "deepseek", "tavily", "firecrawl"])
+    cfg.set_provider_order(["yuanbao", "brave", "exa", "searxng", "deepseek", "tavily", "firecrawl", "doubao", "anysearch"])
     cfg.set_free_providers(["brave"])
     parsed = parse_query("test query")
     usable, skipped = sp.resolve_chain("free", "exa", parsed)
@@ -244,7 +247,7 @@ def test_resolve_chain_free_mode_uses_free_list_then_fallback_and_priority(confi
 def test_resolve_chain_priority_and_disabled_searxng(config_env):
     cfg.add_provider_key("exa", "exa-key-123456789")
     cfg.add_provider_key("yuanbao", "yb-key-123456789")
-    cfg.set_provider_order(["yuanbao", "exa", "searxng", "deepseek", "tavily", "brave", "firecrawl"])
+    cfg.set_provider_order(["yuanbao", "exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "doubao", "anysearch"])
     usable, _ = sp.resolve_chain("priority", "", parse_query("test query"))
     assert usable == ["yuanbao", "exa", "searxng"]
     cfg.set_provider_enabled("searxng", False)

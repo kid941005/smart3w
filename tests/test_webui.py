@@ -22,7 +22,7 @@ TOKEN_SECOND = "local-unit-token-bbbbbbbbbbbbbbbb"
 WRONG_TOKEN = "local-unit-token-cccccccccccccccc"
 CSRF = {"X-Smart3W-UI": "1"}
 COOKIE_NAME = ui.WebUISessionStore.COOKIE_NAME
-DEFAULT_ORDER = ["searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao"]
+DEFAULT_ORDER = ["searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch"]
 
 
 def _cookie_from(response) -> str:
@@ -201,7 +201,7 @@ def test_outer_bearer_does_not_read_ui_cookie_and_ui_accepts_bearer(make_ui):
 def test_write_requests_require_csrf_header_for_cookie_and_bearer(make_ui):
     env = _logged_in(make_ui)
     client = env.client
-    order_body = {"order": ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao"]}
+    order_body = {"order": ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao", "anysearch"]}
     for headers in ({}, {"X-Smart3W-UI": "0"}, {"X-Smart3W-UI": ""}, {"Origin": "https://evil.example"}):
         response = client.post("/ui/api/order", json=order_body, headers=headers)
         assert response.status_code == 403, response.text
@@ -431,7 +431,7 @@ def test_state_reports_defaults_metadata_and_environment_free_source(make_ui, mo
 def test_order_update_persists_and_reorders_provider_cards(make_ui, ui_env):
     env = _logged_in(make_ui)
     client = env.client
-    order = ["yuanbao", "exa", "brave", "searxng", "firecrawl", "tavily", "deepseek"]
+    order = ["yuanbao", "exa", "brave", "searxng", "firecrawl", "tavily", "deepseek", "doubao", "anysearch"]
     response = client.post("/ui/api/order", json={"order": order}, headers=CSRF)
     assert response.status_code == 200, response.text
     payload = response.json()
@@ -444,10 +444,10 @@ def test_order_update_persists_and_reorders_provider_cards(make_ui, ui_env):
     state = other.client.get("/ui/api/state").json()
     assert state["order"] == order and state["order_source"] == "webui"
     # 别名输入规范化为正式名。
-    aliased = ["exa-search", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "searx"]
+    aliased = ["exa-search", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao-search", "any-search", "searx"]
     response = other.client.post("/ui/api/order", json={"order": aliased}, headers=CSRF)
     assert response.status_code == 200
-    assert response.json()["state"]["order"] == ["exa", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "searxng"]
+    assert response.json()["state"]["order"] == ["exa", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao", "anysearch", "searxng"]
 
 
 @pytest.mark.parametrize(
@@ -753,7 +753,7 @@ def test_searxng_instance_state_save_reset_and_persistence(make_ui, monkeypatch,
     assert env_state["searxng"]["env_value"] == "https://env-instance.example.com/searx/"
     assert _provider(env_state, "searxng")["endpoint"] == "https://env-instance.example.com/searx/"
     # 保存地址不应覆盖其他 WebUI 设置，且会规范化尾部斜杠。
-    order = ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao"]
+    order = ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao", "anysearch"]
     assert client.post("/ui/api/order", json={"order": order}, headers=CSRF).status_code == 200
     saved = client.post(
         "/ui/api/searxng-instance",
@@ -824,3 +824,193 @@ def test_searxng_instance_endpoint_rejects_bad_requests_without_writing(make_ui,
         "/ui/api/searxng-instance", json={"url": "https://evil.example.com"}, headers=CSRF
     ).status_code == 401
     assert not ui_env.exists()
+
+
+# ---------- 运行期设置与只读额度查询 ----------
+
+
+def test_runtime_and_usage_panels_markup_and_page_hooks(make_ui):
+    page = make_ui().client.get("/ui/").text
+    for marker in (
+        'id="runtime-form"',
+        'id="runtime-fields"',
+        'id="runtime-reset-btn"',
+        'id="usage-query-btn"',
+        'id="usage-list"',
+        "/api/runtime-settings",
+        "/api/provider-usage/query",
+        "renderRuntime",
+        "renderUsage",
+        "clearUsage",
+        "queryUsage",
+    ):
+        assert marker in page
+    assert "__CSP_NONCE__" not in page and "__SMART3W_VERSION__" not in page
+
+
+def test_runtime_settings_state_update_reset_and_validation(make_ui, ui_env):
+    client = _logged_in(make_ui).client
+    initial = client.get("/ui/api/state").json()
+    fields = {field["key"]: field for field in initial["runtime"]["fields"]}
+    assert len(fields) == 13
+    assert fields["search_count"]["value"] == 10
+    assert fields["read_top"]["value"] == 0
+    assert fields["fetch_timeout"]["value"] == 30
+    assert fields["max_crawl_seconds"]["value"] == 110
+    assert fields["crawl_max_depth"]["value"] == 1
+    assert fields["crawl_max_pages"]["value"] == 20
+    assert fields["cache_max_entries"]["value"] == 64
+    assert fields["search_count"]["source"] == "default"
+    assert fields["search_count"]["override"] is None
+    assert not ui_env.exists()
+
+    saved = client.post(
+        "/ui/api/runtime-settings",
+        json={"updates": {"search_count": 23, "crawl_max_depth": 4}},
+        headers=CSRF,
+    )
+    assert saved.status_code == 200, saved.text
+    payload = saved.json()
+    assert payload["success"] is True
+    updated = {field["key"]: field for field in payload["state"]["runtime"]["fields"]}
+    assert updated["search_count"]["value"] == 23
+    assert updated["search_count"]["source"] == "webui"
+    assert updated["search_count"]["override"] == 23
+    assert updated["crawl_max_depth"]["value"] == 4
+    assert updated["crawl_max_depth"]["source"] == "webui"
+    assert updated["fetch_timeout"]["value"] == 30
+    assert updated["fetch_timeout"]["source"] == "default"
+    stored = json.loads(ui_env.read_text(encoding="utf-8"))
+    assert stored["runtime"] == {"search_count": 23, "crawl_max_depth": 4}
+
+    before = ui_env.read_bytes()
+    for payload_body, code in (
+        ({}, "INVALID_REQUEST"),
+        ({"updates": []}, "INVALID_REQUEST"),
+        ({"updates": "search_count=1"}, "INVALID_REQUEST"),
+        ({"updates": {"unknown_setting": 1}}, "INVALID_ARGUMENT"),
+        ({"updates": {"search_count": 0}}, "INVALID_ARGUMENT"),
+        ({"updates": {"search_count": 101}}, "INVALID_ARGUMENT"),
+        ({"updates": {"search_count": True}}, "INVALID_ARGUMENT"),
+        ({"updates": {"search_count": "10"}}, "INVALID_ARGUMENT"),
+        ({"updates": {"crawl_max_depth": 6}}, "INVALID_ARGUMENT"),
+        ({"updates": {"cache_max_entries": 0}}, "INVALID_ARGUMENT"),
+    ):
+        response = client.post("/ui/api/runtime-settings", json=payload_body, headers=CSRF)
+        assert response.status_code == 400, response.text
+        assert response.json()["error_code"] == code
+        assert ui_env.read_bytes() == before
+
+    # 单字段 null 清除覆盖；其他字段及其他 WebUI 配置保持不变。
+    order = client.post("/ui/api/order", json={"order": list(reversed(DEFAULT_ORDER))}, headers=CSRF)
+    assert order.status_code == 200
+    cleared = client.post(
+        "/ui/api/runtime-settings", json={"updates": {"search_count": None}}, headers=CSRF
+    )
+    assert cleared.status_code == 200, cleared.text
+    fields_after = {field["key"]: field for field in cleared.json()["state"]["runtime"]["fields"]}
+    assert fields_after["search_count"]["value"] == 10
+    assert fields_after["search_count"]["source"] == "default"
+    assert fields_after["crawl_max_depth"]["value"] == 4
+    stored = json.loads(ui_env.read_text(encoding="utf-8"))
+    assert stored["runtime"] == {"crawl_max_depth": 4}
+    assert stored["order"] == list(reversed(DEFAULT_ORDER))
+
+    # 写入需要登录与 CSRF；被拒绝的请求不改配置。
+    before = ui_env.read_bytes()
+    assert client.post(
+        "/ui/api/runtime-settings", json={"updates": {"fetch_timeout": 40}}
+    ).status_code == 403
+    assert make_ui().client.post(
+        "/ui/api/runtime-settings", json={"updates": {"fetch_timeout": 40}}, headers=CSRF
+    ).status_code == 401
+    assert ui_env.read_bytes() == before
+
+
+def test_provider_usage_query_endpoint_is_auth_csrf_protected_and_read_only(
+    make_ui, monkeypatch, ui_env
+):
+    calls = []
+
+    def fake_query_all_usage():
+        calls.append("query")
+        return {
+            "checked_at": "2026-12-22T06:00:00+00:00",
+            "providers": [
+                {
+                    "provider": "tavily",
+                    "label": "Tavily",
+                    "status": "ok",
+                    "supported": True,
+                    "kind": "free_quota",
+                    "summary": "本月剩余 998 / 1000 次",
+                    "remaining": 998,
+                    "limit": 1000,
+                    "unit": "次",
+                    "keys": [
+                        {
+                            "fingerprint": "0123456789abcdef",
+                            "masked": "tvlv***16Lq",
+                            "source": "env",
+                            "source_label": "环境变量",
+                            "status": "ok",
+                            "summary": "剩余 998 / 1000 次",
+                        }
+                    ],
+                    "docs_url": "https://docs.tavily.com/documentation/api-credits",
+                },
+                {
+                    "provider": "brave",
+                    "label": "Brave",
+                    "status": "unsupported",
+                    "supported": False,
+                    "kind": "unavailable",
+                    "summary": "需要管理员密钥查询套餐",
+                    "keys": [],
+                },
+            ],
+            "counts": {
+                "total": 2,
+                "ok": 1,
+                "partial": 0,
+                "error": 0,
+                "missing_key": 0,
+                "unsupported": 1,
+            },
+        }
+
+    monkeypatch.setattr(ui, "query_all_usage", fake_query_all_usage)
+    env = _logged_in(make_ui)
+    client = env.client
+    response = client.post("/ui/api/provider-usage/query", json={}, headers=CSRF)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["success"] is True
+    assert payload["usage"] == fake_query_all_usage()
+    calls[:] = []
+    assert len(payload["usage"]["providers"]) == 2
+    assert not ui_env.exists()
+
+    # 空 JSON body 也按空对象处理；响应中的任何内容都由只读查询函数决定。
+    empty_body = client.post(
+        "/ui/api/provider-usage/query",
+        headers={**CSRF, "Content-Type": "application/json"},
+        content=b"",
+    )
+    assert empty_body.status_code == 200
+    assert len(calls) == 1
+    before_calls = len(calls)
+    for invalid in ([], "text", 123):
+        bad = client.post("/ui/api/provider-usage/query", json=invalid, headers=CSRF)
+        assert bad.status_code == 400 and bad.json()["error_code"] == "INVALID_REQUEST"
+    assert len(calls) == before_calls
+    assert not ui_env.exists()
+
+    # 未带 CSRF 或未登录时不会触发任何上游额度请求。
+    denied = client.post("/ui/api/provider-usage/query", json={})
+    assert denied.status_code == 403 and denied.json()["error_code"] == "CSRF_REQUIRED"
+    unauthenticated = make_ui().client.post(
+        "/ui/api/provider-usage/query", json={}, headers=CSRF
+    )
+    assert unauthenticated.status_code == 401
+    assert len(calls) == before_calls

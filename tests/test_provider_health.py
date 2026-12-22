@@ -286,7 +286,7 @@ def test_doctor_exposes_provider_health_without_key_values(monkeypatch):
     out = doctor_mod.smart3w_doctor(False)
     assert out["success"] is True and out["output"] == "dependency report"
     providers = {item["name"]: item for item in out["providers"]}
-    assert set(providers) == {"deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao"}
+    assert set(providers) == {"deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch"}
     assert providers["deepseek"]["key_count"] == 2
     assert providers["deepseek"]["health"]["state"] == "ok"
     assert providers["tavily"]["health"]["state"] == "not_configured"

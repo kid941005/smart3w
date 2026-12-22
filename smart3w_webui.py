@@ -40,6 +40,12 @@ from smart3w_provider_config import (
     set_provider_order,
     set_searxng_instance,
 )
+from smart3w_provider_usage import query_all_usage
+from smart3w_runtime_settings import (
+    RuntimeSettingsError,
+    runtime_settings_state,
+    set_runtime_settings,
+)
 from smart3w_search_providers import (
     ProviderError,
     free_provider_chain,
@@ -105,6 +111,20 @@ PROVIDER_META: dict[str, dict[str, str]] = {
         "docs_url": "https://cloud.tencent.com/document/api/1806/121811",
         "accent": "red",
         "monogram": "YB",
+    },
+    "doubao": {
+        "label": "豆包搜索（火山引擎）",
+        "description": "火山引擎 URL 联网搜索 API，每账号每月含免费额度。",
+        "docs_url": "https://www.volcengine.com/docs/87788/2112893",
+        "accent": "orange",
+        "monogram": "DB",
+    },
+    "anysearch": {
+        "label": "AnySearch",
+        "description": "AnySearch 网页搜索 API，按免费/套餐额度调用。",
+        "docs_url": "https://www.anysearch.com/",
+        "accent": "violet",
+        "monogram": "AS",
     },
 }
 
@@ -250,6 +270,8 @@ def _api(handler: Callable[[Request], Awaitable[Response]]) -> Callable[[Request
             return _error_response(exc.status, exc.error_code, exc.message)
         except ProviderKeyNotFound as exc:
             return _error_response(404, "KEY_NOT_FOUND", str(exc))
+        except RuntimeSettingsError as exc:
+            return _error_response(400, "INVALID_ARGUMENT", str(exc))
         except ProviderConfigError as exc:
             return _error_response(409, "CONFIG_ERROR", str(exc))
         except ProviderError as exc:
@@ -380,6 +402,7 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
             "default": DEFAULT_SEARXNG_INSTANCE,
             "source": instance_source,
         },
+        "runtime": runtime_settings_state(),
         "providers": providers,
     }
 
@@ -575,6 +598,24 @@ def _make_routes(
         return JSONResponse({"success": True, "state": build_ui_state(version)})
 
     @_api
+    async def _runtime_settings(request: Request) -> Response:
+        body = await _read_json_body(request)
+        if "updates" not in body:
+            raise _HTTPProblem(400, "INVALID_REQUEST", "缺少 updates 字段")
+        updates = body.get("updates")
+        if not isinstance(updates, dict):
+            raise _HTTPProblem(400, "INVALID_REQUEST", "updates 必须是对象")
+        set_runtime_settings(updates)
+        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+    @_api
+    async def _provider_usage(request: Request) -> Response:
+        # 仅查询官方只读用量/余额端点；结果不包含密钥明文，不写入任何缓存或搜索状态。
+        await _read_json_body(request)
+        usage = await run_in_threadpool(query_all_usage)
+        return JSONResponse({"success": True, "usage": usage})
+
+    @_api
     async def _provider_enabled(request: Request) -> Response:
         name = _require_provider_name(request.path_params.get("provider"))
         body = await _read_json_body(request)
@@ -640,6 +681,8 @@ def _make_routes(
         Route("/api/default-provider", _default_provider, methods=["POST"]),
         Route("/api/free-providers", _free_providers, methods=["POST"]),
         Route("/api/searxng-instance", _searxng_instance, methods=["POST"]),
+        Route("/api/runtime-settings", _runtime_settings, methods=["POST"]),
+        Route("/api/provider-usage/query", _provider_usage, methods=["POST"]),
         Route("/api/providers/{provider}/enabled", _provider_enabled, methods=["POST"]),
         Route("/api/providers/{provider}/keys", _add_key, methods=["POST"]),
         Route("/api/providers/{provider}/keys/{fingerprint}", _delete_key, methods=["DELETE"]),

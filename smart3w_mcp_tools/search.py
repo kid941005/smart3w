@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from smart3w_mcp_tools._server import srv
 from smart3w_provider_config import effective_searxng_instance, search_routing_signature
+from smart3w_runtime_settings import get_runtime_setting
 
 
 def _attach_search_content(
@@ -49,8 +50,17 @@ def _attach_search_content(
 
     succeeded = reused
     if fetch_jobs:
-        deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
-        read_timeout = max(1, int(getattr(srv, "READ_TOP_TIMEOUT", 8)))
+        deadline = srv.request_deadline(
+            get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
+        )
+        read_timeout = max(
+            1,
+            int(
+                get_runtime_setting(
+                    "read_top_timeout", getattr(srv, "READ_TOP_TIMEOUT", 8)
+                )
+            ),
+        )
         # read_top 最多 5 条，全部并发提交；每条再受独立的较短墙钟预算约束，
         # 避免单个慢页面把整次搜索拖到请求级上限。
         with ThreadPoolExecutor(max_workers=min(5, len(fetch_jobs))) as executor:
@@ -117,13 +127,13 @@ def _attach_search_content(
 
 def smart3w_search(
     query: str,
-    count: int = 10,
+    count: int | None = None,
     language: str = "",
     time_range: str = "",
     categories: str = "",
     safesearch: int = 0,
     engines: str = "",
-    read_top: int = 0,
+    read_top: int | None = None,
     content_max_chars: int = 5000,
     provider: str = "",
     fallback: str = "",
@@ -134,16 +144,17 @@ def smart3w_search(
     """Search the web via可切换 provider（SearXNG / DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝）.
 
     统一输出契约 + 查询操作符 + 轻量重排 + 多实例 fallback + TTL 缓存。
+    未显式传 count/read_top 时使用 WebUI 运行期设置；显式参数仍优先。
 
     Args:
         query: 搜索关键词
-        count: 返回结果数量 (1-100)
+        count: 返回结果数量 (1-100)；省略时使用 WebUI 的默认搜索结果数量
         language: 语言，如 zh-CN / en-US（留空表示不指定）
         time_range: 时间范围，可选 day/week/month/year（空表示不限）
         categories: 搜索分类，逗号分隔，如 general,news,images（空表示默认）
         safesearch: 安全搜索 0=关闭 1=中等 2=严格
         engines: 指定引擎，逗号分隔，如 google,bing（空表示 SearXNG 默认）
-        read_top: 是否顺带读取前 N 条结果正文（0-5；0 表示不读，默认 0）
+        read_top: 是否顺带读取前 N 条结果正文（0-5；0 表示不读）；省略时使用 WebUI 的默认即读正文条数
         content_max_chars: 每条正文最大字符数（0 表示不截断，默认 5000）
         provider: 搜索 provider：searxng/deepseek/tavily/brave/exa/firecrawl/yuanbao/auto/free/priority。
             留空时按 WebUI 默认策略 > SMART3W_SEARCH_PROVIDER > searxng 决定；显式 provider 优先于两者。
@@ -173,6 +184,10 @@ def smart3w_search(
     provider = provider.strip() if isinstance(provider, str) else provider
     fallback = fallback.strip() if isinstance(fallback, str) else fallback
     intent = intent.strip() if isinstance(intent, str) else intent
+    if count is None:
+        count = get_runtime_setting("search_count", 10)
+    if read_top is None:
+        read_top = get_runtime_setting("read_top", 0)
     if not query:
         return {
             "success": False,
@@ -298,7 +313,9 @@ def smart3w_search(
         # 直接调用核心模块：不再经过 fetch.sh / 子进程，减少一次进程与 JSON 往返
     instance = effective_searxng_instance()
     try:
-        deadline = srv.request_deadline(srv.MAX_REQUEST_BUDGET_SECONDS)
+        deadline = srv.request_deadline(
+            get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
+        )
         data = srv.search_web(
             query,
             count,
@@ -334,10 +351,11 @@ def smart3w_search(
             "error_code": "SEARCH_FAILED",
         }
     if data.get("success"):
-        ttl = (
-            srv.SEARCH_CACHE_RECENT_TTL
-            if time_range in ("day", "week")
-            else srv.SEARCH_CACHE_TTL
-        )
+        if time_range in ("day", "week"):
+            ttl = get_runtime_setting(
+                "search_recent_cache_ttl", srv.SEARCH_CACHE_RECENT_TTL
+            )
+        else:
+            ttl = get_runtime_setting("search_cache_ttl", srv.SEARCH_CACHE_TTL)
         srv.SEARCH_CACHE.put(cache_key, data, ttl=ttl)
     return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data

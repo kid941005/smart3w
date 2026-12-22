@@ -49,6 +49,7 @@ from smart3w_discovery import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv
     same_site,
 )
 from smart3w_fetch_utils import (
+    DEFAULT_CACHE_SIZE,
     DEFAULT_CACHE_TTL,
     DEFAULT_RESPECT_ROBOTS,
     DomainRateLimiter,
@@ -65,6 +66,7 @@ from smart3w_interact import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 
     validate_profile,
 )
 from smart3w_provider_config import effective_searxng_instance
+from smart3w_runtime_settings import get_runtime_setting, register_reset_hook
 from smart3w_search_providers import provider_health_status  # noqa: F401 - 供 doctor 通过 srv 报告 provider 健康状态
 from smart3w_url_utils import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
     normalize_url,
@@ -174,6 +176,23 @@ READ_TOP_TIMEOUT = max(1, min(60, _env_int("SMART3W_READ_TOP_TIMEOUT", 8)))
 ROBOTS_CHECKER = RobotsChecker()
 RATE_LIMITER = DomainRateLimiter()
 
+
+def _sync_runtime_cache_limits() -> None:
+    """把缓存容量同步为当前运行期设置；环境变量/默认值作为回退。"""
+    size = get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE)
+    FETCH_CACHE.max_size = max(1, int(size))
+    SEARCH_CACHE.max_size = max(1, int(size))
+
+
+def _clear_runtime_caches() -> None:
+    """运行期设置保存后清空缓存，保证新 TTL/容量下一次请求立即生效。"""
+    FETCH_CACHE.clear()
+    SEARCH_CACHE.clear()
+    _sync_runtime_cache_limits()
+
+
+register_reset_hook(_clear_runtime_caches)
+
 mcp = MCPServer("smart3w", version=__version__)
 
 
@@ -242,7 +261,8 @@ def _fetch_subprocess_timeout(timeout: int, mode: str, deadline: float | None = 
         if left <= 0:
             return 0
         budget = min(budget, left)
-    return max(1, min(MAX_FETCH_SECONDS, int(budget)))
+    max_fetch_seconds = get_runtime_setting("max_fetch_seconds", MAX_FETCH_SECONDS)
+    return max(1, min(max_fetch_seconds, int(budget)))
 
 
 def _terminate_process_tree(proc: subprocess.Popen) -> None:
@@ -618,13 +638,16 @@ def _run_fetch_file(
     if cancel_event is not None and cancel_event.is_set():
         raise FetchCancelledError("抓取已取消")
     if deadline is None:
-        deadline = request_deadline(MAX_REQUEST_BUDGET_SECONDS)
+        deadline = request_deadline(
+            get_runtime_setting("request_budget_seconds", MAX_REQUEST_BUDGET_SECONDS)
+        )
     left = deadline - time.monotonic()
     if left <= 0:
         raise FetchTimeoutError("请求预算已耗尽，抓取已停止")
     timeout = max(1, min(timeout, int(left) or 1))
     if respect_robots is None:
         respect_robots = DEFAULT_RESPECT_ROBOTS
+    _sync_runtime_cache_limits()
     if accept_html is None:
         accept_html = not compress
 
@@ -650,7 +673,11 @@ def _run_fetch_file(
             cached = cast(dict[str, Any], cached)
             # -1 表示按全局 TTL（SMART3W_CACHE_TTL，默认 300s）判定新鲜度；
             # 缓存本身保留 7 天，只用于支持显式 max_age_seconds 的大值。
-            effective_max_age = DEFAULT_CACHE_TTL if max_age_seconds < 0 else max_age_seconds
+            effective_max_age = (
+                get_runtime_setting("cache_ttl", DEFAULT_CACHE_TTL)
+                if max_age_seconds < 0
+                else max_age_seconds
+            )
             if age <= effective_max_age:
                 result = {
                     **cached,

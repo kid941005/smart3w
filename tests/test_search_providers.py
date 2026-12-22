@@ -267,7 +267,7 @@ def test_resolve_chain_auto_prefers_external_for_site_operator(monkeypatch):
     for name in sp.EXTERNAL_PROVIDER_ORDER:
         monkeypatch.setenv(sp.PROVIDERS[name].key_envs[0], "key")
     chain, skipped = sp.resolve_chain("auto", "", parse_query("site:example.com q"))
-    assert chain == ["deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "searxng"]
+    assert chain == ["deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch", "searxng"]
     assert skipped == []
 
 

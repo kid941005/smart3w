@@ -299,7 +299,7 @@ def test_free_mode_defaults_to_searxng_before_paid(monkeypatch):
     _set_all_external_keys(monkeypatch)
     chain, skipped = sp.resolve_chain("free", "", parse_query("q"))
 
-    assert chain == ["searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao"]
+    assert chain == ["searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch"]
     assert skipped == []
 
 
@@ -309,7 +309,7 @@ def test_free_mode_honors_custom_order_and_aliases(monkeypatch):
     monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "yuanbao-search, tavily, searx")
     chain, skipped = sp.resolve_chain("free", "", parse_query("q"))
 
-    assert chain == ["yuanbao", "tavily", "searxng", "deepseek", "brave", "exa", "firecrawl"]
+    assert chain == ["yuanbao", "tavily", "searxng", "deepseek", "brave", "exa", "firecrawl", "doubao", "anysearch"]
     assert skipped == []
 
 
@@ -329,7 +329,7 @@ def test_free_mode_paid_fallback_argument_overrides_default_order(monkeypatch):
     chain, skipped = sp.resolve_chain("free", "firecrawl, exa", parse_query("q"))
 
     assert chain == [
-        "searxng", "firecrawl", "exa", "deepseek", "tavily", "brave", "yuanbao"
+        "searxng", "firecrawl", "exa", "deepseek", "tavily", "brave", "yuanbao", "doubao", "anysearch"
     ]
     assert skipped == []
 
@@ -339,5 +339,5 @@ def test_resolve_chain_auto_need_content_order(monkeypatch):
     _set_all_external_keys(monkeypatch)
     chain, skipped = sp.resolve_chain("auto", "", parse_query("q"), need_content=True)
 
-    assert chain == ["deepseek", "tavily", "exa", "firecrawl", "yuanbao", "searxng", "brave"]
+    assert chain == ["deepseek", "tavily", "exa", "firecrawl", "yuanbao", "doubao", "anysearch", "searxng", "brave"]
     assert skipped == []

@@ -1,12 +1,13 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
 from smart3w_mcp_tools._server import srv
+from smart3w_runtime_settings import get_runtime_setting
 
 
 def smart3w_fetch(
     url: str,
     mode: str = "smart",
     compress: bool = True,
-    timeout: int = 30,
+    timeout: int | None = None,
     max_length: int = 0,
     start_index: int = 0,
     use_cache: bool = True,
@@ -23,7 +24,7 @@ def smart3w_fetch(
               'get' (Python HTTP, fallback curl), 'fetch' (scrapling + Chrome),
               'stealthy' (scrapling + Chrome + Cloudflare bypass)
         compress: Whether to extract readable content (True) or return raw HTML (False)
-        timeout: Per-request timeout in seconds
+        timeout: Per-request timeout in seconds（1-120；省略时使用 WebUI 的默认单请求超时）
         max_length: Maximum characters of content to return (0 = unlimited)
         start_index: 0-based offset into the extracted content (for pagination)
         use_cache: Whether to use the in-memory TTL cache (True) or force re-fetch (False)。
@@ -44,6 +45,8 @@ def smart3w_fetch(
     if not isinstance(url, str):
         url = ""
     url = url.strip()
+    if timeout is None:
+        timeout = get_runtime_setting("fetch_timeout", srv.DEFAULT_TIMEOUT)
     query = query.strip() if isinstance(query, str) else ""
     error = None
     if mode not in srv.FETCH_MODES:

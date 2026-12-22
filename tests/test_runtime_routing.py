@@ -79,7 +79,7 @@ def test_routing_signature_tracks_every_runtime_knob_without_exposing_keys(monke
     with_default = cfg.search_routing_signature("")
     assert with_default != base
 
-    cfg.set_provider_order(["brave", "searxng", "exa", "deepseek", "tavily", "firecrawl", "yuanbao"])
+    cfg.set_provider_order(["brave", "searxng", "exa", "deepseek", "tavily", "firecrawl", "yuanbao", "doubao", "anysearch"])
     with_order = cfg.search_routing_signature("")
     assert with_order != with_default
 
