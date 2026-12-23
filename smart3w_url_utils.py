@@ -12,6 +12,7 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import NamedTuple
 
 TRACKING_PARAMS = frozenset({
     "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
@@ -333,6 +334,97 @@ def resolve_target_ips(host: str) -> list[str]:
     return result[0]
 
 
+class UrlPolicyResult(NamedTuple):
+    """一次 URL 策略校验的结果。
+
+    error: 拒绝原因；None 表示放行。
+    host: 归一化后的目标主机（已去方括号/尾点/zone），供直连固定映射。
+    resolved_ips: 同一次策略校验中实际解析并核验过的目标 IP；直连请求只能
+        连接这些地址。放行但无法给出地址时为空（例如未解析放行、代理信任
+        DNS、ALLOW_PRIVATE_IPS 下解析失败），此时调用方不得自行重新解析。
+    """
+
+    error: str | None
+    host: str = ""
+    resolved_ips: tuple[str, ...] = ()
+
+
+def _resolve_target_for_pinning(url: str) -> tuple[str, tuple[str, ...]]:
+    """为 ALLOW_PRIVATE_IPS 放行分支收集本轮目标（不参与 SSRF 判定）。"""
+    try:
+        parsed = urllib.parse.urlsplit((url or "").strip())
+        host = (parsed.hostname or "").strip().strip("[]")
+    except ValueError:
+        return "", ()
+    host = host.split("%", 1)[0].rstrip(".")
+    if not host:
+        return "", ()
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return host, tuple(resolve_target_ips(host))
+    return host, (host,)
+
+
+def _ssrf_check(url: str, *, capture_targets: bool = False) -> UrlPolicyResult:
+    """SSRF 校验核心；capture_targets=True 时返回同一次解析得到的目标地址。"""
+    allow_error = allowed_hosts_error(url)
+    if allow_error:
+        return UrlPolicyResult(allow_error)
+    if env_flag("SMART3W_ALLOW_PRIVATE_IPS", False):
+        if not capture_targets:
+            return UrlPolicyResult(None)
+        host, ips = _resolve_target_for_pinning(url)
+        return UrlPolicyResult(None, host, ips)
+    raw = (url or "").strip()
+    if not raw or any(ord(ch) < 0x20 for ch in raw):
+        return UrlPolicyResult("URL 格式无效")
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        host = (parsed.hostname or "").strip().strip("[]")
+    except ValueError:
+        return UrlPolicyResult("URL 格式无效")
+    if not host:
+        return UrlPolicyResult("URL 缺少主机名")
+    host = host.split("%", 1)[0].rstrip(".")
+    if not host or any(ch.isspace() for ch in host):
+        return UrlPolicyResult("URL 主机名包含非法字符")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        if trust_proxy_dns() and not host_bypasses_proxy(host):
+            if _is_local_hostname(host):
+                return UrlPolicyResult("禁止访问本地主机名", host)
+            return UrlPolicyResult(None, host)  # 由可信代理解析目标域名
+        ips = tuple(resolve_target_ips(host))
+        if not ips:
+            # 显式白名单是运维已知目标，DNS 失败时保持原有放行语义。
+            allowed = get_allowed_hosts()
+            if allowed and host_is_allowed(host, allowed):
+                return UrlPolicyResult(None, host)
+            # 代理模式下不能把本地 DNS 失败当成公网目标放行：代理可能自行解析
+            # 到内网地址，形成 SSRF 绕过。
+            if proxy_configured() and not host_bypasses_proxy(host):
+                return UrlPolicyResult("目标域名本地解析失败，代理模式下拒绝放行", host)
+            # 直连模式同样默认拒绝（fail-closed）：解析失败可能被后续连接流程
+            # 用不同的解析结果利用。显式设置 SMART3W_ALLOW_UNRESOLVED=1 才放行。
+            if env_flag("SMART3W_ALLOW_UNRESOLVED", False):
+                return UrlPolicyResult(None, host)
+            return UrlPolicyResult(
+                "目标域名本地解析失败，已拒绝放行（可设置 SMART3W_ALLOW_UNRESOLVED=1 放行）",
+                host,
+            )
+        blocked = [ip for ip in ips if is_private_ip(ip)]
+        if blocked:
+            return UrlPolicyResult(
+                f"目标主机解析到内网/保留地址，已拦截: {', '.join(blocked)}", host
+            )
+        return UrlPolicyResult(None, host, tuple(ips))
+    if is_private_ip(host):
+        return UrlPolicyResult(f"目标 IP 属于内网/保留地址，已拦截: {host}", host)
+    return UrlPolicyResult(None, host, (host,))
+
+
 def ssrf_blocked(url: str) -> str | None:
     """SSRF 检查：目标指向内网/保留地址时返回错误信息，否则返回 None。
 
@@ -341,56 +433,12 @@ def ssrf_blocked(url: str) -> str | None:
     SMART3W_TRUST_PROXY_DNS=1 且配置 SMART3W_PROXY_URL 时，对未被
     NO_PROXY 命中的主机名跳过本地 DNS 检查，交由可信代理解析；直接 IP
     字面量与 localhost 仍会拦截。代理必须自行实施出口白名单。
-    注意：DNS 解析与实际连接之间仍存在 rebinding 窗口，生产环境应叠加
-    出站网络策略（如只允许公网出口 / 代理白名单）。
+    注意：本函数只做校验，不负责建立连接。需要消除“校验解析 → 实际连接”
+    之间 DNS rebinding 窗口的调用方（如 smart3w_http 的直连请求）应改用
+    url_policy_result() 取得同一轮解析的 resolved_ips 并固定连接地址；
+    代理、curl、urllib 等其它路径仍应叠加出站网络策略。
     """
-    allow_error = allowed_hosts_error(url)
-    if allow_error:
-        return allow_error
-    if env_flag("SMART3W_ALLOW_PRIVATE_IPS", False):
-        return None
-    raw = (url or "").strip()
-    if not raw or any(ord(ch) < 0x20 for ch in raw):
-        return "URL 格式无效"
-    try:
-        parsed = urllib.parse.urlsplit(raw)
-        host = (parsed.hostname or "").strip().strip("[]")
-    except ValueError:
-        return "URL 格式无效"
-    if not host:
-        return "URL 缺少主机名"
-    host = host.split("%", 1)[0].rstrip(".")
-    if not host or any(ch.isspace() for ch in host):
-        return "URL 主机名包含非法字符"
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        if trust_proxy_dns() and not host_bypasses_proxy(host):
-            if _is_local_hostname(host):
-                return "禁止访问本地主机名"
-            return None  # 由可信代理解析目标域名
-        ips = resolve_target_ips(host)
-        if not ips:
-            # 显式白名单是运维已知目标，DNS 失败时保持原有放行语义。
-            allowed = get_allowed_hosts()
-            if allowed and host_is_allowed(host, allowed):
-                return None
-            # 代理模式下不能把本地 DNS 失败当成公网目标放行：代理可能自行解析
-            # 到内网地址，形成 SSRF 绕过。
-            if proxy_configured() and not host_bypasses_proxy(host):
-                return "目标域名本地解析失败，代理模式下拒绝放行"
-            # 直连模式同样默认拒绝（fail-closed）：解析失败可能被后续连接流程
-            # 用不同的解析结果利用。显式设置 SMART3W_ALLOW_UNRESOLVED=1 才放行。
-            if env_flag("SMART3W_ALLOW_UNRESOLVED", False):
-                return None
-            return "目标域名本地解析失败，已拒绝放行（可设置 SMART3W_ALLOW_UNRESOLVED=1 放行）"
-        blocked = [ip for ip in ips if is_private_ip(ip)]
-        if blocked:
-            return f"目标主机解析到内网/保留地址，已拦截: {', '.join(blocked)}"
-        return None
-    if is_private_ip(host):
-        return f"目标 IP 属于内网/保留地址，已拦截: {host}"
-    return None
+    return _ssrf_check(url).error
 
 
 def url_shape_error(url: str, max_length: int = 8192) -> str | None:
@@ -423,7 +471,23 @@ def url_policy_error(url: str, max_length: int = 8192) -> str | None:
     shape_error = url_shape_error(url, max_length=max_length)
     if shape_error:
         return shape_error
-    return ssrf_blocked(url)
+    return _ssrf_check(url).error
+
+
+def url_policy_result(url: str, max_length: int = 8192) -> UrlPolicyResult:
+    """与 url_policy_error 同规则的校验，并返回本轮策略解析出的目标快照。
+
+    仅 url_shape_error 与 _ssrf_check 通过后，resolved_ips 才可能是非空；
+    它来自本次校验调用 resolve_target_ips 的结果，调用方应直接把 TCP
+    连接固定到这些地址，而不是再次解析主机名。放行但 resolved_ips 为空
+    （代理信任 DNS、白名单/ALLOW_UNRESOLVED 放行、允许私网时解析失败等）
+    表示“策略放行但无法固定”，直连固定模式必须 fail-closed，不得退回
+    系统 DNS 解析后直接连接。
+    """
+    shape_error = url_shape_error(url, max_length=max_length)
+    if shape_error:
+        return UrlPolicyResult(shape_error)
+    return _ssrf_check(url, capture_targets=True)
 
 
 class PolicyRedirectHandler(urllib.request.HTTPRedirectHandler):

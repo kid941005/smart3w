@@ -93,16 +93,20 @@ def test_free_list_empty_is_explicit_and_overrides_env(config_env, monkeypatch):
 def test_default_provider_validation_and_env_reset(config_env, monkeypatch):
     monkeypatch.setenv("SMART3W_SEARCH_PROVIDER", "tavily")
     assert cfg.resolve_requested_provider("") == "tavily"
-    for value in ("free", "priority", "auto", "exa", "yuanbao-search"):
+    for value in ("free", "priority", "auto", "multi", "deep", "exa", "yuanbao-search"):
         cfg.set_default_provider(value)
         expected = "yuanbao" if value == "yuanbao-search" else value
         assert cfg.load_provider_config()["default_provider"] == expected
+        assert cfg.resolve_requested_provider("") == expected
     cfg.set_default_provider("env")
     assert cfg.load_provider_config()["default_provider"] is None
-    with pytest.raises(cfg.ProviderConfigError):
-        cfg.set_default_provider("nonexistent")
+    before = config_env.read_bytes()
+    for bad in ("nonexistent", "balanced", "fusion", "deep-search", "single"):
+        with pytest.raises(cfg.ProviderConfigError, match="multi"):
+            cfg.set_default_provider(bad)
     with pytest.raises(cfg.ProviderConfigError):
         cfg.set_default_provider(123)  # type: ignore[arg-type]
+    assert config_env.read_bytes() == before
 
 
 def test_resolve_requested_provider_precedence(config_env, monkeypatch):
@@ -236,11 +240,13 @@ def test_resolve_chain_free_mode_uses_free_list_then_fallback_and_priority(confi
     cfg.set_free_providers(["brave"])
     parsed = parse_query("test query")
     usable, skipped = sp.resolve_chain("free", "exa", parsed)
-    assert usable == ["brave", "exa", "yuanbao", "searxng"]
-    assert {item["provider"] for item in skipped} >= {"deepseek", "tavily", "firecrawl"}
+    # free 模式自动追加全部 keyless-capable 来源（Tavily/Exa/Firecrawl/AnySearch），
+    # 即使没有密钥也按匿名档可用；DeepSeek 与豆包没有密钥仍跳过。
+    assert usable == ["brave", "tavily", "exa", "firecrawl", "anysearch", "yuanbao", "searxng"]
+    assert {item["provider"] for item in skipped} >= {"deepseek", "doubao"}
     cfg.set_provider_enabled("brave", False)
     usable, skipped = sp.resolve_chain("free", "exa", parsed)
-    assert usable == ["exa", "yuanbao", "searxng"]
+    assert usable == ["tavily", "exa", "firecrawl", "anysearch", "yuanbao", "searxng"]
     assert {"provider": "brave", "reason": "已在 WebUI 停用"} in skipped
 
 
@@ -249,10 +255,11 @@ def test_resolve_chain_priority_and_disabled_searxng(config_env):
     cfg.add_provider_key("yuanbao", "yb-key-123456789")
     cfg.set_provider_order(["yuanbao", "exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "doubao", "anysearch"])
     usable, _ = sp.resolve_chain("priority", "", parse_query("test query"))
-    assert usable == ["yuanbao", "exa", "searxng"]
+    # 未配置密钥的 Tavily/Firecrawl/AnySearch 通过匿名档继续可用，Brave/豆包被跳过。
+    assert usable == ["yuanbao", "exa", "searxng", "tavily", "firecrawl", "anysearch"]
     cfg.set_provider_enabled("searxng", False)
     usable, skipped = sp.resolve_chain("priority", "", parse_query("test query"))
-    assert usable == ["yuanbao", "exa"]
+    assert usable == ["yuanbao", "exa", "tavily", "firecrawl", "anysearch"]
     assert any(item["provider"] == "searxng" and "停用" in item["reason"] for item in skipped)
 
 
@@ -262,8 +269,9 @@ def test_resolve_chain_webui_default_applies_when_request_is_empty(config_env):
     cfg.set_free_providers(["brave"])
     cfg.set_default_provider("free")
     usable, _ = sp.resolve_chain("", "", parse_query("test query"))
-    # 免费清单之后是 fallback（默认 searxng），再按 WebUI 优先级补入其余可用 provider。
-    assert usable[:3] == ["brave", "searxng", "exa"]
+    # 免费清单（brave）之后自动追加 keyless-capable 来源（tavily/exa/...），
+    # 再是 fallback（默认 searxng）与 WebUI 优先级补入的其余来源。
+    assert usable[:3] == ["brave", "tavily", "exa"]
 
 
 # ---------- SearXNG 实例地址（WebUI 配置） ----------

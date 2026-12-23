@@ -34,6 +34,7 @@ from smart3w_url_utils import (  # noqa: E402
     proxy_for_url,
     resolve_target_ips,
     url_policy_error,
+    url_policy_result,
 )
 
 try:
@@ -51,6 +52,10 @@ HTML_ACCEPT = "text/html, application/xhtml+xml, */*;q=0.8"
 
 class BlockedURLError(RuntimeError):
     """URL 被 allowlist、SSRF 或 robots 规则拒绝。"""
+
+
+class OutboundPinningError(RuntimeError):
+    """直连请求无法固定到策略校验时解析出的 IP，拒绝退回未固定的系统 DNS。"""
 
 
 class HTTPXUnavailable(RuntimeError):
@@ -113,31 +118,136 @@ def _pinned_ip_for(url: str) -> str | None:
     return candidates[0] if candidates else None
 
 
-class _PinnedBackend:
-    """httpcore 网络后端：把指定主机的 TCP 连接固定到一个已知公网 IP。
+def _normalize_pin_host(host: str) -> str:
+    """把 URL/httpx/httpcore 中的同一主机名归一成稳定映射键。
 
-    TLS 的 SNI/证书校验仍使用 httpcore 传入的原始主机名，因此证书语义不变。
+    去掉方括号、尾点与 IPv6 zone，IP 字面量统一为 compressed 形式，普通
+    主机名转 IDNA ASCII 小写；这样 httpcore 的 origin.host 一定能命中映射。
+    """
+    value = (host or "").strip().strip("[]").lower()
+    value = value.split("%", 1)[0].rstrip(".")
+    if not value:
+        return ""
+    try:
+        return ipaddress.ip_address(value).compressed
+    except ValueError:
+        pass
+    try:
+        return value.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return value
+
+
+def _canonical_ip_literal(value: str) -> str | None:
+    """固定映射的值必须本身就是 IP 字面量，防止误把主机名交给系统再解析。"""
+    try:
+        return ipaddress.ip_address(str(value).strip()).compressed
+    except ValueError:
+        return None
+
+
+class _PinnedBackend:
+    """httpcore 直连网络后端：只允许连接本轮策略校验解析出的固定 IP。
+
+    - 映射键是 httpcore 传来的原始 origin 主机名；映射值是同一次策略校验
+      解析出的 IP 列表。未命中映射时直接抛 OutboundPinningError，绝不交给
+      系统解析器重新解析主机名。
+    - connect_tcp 只建立 TCP；HTTPS 由 httpcore 随后用原始 server_hostname
+      （URL 主机名）调用 stream.start_tls()，Host 头也由 httpx 按原 URL 生成。
+      因此固定连接 IP 不会改变 Host、TLS SNI 或证书主机名校验。
+    - 多个已校验 IP 按解析顺序尝试，共享同一个 connect 超时预算。
     """
 
-    def __init__(self, mapping: dict[str, str]) -> None:
-        self._mapping = mapping
+    def __init__(self, targets: dict[str, str | list[str] | tuple[str, ...]]) -> None:
+        normalized: dict[str, tuple[str, ...]] = {}
+        for host, raw_ips in targets.items():
+            key = _normalize_pin_host(host)
+            ips = (raw_ips,) if isinstance(raw_ips, str) else tuple(raw_ips)
+            values: list[str] = []
+            for raw_ip in ips:
+                ip = _canonical_ip_literal(raw_ip)
+                if ip is None:
+                    raise OutboundPinningError(
+                        f"固定目标必须是 IP 字面量: {host!r} -> {raw_ip!r}"
+                    )
+                if ip not in values:
+                    values.append(ip)
+            if not key or not values:
+                raise OutboundPinningError(f"固定目标缺少主机名或有效 IP: {host!r}")
+            normalized[key] = tuple(values)
+        if not normalized:
+            raise OutboundPinningError("固定目标为空，拒绝建立未固定的直连")
+        self._targets = normalized
+
+    def _targets_for(self, host: str) -> tuple[str, ...]:
+        ips = self._targets.get(_normalize_pin_host(host))
+        if not ips:
+            raise OutboundPinningError(
+                f"直连目标主机 {host!r} 没有本轮校验的固定 IP，拒绝连接"
+            )
+        return ips
 
     def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
         from httpcore._backends.sync import SyncBackend
+        from httpcore._exceptions import ConnectError, ConnectTimeout
 
-        return SyncBackend().connect_tcp(
-            self._mapping.get(host, host), port, timeout, local_address, socket_options
-        )
+        targets = self._targets_for(host)
+        backend = SyncBackend()
+        budget = None if timeout is None else max(0.0, float(timeout))
+        deadline = None if budget is None else time.monotonic() + budget
+        last_error: Exception | None = None
+        for index, ip in enumerate(targets):
+            attempt_timeout = budget
+            if deadline is not None:
+                attempt_timeout = max(0.0, deadline - time.monotonic())
+                if index and attempt_timeout <= 0:
+                    break
+            try:
+                # 只传 IP 字面量给 socket 层：即使 create_connection 内部调用
+                # getaddrinfo，也只是数字地址转换，不会再次解析原主机名。
+                return backend.connect_tcp(
+                    ip,
+                    port,
+                    timeout=attempt_timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (ConnectError, ConnectTimeout) as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise OutboundPinningError(f"直连目标主机 {host!r} 没有可尝试的固定 IP")
 
     def connect_unix_socket(self, path, timeout=None, socket_options=None):
-        from httpcore._backends.sync import SyncBackend
-
-        return SyncBackend().connect_unix_socket(path, timeout, socket_options)
+        raise OutboundPinningError("固定目标直连不允许改用 Unix socket")
 
     def sleep(self, seconds: float) -> None:
-        import time
-
         time.sleep(seconds)
+
+
+def _build_pinned_transport(host: str, resolved_ips: tuple[str, ...], *, verify: bool):
+    """构造只服务本次直连请求的 httpx transport，把 TCP 目标固定到已校验 IP。
+
+    httpx 0.28 的 HTTPTransport 没有公开的 network_backend 注入参数，因此先在
+    新建的空连接池上确认私有属性存在，再替换其网络后端（此时尚无任何连接）。
+    若未来 httpx/httpcore 内部结构变化导致无法确认，立即关闭 transport 并抛
+    OutboundPinningError，绝不静默退回未固定的系统 DNS 直连。
+    """
+    transport = httpx.HTTPTransport(verify=verify, trust_env=False)
+    pool = getattr(transport, "_pool", None)
+    if pool is None or not hasattr(pool, "_network_backend"):
+        transport.close()
+        raise OutboundPinningError(
+            "当前 httpx/httpcore 版本不支持固定直连地址（连接池缺少网络后端），"
+            "拒绝退回未固定的系统 DNS 连接"
+        )
+    try:
+        backend = _PinnedBackend({host: resolved_ips})
+    except Exception:
+        transport.close()
+        raise
+    pool._network_backend = backend
+    return transport
 
 
 def _write_effective(path: str | None, url: str) -> None:
@@ -369,12 +479,18 @@ def _fetch_with_httpx(
     respect_robots: bool = False,
     validate_only: bool = False,
 ) -> str:
-    """抓取 URL，返回最终响应的 Content-Type；失败抛异常。"""
-    # 先做首跳校验：既避免私网请求，也避免在代理配置异常时先触发 httpx 报错
-    blocked = _url_policy_error(url)
-    if blocked:
-        raise BlockedURLError(blocked)
+    """抓取 URL，返回最终响应的 Content-Type；失败抛异常。
+
+    直连（未选中代理）且 SMART3W_DNS_PIN 开启（默认）时，每一跳都用
+    url_policy_result() 做一次策略校验并取得同一轮解析的 IP，随后把这个
+    IP 列表固定进 httpcore 的 TCP 连接后端；策略与连接不再各自解析 DNS。
+    选中代理时目标域名由代理解析，本地不做固定（代理信任边界）。
+    """
     if httpx is None:
+        # 保持原有优先级：先用策略拒绝非法 URL，再提示缺少 httpx。
+        blocked = _url_policy_error(url)
+        if blocked:
+            raise BlockedURLError(blocked)
         raise HTTPXUnavailable("httpx 未安装，无法使用 Python HTTP 抓取")
     timeout = max(1, int(timeout))
     deadline = time.monotonic() + timeout
@@ -389,7 +505,21 @@ def _fetch_with_httpx(
 
     current = url
     for _ in range(max_redirects + 1):
-        blocked = _url_policy_error(current)
+        proxy = _proxy_for(current)
+        pin_direct = proxy is None and env_flag("SMART3W_DNS_PIN", True)
+        pin_host = ""
+        resolved_ips: tuple[str, ...] = ()
+        if pin_direct:
+            # 关键：本轮策略判定与后续固定连接共用这一次 DNS 解析结果，
+            # 不再调用 _pinned_ip_for() 重新解析（否则仍有 rebinding 窗口）。
+            policy = url_policy_result(current)
+            blocked = policy.error
+            pin_host = policy.host
+            resolved_ips = policy.resolved_ips
+        else:
+            # 代理路径由代理解析目标域名，不做直连固定；显式设置
+            # SMART3W_DNS_PIN=0 时也沿用旧的未固定直连行为（opt-out）。
+            blocked = _url_policy_error(current)
         if blocked:
             raise BlockedURLError(blocked)
         if checker is not None and not checker.allows(current):
@@ -397,20 +527,20 @@ def _fetch_with_httpx(
 
         # 每跳单独建客户端：重定向可能改变 host，NO_PROXY/代理选择要随之变化；
         # trust_env=False 避免 httpx 解析 NO_PROXY 中的 [::1] 时报 Invalid port。
-        pinned_ip = _pinned_ip_for(current)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise httpx.TimeoutException(f"抓取超时（>{timeout}s）")
         timeout_obj = httpx.Timeout(remaining, connect=min(remaining, 10))
-        if pinned_ip:
-            parsed = urllib.parse.urlsplit(current)
-            host = (parsed.hostname or "").strip().strip("[]")
-            transport = httpx.HTTPTransport(
-                verify=env_flag("SMART3W_SSL_VERIFY", True), trust_env=False
-            )
-            transport._pool._network_backend = _PinnedBackend(  # type: ignore[assignment]
-                {host: pinned_ip}
-            )
+        verify = env_flag("SMART3W_SSL_VERIFY", True)
+        if pin_direct:
+            if not pin_host or not resolved_ips:
+                # 策略放行但本轮没有可固定的地址（如 ALLOW_UNRESOLVED/白名单
+                # 放行、ALLOW_PRIVATE_IPS 下解析失败）：不得退回系统 DNS 直连。
+                raise OutboundPinningError(
+                    "策略已放行但本轮未解析出可固定的 IP，拒绝未固定的直连: "
+                    f"{current}（如确需关闭固定请显式设置 SMART3W_DNS_PIN=0）"
+                )
+            transport = _build_pinned_transport(pin_host, resolved_ips, verify=verify)
             client = httpx.Client(
                 follow_redirects=False,
                 timeout=timeout_obj,
@@ -422,9 +552,9 @@ def _fetch_with_httpx(
             client = httpx.Client(
                 follow_redirects=False,
                 timeout=timeout_obj,
-                proxy=_proxy_for(current),
+                proxy=proxy,
                 trust_env=False,
-                verify=env_flag("SMART3W_SSL_VERIFY", True),
+                verify=verify,
                 headers=headers,
             )
         with client:

@@ -209,7 +209,8 @@ def test_search_web_free_strategy_uses_free_provider_without_fallback_flag(monke
 def test_search_web_free_strategy_reports_paid_provider_fallback(monkeypatch):
     _clear_search_env(monkeypatch)
     monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "searxng")
-    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["exa"], []))
+    # Brave 只支持认证档，是真正的付费/需 Key 回退来源（Exa 等 keyless-capable 不再算付费回退）。
+    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["brave"], []))
     monkeypatch.setattr(
         core,
         "search_external",
@@ -218,13 +219,13 @@ def test_search_web_free_strategy_reports_paid_provider_fallback(monkeypatch):
                 "title": "T",
                 "url": "https://example.com/a",
                 "snippet": "S",
-                "provider": "exa",
+                "provider": "brave",
                 "provider_rank": 0,
-                "engines": ["exa"],
+                "engines": ["brave"],
             }
         ],
     )
     out = core.search_web("q", count=5, provider="free")
     assert out["success"] is True
-    assert out["provider"] == "exa"
+    assert out["provider"] == "brave"
     assert out["fallback_used"] is True

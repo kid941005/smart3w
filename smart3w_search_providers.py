@@ -12,7 +12,7 @@ import re
 import time
 import urllib.parse
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from html import unescape
 from typing import Any
 
@@ -39,16 +39,34 @@ from smart3w_provider_health import (
     parse_retry_after,
 )
 from smart3w_query import ParsedQuery, parse_query
+from smart3w_quota_ledger import record_quota_usage
+from smart3w_time_capabilities import (
+    brave_freshness,
+    deepseek_time_after,
+    doubao_time_range,
+    exa_time_params,
+    firecrawl_tbs,
+    normalize_time_range,
+    published_in_time_window,
+    rank_chain_by_time,
+    tavily_time_params,
+    time_window,
+    yuanbao_freshness,
+)
 from smart3w_url_utils import proxy_for_url
 
 DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
 EXA_SEARCH_URL = "https://api.exa.ai/search"
+EXA_MCP_URL = "https://mcp.exa.ai/mcp"
 FIRECRAWL_SEARCH_URL = "https://api.firecrawl.dev/v2/search"
 YUANBAO_SEARCH_URL = "https://api.wsa.cloud.tencent.com/SearchPro"
 DOUBAO_SEARCH_URL = "https://open.feedcoopapi.com/search_api/web_search"
 ANYSEARCH_SEARCH_URL = "https://api.anysearch.com/v1/search"
+# 匿名连接使用独立的稳定指纹，不占用也不冒充任何真实 API key 的健康记录。
+KEYLESS_KEY_ID = "<anonymous>"
+KEYLESS_PROVIDERS = frozenset({"tavily", "firecrawl", "anysearch", "exa"})
 EXA_SNIPPET_TEXT_CHARS = 1_500
 MAX_PROVIDER_RESPONSE_BYTES = 4 * 1024 * 1024
 DEFAULT_PROVIDER_TIMEOUT = 20
@@ -121,6 +139,7 @@ class SearchResult:
     score: float = 0.0
     provider: str = ""
     provider_rank: int = 0
+    access_mode: str = "authenticated"
     published_at: str = ""
     published_at_source: str = ""
     authority: int | None = None
@@ -135,6 +154,7 @@ class SearchResult:
             "score": self.score,
             "provider": self.provider,
             "provider_rank": self.provider_rank,
+            "access_mode": self.access_mode or "authenticated",
             "engines": [self.provider] if self.provider else [],
         }
         if self.summary:
@@ -157,9 +177,28 @@ class SearchProvider:
     key_envs: tuple[str, ...] = ()
     multi_key_envs: tuple[str, ...] = ()
     base_url = ""
+    keyless_capable = False
 
     def available(self) -> bool:
-        return bool(self.api_key())
+        return bool(self.api_key()) or bool(self.keyless_capable)
+
+    def _access_tier(self, api_key: str = "", prefer_keyless: bool = False) -> tuple[str, str]:
+        """解析 dual-tier provider 的调用档位；显式 api_key 永远代表 authenticated。
+
+        规则：显式 api_key -> authenticated；prefer_keyless -> 仅 anonymous；否则有已配置 key
+        走 authenticated，无 key 时走 anonymous。调用方绝不跨档重试（不会用 key 绕过匿名配额，
+        也不会在 keyed 配额/限流失败后切到匿名）。
+        """
+        if api_key:
+            return "authenticated", api_key
+        if prefer_keyless and self.keyless_capable:
+            return "anonymous", ""
+        key = self.api_key()
+        if key:
+            return "authenticated", key
+        if self.keyless_capable:
+            return "anonymous", ""
+        raise ProviderError(f"未配置 {self.name} API key", code="MISSING_KEY", retryable=False)
 
     def api_key(self) -> str:
         keys = self.api_keys()
@@ -190,6 +229,7 @@ class SearchProvider:
         need_content: bool,
         intent: str = "",
         api_key: str = "",
+        prefer_keyless: bool = False,
     ) -> list[SearchResult]:
         raise NotImplementedError
 
@@ -197,11 +237,48 @@ class SearchProvider:
         return {
             "name": self.name,
             "available": self.available(),
+            "keyless": bool(self.keyless_capable),
+            "access_modes": provider_access_modes(self.name),
             "key_env": list(self.key_envs),
             "multi_key_env": list(self.multi_key_envs),
             "key_count": len(self.api_keys()),
             "base_url": self.base_url,
         }
+
+
+def anonymous_fingerprint(name: str) -> str:
+    """返回 provider 匿名档的稳定健康指纹（不暴露也不等价于任何真实 key 指纹）。"""
+    return key_fingerprint(str(name or "").strip().lower(), KEYLESS_KEY_ID)
+
+
+def provider_anonymous_fingerprint(name: str) -> str:
+    """公开 API：provider 匿名档指纹；所有 provider 都返回确定值。"""
+    return anonymous_fingerprint(name)
+
+
+def provider_keyless_capable(name: str) -> bool:
+    """公开 API：provider 是否支持无 key 的匿名访问档。"""
+    normalized = str(name or "").strip().lower()
+    provider = PROVIDERS.get(normalized)
+    if provider is not None:
+        return bool(provider.keyless_capable)
+    return normalized in KEYLESS_PROVIDERS
+
+
+def provider_access_modes(name: str) -> list[str]:
+    """公开 API：provider 支持的访问档位；dual-tier 同时列出 anonymous 与 authenticated。"""
+    normalized = str(name or "").strip().lower()
+    if normalized == "searxng":
+        return ["anonymous"]
+    provider = PROVIDERS.get(normalized)
+    if provider is None:
+        return []
+    modes: list[str] = []
+    if provider.keyless_capable:
+        modes.append("anonymous")
+    if provider.key_envs or provider.multi_key_envs:
+        modes.append("authenticated")
+    return modes
 
 
 ERROR_BODY_READ_LIMIT = 16 * 1024
@@ -295,7 +372,7 @@ def _body_retry_after(raw: bytes) -> float | None:
     return None
 
 
-def _request_json(
+def _request_text(
     method: str,
     url: str,
     *,
@@ -303,8 +380,8 @@ def _request_json(
     params: dict[str, Any] | None = None,
     json_body: dict[str, Any] | None = None,
     timeout: int = DEFAULT_PROVIDER_TIMEOUT,
-) -> tuple[int, dict[str, Any]]:
-    """请求固定 provider endpoint，流式读取并限制响应大小。"""
+) -> tuple[int, str]:
+    """请求固定 provider endpoint，流式读取并限制响应大小，返回解码文本（供 JSON/SSE 使用）。"""
     chunks: list[bytes] = []
     # 与抓取路径共用同一套选择逻辑：SMART3W_PROXY_URL 优先于标准代理变量，
     # NO_PROXY 命中则直连。关闭 trust_env 避免 httpx 重复解析方括号 IPv6 的 NO_PROXY。
@@ -353,8 +430,29 @@ def _request_json(
     except httpx.HTTPError as exc:
         raise ProviderError("provider 网络错误", code="NETWORK_ERROR", retryable=True) from exc
 
+    return status, b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _request_json(
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
+    timeout: int = DEFAULT_PROVIDER_TIMEOUT,
+) -> tuple[int, dict[str, Any]]:
+    """请求返回对象 JSON 的 provider endpoint；错误分类与响应大小限制由 _request_text 统一处理。"""
+    status, text = _request_text(
+        method,
+        url,
+        headers=headers,
+        params=params,
+        json_body=json_body,
+        timeout=timeout,
+    )
     try:
-        payload = json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
+        payload = json.loads(text)
     except ValueError as exc:
         raise ProviderError("provider 返回非法 JSON", code="INVALID_JSON", retryable=True) from exc
     if not isinstance(payload, dict):
@@ -409,11 +507,15 @@ def _deepseek_language(language: str) -> str:
 
 
 def _deepseek_time_after(time_range: str, now: datetime | None = None) -> str:
-    days = DEEPSEEK_TIME_RANGE_DAYS.get((time_range or "").strip().lower())
-    if not days:
+    """DeepSeek after: 日期值；支持固定档与自定义相对时长（12h/3d/2w/2mo 等）。
+
+    绝对 after:/before: 边界由原始 query 操作符保留，本函数只计算相对下界；
+    DeepSeek 只有日期精度且无上界，因此相对/固定约束在能力矩阵中为 approximate。
+    """
+    token = normalize_time_range(time_range)
+    if not token:
         return ""
-    current = now or datetime.now(timezone.utc)
-    return (current - timedelta(days=days)).date().isoformat()
+    return deepseek_time_after(token, now=now)
 
 
 def _deepseek_query(
@@ -461,7 +563,9 @@ class DeepSeekProvider(SearchProvider):
     multi_key_envs = ("SMART3W_DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEYS")
     base_url = DEEPSEEK_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+    def search(
+        self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
+    ):
         key = api_key or self.api_key()
         if not key:
             raise ProviderError("未配置 DeepSeek API key", code="MISSING_KEY", retryable=False)
@@ -515,11 +619,12 @@ class TavilyProvider(SearchProvider):
     key_envs = ("SMART3W_TAVILY_API_KEY", "TAVILY_API_KEY")
     multi_key_envs = ("SMART3W_TAVILY_API_KEYS", "TAVILY_API_KEYS")
     base_url = TAVILY_SEARCH_URL
+    keyless_capable = True
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
-        key = api_key or self.api_key()
-        if not key:
-            raise ProviderError("未配置 Tavily API key", code="MISSING_KEY", retryable=False)
+    def search(
+        self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
+    ):
+        mode, key = self._access_tier(api_key, prefer_keyless)
         body: dict[str, Any] = {
             "query": parsed.cleaned or query,
             "max_results": max(1, min(20, count)),
@@ -531,10 +636,17 @@ class TavilyProvider(SearchProvider):
             body["include_domains"] = parsed.sites
         if parsed.exclude_sites:
             body["exclude_domains"] = parsed.exclude_sites
+        body.update(tavily_time_params(time_window(parsed, time_range)))
+        headers = {"Content-Type": "application/json"}
+        if mode == "authenticated":
+            headers["Authorization"] = f"Bearer {key}"
+        else:
+            # Tavily 匿名档：同一 endpoint 与请求体，不带 Authorization，用专用头声明 keyless。
+            headers["x-tavily-access-mode"] = "keyless"
         _, payload = _request_json(
             "POST",
             self.base_url,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            headers=headers,
             json_body=body,
         )
         rows: list[SearchResult] = []
@@ -554,6 +666,7 @@ class TavilyProvider(SearchProvider):
                     score=_score(item.get("score")),
                     provider=self.name,
                     provider_rank=index,
+                    access_mode=mode,
                     published_at=published_at,
                     published_at_source=published_source,
                 )
@@ -567,7 +680,9 @@ class BraveProvider(SearchProvider):
     multi_key_envs = ("SMART3W_BRAVE_API_KEYS", "BRAVE_SEARCH_API_KEYS", "BRAVE_API_KEYS")
     base_url = BRAVE_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+    def search(
+        self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
+    ):
         key = api_key or self.api_key()
         if not key:
             raise ProviderError("未配置 Brave Search API key", code="MISSING_KEY", retryable=False)
@@ -579,7 +694,7 @@ class BraveProvider(SearchProvider):
             "count": max(1, min(20, count)),
             "safesearch": "off",
         }
-        freshness = {"day": "pd", "week": "pw", "month": "pm", "year": "py"}.get(time_range)
+        freshness = brave_freshness(time_window(parsed, time_range))
         if freshness:
             params["freshness"] = freshness
         if language:
@@ -620,19 +735,193 @@ class BraveProvider(SearchProvider):
         return rows
 
 
+def _mcp_json_values(text: str) -> list[dict[str, Any]]:
+    """从 Exa MCP 的 JSON / SSE(data:) / JSONL 响应中提取 JSON-RPC 对象列表。"""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    values: list[dict[str, Any]] = []
+
+    def append_value(obj: Any) -> bool:
+        if isinstance(obj, dict):
+            values.append(obj)
+            return True
+        if isinstance(obj, list):
+            before = len(values)
+            values.extend(item for item in obj if isinstance(item, dict))
+            return len(values) > before
+        return False
+
+    try:
+        whole = json.loads(raw)
+    except ValueError:
+        whole = None
+    else:
+        if append_value(whole):
+            return values
+
+    # SSE：空行分隔事件，事件内多个 data: 行按规范用换行拼接。
+    events: list[str] = []
+    pending: list[str] = []
+    for line in raw.splitlines():
+        if not line.strip():
+            if pending:
+                events.append("\n".join(pending))
+                pending = []
+            continue
+        if line.startswith("data:"):
+            data = line[5:]
+            if data.startswith(" "):
+                data = data[1:]
+            pending.append(data)
+    if pending:
+        events.append("\n".join(pending))
+    for event in events:
+        try:
+            append_value(json.loads(event))
+        except ValueError:
+            continue
+    if values:
+        return values
+
+    # 兼容每个 data: 行各自是一个完整 JSON 对象，以及无 data: 前缀的逐行 JSON。
+    candidates: list[str] = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("data:"):
+            candidates.append(stripped[5:].strip())
+        elif stripped.startswith(("{", "[")):
+            candidates.append(stripped)
+    for candidate in candidates:
+        try:
+            append_value(json.loads(candidate))
+        except ValueError:
+            continue
+    return values
+
+
+def _exa_mcp_texts(text: str) -> list[str]:
+    """解包 JSON-RPC envelope，返回 Exa MCP result.content 的文本块；协议错误抛 ProviderError。"""
+    payloads = _mcp_json_values(text)
+    if not payloads:
+        raise ProviderError("Exa MCP 返回无法解析的响应", code="INVALID_RESPONSE", retryable=True)
+    texts: list[str] = []
+    found_result = False
+    for payload in payloads:
+        error = payload.get("error")
+        if error:
+            code = ""
+            message = ""
+            if isinstance(error, dict):
+                code = str(error.get("code") or error.get("type") or "")
+                message = str(error.get("message") or "")
+            elif isinstance(error, str):
+                message = error
+            raise ProviderError(
+                "Exa MCP 返回 JSON-RPC 错误" + (f"（{code}）" if code else ""),
+                code="EXA_MCP_ERROR",
+                retryable=False,
+                provider_code=_clean_provider_code(code),
+                provider_message=message[:300],
+            )
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            # 兼容非 JSON-RPC 包装但直接返回 MCP result 内容的 JSON 响应。
+            if isinstance(payload.get("content"), list):
+                result = payload
+            else:
+                continue
+        found_result = True
+        blocks = result.get("content")
+        block_texts: list[str] = []
+        if isinstance(blocks, list):
+            for block in blocks:
+                if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                    block_texts.append(block["text"])
+                elif isinstance(block, str):
+                    block_texts.append(block)
+        if result.get("isError"):
+            detail = " ".join(part.strip() for part in block_texts if part.strip())[:300]
+            raise ProviderError(
+                "Exa MCP 工具返回错误",
+                code="EXA_MCP_TOOL_ERROR",
+                retryable=False,
+                provider_message=detail,
+            )
+        texts.extend(block_texts)
+    if not found_result:
+        raise ProviderError("Exa MCP 响应缺少 result", code="INVALID_RESPONSE", retryable=True)
+    return texts
+
+
+def _parse_exa_mcp_rows(text: str, need_content: bool) -> list[SearchResult]:
+    """解析 Exa MCP 文本结果（Title/URL/Published/Highlights 块）为 SearchResult。"""
+    rows: list[SearchResult] = []
+    for block in _exa_mcp_texts(text):
+        if "Title:" not in block and "URL:" not in block:
+            continue
+        for chunk in re.split(r"(?m)^(?=Title:\s*)", block):
+            fields: dict[str, str] = {}
+            current = ""
+            for raw_line in chunk.splitlines():
+                line = raw_line.rstrip()
+                match = re.match(r"^(Title|URL|Published|Published Date|Date|Author|Highlights|Text|Summary|Score):\s?(.*)$", line, re.I)
+                if match:
+                    key = match.group(1).lower()
+                    if key in {"published date", "date"}:
+                        key = "published"
+                    elif key == "summary":
+                        key = "text"
+                    current = key
+                    fields[key] = match.group(2)
+                elif current:
+                    previous = fields.get(current, "")
+                    fields[current] = (previous + "\n" + line) if previous else line
+            url = _text(fields.get("url"))
+            if not url:
+                continue
+            published_at, published_source = _published(fields.get("published", ""), "exa")
+            highlights = _text(fields.get("highlights", ""))
+            text_body = _text(fields.get("text", ""))
+            snippet = highlights or text_body
+            summary = text_body or highlights
+            content = text_body or (highlights if need_content else "")
+            rows.append(
+                SearchResult(
+                    title=_text(fields.get("title")) or url,
+                    url=url,
+                    snippet=snippet,
+                    summary=summary,
+                    content=content,
+                    score=_score(fields.get("score")),
+                    provider="exa",
+                    provider_rank=len(rows),
+                    access_mode="anonymous",
+                    published_at=published_at,
+                    published_at_source=published_source,
+                    site_name=_text(fields.get("author", "")),
+                )
+            )
+    return rows
+
+
 class ExaProvider(SearchProvider):
     name = "exa"
     key_envs = ("SMART3W_EXA_API_KEY", "EXA_API_KEY")
     multi_key_envs = ("SMART3W_EXA_API_KEYS", "EXA_API_KEYS")
     base_url = EXA_SEARCH_URL
+    keyless_capable = True
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
-        key = api_key or self.api_key()
-        if not key:
-            raise ProviderError("未配置 Exa API key", code="MISSING_KEY", retryable=False)
+    def search(
+        self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
+    ):
+        mode, key = self._access_tier(api_key, prefer_keyless)
         search_query = (parsed.cleaned or query or "").strip()
         if not search_query:
             raise ProviderError("Exa query 不能为空", code="INVALID_QUERY", retryable=False)
+        window = time_window(parsed, time_range)
+        if mode == "anonymous":
+            return self._search_anonymous(search_query, window, count, need_content)
         text_limit = MAX_RESULT_CONTENT_CHARS if need_content else EXA_SNIPPET_TEXT_CHARS
         body: dict[str, Any] = {
             "query": search_query,
@@ -643,17 +932,7 @@ class ExaProvider(SearchProvider):
             body["includeDomains"] = parsed.sites
         if parsed.exclude_sites:
             body["excludeDomains"] = parsed.exclude_sites
-        if parsed.after:
-            body["startPublishedDate"] = (
-                parsed.after.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-            )
-        elif time_range in DEEPSEEK_TIME_RANGE_DAYS:
-            start = datetime.now(timezone.utc) - timedelta(days=DEEPSEEK_TIME_RANGE_DAYS[time_range])
-            body["startPublishedDate"] = start.isoformat(timespec="seconds").replace("+00:00", "Z")
-        if parsed.before:
-            body["endPublishedDate"] = (
-                parsed.before.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-            )
+        body.update(exa_time_params(window))
         _, payload = _request_json(
             "POST",
             self.base_url,
@@ -683,11 +962,42 @@ class ExaProvider(SearchProvider):
                     score=_score(item.get("score")),
                     provider=self.name,
                     provider_rank=index,
+                    access_mode=mode,
                     published_at=published_at,
                     published_at_source=published_source,
                     site_name=_text(item.get("author")),
                 )
             )
+        return rows
+
+    def _search_anonymous(
+        self,
+        search_query: str,
+        window: Any,
+        count: int,
+        need_content: bool,
+    ) -> list[SearchResult]:
+        """Exa 公共 MCP 匿名档：tools/call web_search_exa；无日期参数，仅客户端后过滤。"""
+        rpc_body = {
+            "jsonrpc": "2.0",
+            "id": int(time.time() * 1000),
+            "method": "tools/call",
+            "params": {
+                "name": "web_search_exa",
+                "arguments": {"query": search_query, "numResults": max(1, min(100, count))},
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        _, text = _request_text("POST", EXA_MCP_URL, headers=headers, json_body=rpc_body)
+        rows = _parse_exa_mcp_rows(text, need_content)
+        if window is not None and window.active:
+            # MCP 没有 startPublishedDate/endPublishedDate；仅用结果日期后过滤，无日期结果无法确认，丢弃。
+            rows = [row for row in rows if published_in_time_window(row.published_at, window)]
+            for index, row in enumerate(rows):
+                row.provider_rank = index
         return rows
 
 
@@ -696,11 +1006,12 @@ class FirecrawlProvider(SearchProvider):
     key_envs = ("SMART3W_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY")
     multi_key_envs = ("SMART3W_FIRECRAWL_API_KEYS", "FIRECRAWL_API_KEYS")
     base_url = FIRECRAWL_SEARCH_URL
+    keyless_capable = True
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
-        key = api_key or self.api_key()
-        if not key:
-            raise ProviderError("未配置 Firecrawl API key", code="MISSING_KEY", retryable=False)
+    def search(
+        self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
+    ):
+        mode, key = self._access_tier(api_key, prefer_keyless)
         search_query = (parsed.cleaned or query or "").strip()
         if not search_query:
             raise ProviderError("Firecrawl query 不能为空", code="INVALID_QUERY", retryable=False)
@@ -713,17 +1024,32 @@ class FirecrawlProvider(SearchProvider):
             body["includeDomains"] = parsed.sites
         elif parsed.exclude_sites:
             body["excludeDomains"] = parsed.exclude_sites
-        tbs = {"day": "qdr:d", "week": "qdr:w", "month": "qdr:m", "year": "qdr:y"}.get(time_range)
+        tbs = firecrawl_tbs(time_window(parsed, time_range))
         if tbs:
             body["tbs"] = tbs
         if need_content:
             body["scrapeOptions"] = {"formats": [{"type": "markdown"}]}
-        _, payload = _request_json(
-            "POST",
-            self.base_url,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            json_body=body,
-        )
+        headers = {"Content-Type": "application/json"}
+        if mode == "authenticated":
+            headers["Authorization"] = f"Bearer {key}"
+        try:
+            _, payload = _request_json(
+                "POST",
+                self.base_url,
+                headers=headers,
+                json_body=body,
+            )
+        except ProviderError as exc:
+            if mode == "anonymous":
+                # 匿名档受出口 IP 配额/Bot 限制：403 归为 bot_wall（300s 冷却），429 归为 rate_limit。
+                # 只修改匿名调用产生的异常，并确保不带任何 key 信息。
+                if exc.status == 403:
+                    exc.category = "bot_wall"
+                    exc.retryable = True
+                elif exc.status == 429:
+                    exc.category = "rate_limit"
+                    exc.retryable = True
+            raise
         data = payload.get("data")
         items: list[Any] = []
         if isinstance(data, dict):
@@ -761,6 +1087,7 @@ class FirecrawlProvider(SearchProvider):
                     score=_score(item.get("score")),
                     provider=self.name,
                     provider_rank=index,
+                    access_mode=mode,
                     published_at=published_at,
                     published_at_source=published_source,
                     site_name=_text(metadata.get("siteName")) or _text(metadata.get("site_name")),
@@ -809,7 +1136,9 @@ class YuanbaoProvider(SearchProvider):
     )
     base_url = YUANBAO_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+    def search(
+        self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
+    ):
         key = api_key or self.api_key()
         if not key:
             raise ProviderError("未配置元宝搜索 API key", code="MISSING_KEY", retryable=False)
@@ -824,7 +1153,8 @@ class YuanbaoProvider(SearchProvider):
             body["Site"] = parsed.sites[0]
         elif parsed.exclude_sites:
             body["Site"] = "exclude:" + "|".join(parsed.exclude_sites[:5])
-        freshness = {"day": "d1", "week": "d7", "month": "m1", "year": "y1"}.get(time_range)
+        # Freshness 仅支持 d1/d7/m1/y1；自定义/绝对窗口按能力层 best-fit 固定桶近似，不传原始值。
+        freshness = yuanbao_freshness(time_window(parsed, time_range))
         if freshness:
             body["Freshness"] = freshness
         if need_content:
@@ -895,6 +1225,8 @@ class YuanbaoProvider(SearchProvider):
                     site_name=_text(item.get("site")),
                 )
             )
+        # 上游已确认成功（HTTP 与业务响应均有效）；无论解析出多少条都计一次免费额度用量。
+        record_quota_usage(self.name)
         return rows
 
 
@@ -959,7 +1291,9 @@ class DoubaoProvider(SearchProvider):
     )
     base_url = DOUBAO_SEARCH_URL
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
+    def search(
+        self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
+    ):
         key = api_key or self.api_key()
         if not key:
             raise ProviderError("未配置豆包搜索 API key", code="MISSING_KEY", retryable=False)
@@ -980,16 +1314,11 @@ class DoubaoProvider(SearchProvider):
             "Count": limit,
             "Filter": filters,
         }
-        # 豆包 TimeRange 支持 OneDay/OneWeek/OneMonth/OneYear 或 YYYY-MM-DD..YYYY-MM-DD。
-        if parsed.after and parsed.before:
-            body["TimeRange"] = (
-                f"{parsed.after.astimezone(timezone.utc):%Y-%m-%d}.."
-                f"{parsed.before.astimezone(timezone.utc):%Y-%m-%d}"
-            )
-        else:
-            mapped_range = DOUBAO_TIME_RANGES.get((time_range or "").strip().lower())
-            if mapped_range:
-                body["TimeRange"] = mapped_range
+        # 豆包 TimeRange 支持 OneDay/OneWeek/OneMonth/OneYear 或 YYYY-MM-DD..YYYY-MM-DD；
+        # 绝对双边界精确映射，自定义相对/只有 after 时换算为具体日期范围，只有 before 无法构造起点则不下发。
+        mapped_range = doubao_time_range(time_window(parsed, time_range))
+        if mapped_range:
+            body["TimeRange"] = mapped_range
         _, payload = _request_json(
             "POST",
             self.base_url,
@@ -1044,6 +1373,8 @@ class DoubaoProvider(SearchProvider):
                     site_name=_text(item.get("SiteName")) or _text(item.get("Site")),
                 )
             )
+        # 豆包搜索成功响应即消耗共享免费额度；Fetch 不在本服务内，无法在此统计。
+        record_quota_usage(self.name)
         return rows
 
 
@@ -1104,28 +1435,33 @@ class AnySearchProvider(SearchProvider):
         "ANYSEARCH_SEARCH_API_KEYS",
     )
     base_url = ANYSEARCH_SEARCH_URL
+    keyless_capable = True
 
-    def search(self, query, parsed, count, language, time_range, need_content, intent="", api_key=""):
-        key = api_key or self.api_key()
-        if not key:
-            raise ProviderError("未配置 AnySearch API key", code="MISSING_KEY", retryable=False)
+    def search(
+        self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
+    ):
+        mode, key = self._access_tier(api_key, prefer_keyless)
         search_query = (parsed.cleaned or query or "").strip()
         if not search_query:
             raise ProviderError("AnySearch query 不能为空", code="INVALID_QUERY", retryable=False)
         limit = max(1, min(MAX_ANYSEARCH_RESULTS, count))
         # 官方接口仅承诺 query / max_results；language、time_range、站点过滤等参数不伪造。
         body: dict[str, Any] = {"query": search_query, "max_results": limit}
+        headers = {"Content-Type": "application/json"}
+        if mode == "authenticated":
+            headers["Authorization"] = f"Bearer {key}"
         _, payload = _request_json(
             "POST",
             self.base_url,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            headers=headers,
             json_body=body,
             timeout=DEFAULT_PROVIDER_TIMEOUT,
         )
         if not isinstance(payload, dict):
             raise ProviderError("AnySearch 返回无效响应", code="INVALID_RESPONSE", retryable=True)
         if payload.get("code") not in (0, "0"):
-            _raise_anysearch_error(payload, key)
+            # 匿名档不持有 key，错误信息净化只处理 Bearer；不冒充任何已配置 key。
+            _raise_anysearch_error(payload, key if mode == "authenticated" else "")
         data = payload.get("data")
         raw_items = data.get("results") if isinstance(data, dict) else None
         if raw_items is None:
@@ -1151,8 +1487,11 @@ class AnySearchProvider(SearchProvider):
                     content="",
                     provider=self.name,
                     provider_rank=len(rows),
+                    access_mode=mode,
                 )
             )
+        # AnySearch 的匿名/认证成功调用都计入同一每日本地桶。
+        record_quota_usage(self.name)
         return rows
 
 
@@ -1174,7 +1513,14 @@ def provider_names() -> list[str]:
 
 def provider_status() -> list[dict[str, Any]]:
     return [
-        {"name": "searxng", "available": True, "key_env": [], "base_url": effective_searxng_instance()},
+        {
+            "name": "searxng",
+            "available": True,
+            "keyless": False,
+            "access_modes": ["anonymous"],
+            "key_env": [],
+            "base_url": effective_searxng_instance(),
+        },
         *[PROVIDERS[name].status() for name in EXTERNAL_PROVIDER_ORDER],
     ]
 
@@ -1187,6 +1533,9 @@ def provider_health_status(health: ProviderHealthStore | None = None) -> list[di
         provider = PROVIDERS[name]
         info = provider.status()
         ids = [key_fingerprint(name, key) for key in provider.api_keys()]
+        if not ids and provider.keyless_capable:
+            # 未配置真实 key 时诊断的是匿名档健康：使用独立匿名指纹，不报 not_configured。
+            ids = [anonymous_fingerprint(name)]
         info["health"] = store.status(name, ids) if ids else {
             "provider": name,
             "state": "not_configured",
@@ -1212,7 +1561,11 @@ def _configured_chain(value: str) -> list[str]:
 
 
 def free_provider_chain() -> list[str]:
-    """免费优先清单：WebUI 保存值优先；否则读取环境变量；默认仅自托管 SearXNG。"""
+    """返回用户声明的免费优先清单（默认仅自托管 SearXNG）。
+
+    这里只表示显式声明的顺序；resolve_chain('free') 还会自动追加 keyless-capable
+    provider（匿名免费档），无需用户手工配置这些 provider。
+    """
     config = load_provider_config(strict=False)
     if config.get("free_order") is not None:
         return list(config["free_order"])
@@ -1221,13 +1574,19 @@ def free_provider_chain() -> list[str]:
     return names or list(DEFAULT_FREE_PROVIDERS)
 
 
-def _auto_chain(parsed: ParsedQuery, need_content: bool, engines: str, categories: str) -> list[str]:
+def _auto_chain(
+    parsed: ParsedQuery,
+    need_content: bool,
+    engines: str,
+    categories: str,
+    time_range: str = "",
+) -> list[str]:
     if engines.strip() or categories.strip():
         return ["searxng", *EXTERNAL_PROVIDER_ORDER]
     if parsed.sites or parsed.exclude_sites or parsed.language or parsed.after or parsed.before:
-        return [*EXTERNAL_PROVIDER_ORDER, "searxng"]
-    if need_content:
-        return [
+        chain = [*EXTERNAL_PROVIDER_ORDER, "searxng"]
+    elif need_content:
+        chain = [
             "deepseek",
             "tavily",
             "exa",
@@ -1238,7 +1597,12 @@ def _auto_chain(parsed: ParsedQuery, need_content: bool, engines: str, categorie
             "searxng",
             "brave",
         ]
-    return [*EXTERNAL_PROVIDER_ORDER, "searxng"]
+    else:
+        chain = [*EXTERNAL_PROVIDER_ORDER, "searxng"]
+    if time_window(parsed, time_range) is not None:
+        # auto 且无显式引擎/分类约束时，把有时间过滤能力的 provider 排在前面（同档保持原顺序）。
+        return rank_chain_by_time(chain, parsed, time_range)
+    return chain
 
 
 def resolve_chain(
@@ -1249,8 +1613,14 @@ def resolve_chain(
     need_content: bool = False,
     engines: str = "",
     categories: str = "",
+    time_range: str = "",
 ) -> tuple[list[str], list[dict[str, str]]]:
-    """返回 (可尝试链, 被跳过的 provider)。显式 provider 缺失 key 或已停用时跳过并记录。"""
+    """返回 (可尝试链, 被跳过的 provider)。显式 provider 缺失 key 或已停用时跳过并记录。
+
+    time_range 可选：auto 模式（未指定 engines/categories 时）和 free 模式在存在有效
+    时间窗口时按时间能力稳定排序；free 模式按匿名档能力排序。keyless provider 无 key
+    时 available() 仍为 True，不会被“未配置 API key”跳过。
+    """
     config = load_provider_config(strict=False)
     requested = resolve_requested_provider(provider)
     fallback_value = fallback.strip() if isinstance(fallback, str) else ""
@@ -1259,13 +1629,28 @@ def resolve_chain(
     fallback_names = _configured_chain(fallback_value)
     priority_order = effective_priority_order(config)
     if requested in ("", "auto"):
-        chain = _auto_chain(parsed, need_content, engines, categories)
+        chain = _auto_chain(parsed, need_content, engines, categories, time_range)
     elif requested == "free":
-        # 免费优先模式：先免费清单，再按调用方的 fallback，最后按 WebUI 顺序追加其余 provider。
-        chain = free_provider_chain()
+        # 免费优先模式：先用户声明的免费清单，再自动追加所有 keyless-capable provider
+        # （free 路由会 prefer_keyless=True，因此即便已配置 key 也走匿名档），然后才按
+        # 调用方 fallback 和 WebUI 顺序追加其余 provider；全程去重。
+        chain = list(dict.fromkeys(free_provider_chain()))
+        for name in EXTERNAL_PROVIDER_ORDER:
+            if name in KEYLESS_PROVIDERS and name not in chain:
+                chain.append(name)
         for name in (*fallback_names, *priority_order):
             if name not in chain:
                 chain.append(name)
+        if time_window(parsed, time_range) is not None:
+            # free 模式对所有 keyless provider 只尝试匿名档；尤其 Exa 匿名 MCP 无日期参数，
+            # 只能 approximate 后过滤，因此不能按它“有 key 时”的 exact 能力排序。
+            free_modes = {
+                name: ("anonymous" if name in KEYLESS_PROVIDERS else "authenticated")
+                for name in chain
+            }
+            chain = rank_chain_by_time(
+                chain, parsed, time_range, access_mode=free_modes
+            )
     elif requested == "priority":
         # 按 WebUI 排序依次尝试；free 清单仍可叠加“免费优先”。
         chain = list(priority_order)
@@ -1384,6 +1769,7 @@ def test_provider_connection(
         "latency_ms": 0,
         "result_count": 0,
         "fingerprint": target_fingerprint,
+        "access_mode": "",
         "category": "",
         "error_code": "",
         "status": 0,
@@ -1397,6 +1783,7 @@ def test_provider_connection(
     if name == SEARXNG:
         if target_fingerprint:
             raise ProviderError("SearXNG 不使用 API Key", code="KEY_NOT_FOUND", retryable=False)
+        result["access_mode"] = "anonymous"
         from smart3w_core import _search_searxng
 
         instance = effective_searxng_instance()
@@ -1430,11 +1817,54 @@ def test_provider_connection(
 
     provider = PROVIDERS[name]
     items = _provider_key_sources(name)
-    if not items:
+    anon_fp = anonymous_fingerprint(name)
+    anonymous_target = bool(target_fingerprint) and target_fingerprint == anon_fp
+    if anonymous_target and not provider.keyless_capable:
+        raise ProviderError("找不到对应的 API Key", code="KEY_NOT_FOUND", retryable=False)
+    if not items and not provider.keyless_capable:
         result.update(category="auth", error_code="MISSING_KEY", message="未配置 API Key")
         result["latency_ms"] = elapsed_ms()
         return result
     store = health if health is not None else get_provider_health_store()
+    # 匿名档：显式传入匿名指纹（即使已有 keys），或 provider 支持 keyless 且没有任何 keys。
+    # 匿名测试只调用 keyless 档，不携带/不消耗任何真实 key，健康记录写入独立匿名指纹。
+    use_anonymous = anonymous_target or (
+        not target_fingerprint and not items and provider.keyless_capable
+    )
+    if use_anonymous:
+        result["fingerprint"] = anon_fp
+        result["access_mode"] = "anonymous"
+        try:
+            rows = provider.search(query, parse_query(query), 3, "", "", False, prefer_keyless=True)
+        except ProviderError as exc:
+            info = store.record_failure(name, anon_fp, exc)
+            result.update(
+                latency_ms=elapsed_ms(),
+                category=str(info.get("category") or classify_provider_error(exc)),
+                error_code=exc.code,
+                status=int(exc.status or 0),
+                message=str(exc)[:300],
+            )
+            return result
+        except Exception:
+            result.update(
+                latency_ms=elapsed_ms(),
+                category="unknown",
+                error_code="INTERNAL_ERROR",
+                message="provider 调用出现内部错误",
+            )
+            return result
+        store.record_success(name, anon_fp)
+        result.update(
+            latency_ms=elapsed_ms(),
+            success=True,
+            result_count=len(rows),
+            category="ok",
+            status=200,
+            message="调用成功",
+        )
+        return result
+
     chosen: tuple[str, str] | None = None
     if target_fingerprint:
         for item in items:
@@ -1458,6 +1888,7 @@ def test_provider_connection(
     raw_key, _label = chosen
     actual_fingerprint = key_fingerprint(name, raw_key)
     result["fingerprint"] = actual_fingerprint
+    result["access_mode"] = "authenticated"
     try:
         rows = provider.search(query, parse_query(query), 3, "", "", False, api_key=raw_key)
     except ProviderError as exc:
@@ -1500,11 +1931,65 @@ def search_external(
     need_content: bool,
     intent: str = "",
     health: ProviderHealthStore | None = None,
+    prefer_keyless: bool = False,
 ) -> list[dict[str, Any]]:
+    """调用第三方 provider 的单次搜索，返回带 access_mode 的结果字典。
+
+    档位语义（严格不跨档）：
+    - prefer_keyless=True 且 provider 为 dual-tier：只尝试匿名档，即使配置了 keys 也不用，
+      不会用 keyed 配额绕过匿名限流；失败后不在本次调用内切换 keyed。
+    - prefer_keyless=False：有配置 keys 时只走 keyed 多 key 健康轮换；keyed 的鉴权/配额/限流/
+      风控失败都不会切到匿名档。没有 keys 且 keyless-capable 时自动走匿名档。
+    - 匿名档的冷却与健康记录只使用 anonymous_fingerprint(name)，不占用/不冒充真实 key。
+    - 显式 key 不在本函数参数中；provider.search 的显式 api_key 永远代表 authenticated。
+    """
     provider = PROVIDERS.get(name)
     if provider is None:
         raise ProviderError(f"未知 provider: {name}", code="UNKNOWN_PROVIDER", retryable=False)
     keys = provider.api_keys()
+    store = health if health is not None else get_provider_health_store()
+    if provider.keyless_capable and (prefer_keyless or not keys):
+        # 免费/匿名模式：严格只用匿名档，绝不因匿名失败回退到任何真实 key。
+        anon_id = anonymous_fingerprint(name)
+        cooldown = store.cooldown_info(name, anon_id)
+        if cooldown is not None:
+            remaining = float(cooldown["retry_after_seconds"])
+            error = ProviderError(
+                f"{name} 匿名免费档冷却中，约 {max(1, int(remaining + 0.999))} 秒后重试",
+                code="PROVIDER_COOLDOWN",
+                retryable=True,
+                retry_after=remaining,
+                category=str(cooldown["category"]),
+            )
+            error.health = {
+                "category": str(cooldown["category"]),
+                "cooldown_seconds": remaining,
+                "cooldown_until": cooldown.get("cooldown_until"),
+            }
+            raise error
+        try:
+            rows = provider.search(
+                query,
+                parsed,
+                count,
+                language,
+                time_range,
+                need_content,
+                intent=intent,
+                prefer_keyless=True,
+            )
+        except ProviderError as exc:
+            info = store.record_failure(name, anon_id, exc)
+            exc.category = str(info["category"])
+            exc.health = info
+            raise
+        store.record_success(name, anon_id)
+        anonymous_rows: list[dict[str, Any]] = []
+        for row in rows:
+            item = row.to_dict()
+            item["access_mode"] = "anonymous"
+            anonymous_rows.append(item)
+        return anonymous_rows
     if not keys:
         # 保留各 provider 原有的缺少 key 报错；正常调用链已在 resolve_chain 过滤。
         return [
@@ -1513,7 +1998,6 @@ def search_external(
                 query, parsed, count, language, time_range, need_content, intent=intent
             )
         ]
-    store = health if health is not None else get_provider_health_store()
     key_ids = [key_fingerprint(name, key) for key in keys]
     key_by_id = dict(zip(key_ids, keys))
     ready = store.candidate_keys(name, key_ids)
@@ -1562,7 +2046,12 @@ def search_external(
                 continue
             raise
         store.record_success(name, key_id)
-        return [row.to_dict() for row in rows]
+        keyed_rows: list[dict[str, Any]] = []
+        for row in rows:
+            item = row.to_dict()
+            item["access_mode"] = "authenticated"
+            keyed_rows.append(item)
+        return keyed_rows
     if last_error is not None:
         raise last_error
     raise ProviderError(f"{name} 没有可用的 API key", code="MISSING_KEY", retryable=False, category="auth")

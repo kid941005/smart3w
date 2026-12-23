@@ -65,6 +65,7 @@ from smart3w_interact import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 
     run_interaction,
     validate_profile,
 )
+from smart3w_mcp_boundary import wrap_mcp_tool
 from smart3w_provider_config import effective_searxng_instance
 from smart3w_runtime_settings import get_runtime_setting, register_reset_hook
 from smart3w_search_providers import provider_health_status  # noqa: F401 - 供 doctor 通过 srv 报告 provider 健康状态
@@ -975,7 +976,7 @@ for _tool in (
     smart3w_sitemap,
     smart3w_doctor,
 ):
-    mcp.tool()(_tool)
+    mcp.tool()(wrap_mcp_tool(_tool))
 
 
 # ---------------------------------------------------------------------------

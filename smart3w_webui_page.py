@@ -364,8 +364,8 @@ a{color:inherit}
 .result-title{font-weight:700}
 .result-meta{margin-top:1px;font-size:11px;opacity:.8;overflow-wrap:anywhere}
 .result-message{margin-top:3px;font-size:11.5px;opacity:.9;overflow-wrap:anywhere}
-.runtime-section,.usage-section{margin-top:30px}
-.runtime-panel,.usage-panel{padding:20px 22px;border:1px solid rgba(190,184,171,.75);border-radius:18px;background:rgba(255,253,248,.88);box-shadow:0 14px 36px -28px rgba(35,43,36,.4)}
+.runtime-section,.usage-section,.quota-section{margin-top:30px}
+.runtime-panel,.usage-panel,.quota-panel{padding:20px 22px;border:1px solid rgba(190,184,171,.75);border-radius:18px;background:rgba(255,253,248,.88);box-shadow:0 14px 36px -28px rgba(35,43,36,.4)}
 .runtime-intro{margin:0 0 14px;font-size:12.5px;line-height:1.75;color:var(--muted)}
 .runtime-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:15px 16px}
 .runtime-group{min-width:0}
@@ -402,7 +402,36 @@ a{color:inherit}
 .usage-links{margin-top:7px;font-size:11px}
 .usage-keys{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:11px;line-height:1.65;color:#68645a;overflow-wrap:anywhere}
 .usage-query-btn{min-width:150px}
-@media (max-width:700px){.runtime-panel,.usage-panel{padding:16px}.runtime-actions{align-items:stretch}.runtime-actions .btn{width:100%}.runtime-status{width:100%}}
+.quota-banner{margin:0 0 13px;padding:11px 13px;border:1px solid #efd6a3;border-radius:11px;background:#fff6e2;font-size:12px;line-height:1.75;color:#694d20;overflow-wrap:anywhere}
+.quota-banner.is-error{border-color:#ecbfb8;background:var(--danger-soft);color:#7f2a22}
+.quota-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px 13px;margin-bottom:12px}
+.quota-toolbar-note{font-size:11.3px;line-height:1.6;color:#847f74}
+.quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.quota-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:15px 16px;border:1px solid var(--line);border-radius:14px;background:#fffdf8}
+.quota-card.is-unknown{border-color:#e6b8af;background:#fff8f5}
+.quota-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.quota-card-title{margin:0;font-size:14px;font-weight:800;line-height:1.45;color:#25342d}
+.quota-badge{flex:0 0 auto;padding:2px 7px;border:1px solid #efd6a3;border-radius:999px;background:#fdf0d5;font-size:10px;font-weight:700;line-height:1.6;color:#85530a;white-space:nowrap}
+.quota-badge.is-error{border-color:#ecbfb8;background:#fbe8e4;color:#8a342a}
+.quota-numbers{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.quota-remain{display:flex;align-items:baseline;gap:6px;color:#162923}
+.quota-remain strong{font-family:var(--font-mono);font-size:29px;line-height:1.15;letter-spacing:-.04em}
+.quota-remain span{font-size:11.5px;color:var(--muted)}
+.quota-used{font-size:11.5px;line-height:1.6;color:#68645a;text-align:right}
+.quota-bar{-webkit-appearance:none;appearance:none;display:block;width:100%;height:7px;border:0;border-radius:999px;overflow:hidden;background:#ece8df}
+.quota-bar::-webkit-progress-bar{border-radius:999px;background:#ece8df}
+.quota-bar::-webkit-progress-value{border-radius:999px;background:linear-gradient(90deg,#1b9a79,#5fb79d)}
+.quota-bar.is-low::-webkit-progress-value{background:linear-gradient(90deg,#d58337,#e5ae68)}
+.quota-bar.is-exhausted::-webkit-progress-value{background:linear-gradient(90deg,#b54438,#d67a6d)}
+.quota-bar::-moz-progress-bar{border-radius:999px;background:linear-gradient(90deg,#1b9a79,#5fb79d)}
+.quota-bar.is-low::-moz-progress-bar{background:linear-gradient(90deg,#d58337,#e5ae68)}
+.quota-bar.is-exhausted::-moz-progress-bar{background:linear-gradient(90deg,#b54438,#d67a6d)}
+.quota-reset{font-size:11.5px;line-height:1.7;color:#3a4841}
+.quota-reset strong{font-weight:700;color:#27362f}
+.quota-copy{margin:0;font-size:11.2px;line-height:1.7;color:#807b70;overflow-wrap:anywhere}
+.quota-copy.is-rule{color:#5d5a51}
+.quota-toolbar .btn[disabled]{opacity:.55;cursor:not-allowed}
+@media (max-width:700px){.runtime-panel,.usage-panel,.quota-panel{padding:16px}.runtime-actions{align-items:stretch}.runtime-actions .btn{width:100%}.runtime-status{width:100%}.quota-toolbar .btn{width:100%}.quota-toolbar-note{width:100%}}
 .page-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;margin-top:28px;padding-top:16px;border-top:1px solid rgba(199,192,178,.6);font-size:11px;line-height:1.7;color:#8a867b}
 /* Toasts */
 .toast-region{position:fixed;right:22px;bottom:22px;z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(360px,calc(100vw - 32px));pointer-events:none}
@@ -568,6 +597,23 @@ a{color:inherit}
         </div>
       </form>
     </section>
+    <section class="quota-section" aria-labelledby="local-quota-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow dark">LOCAL QUOTA ESTIMATE</p>
+          <h2 id="local-quota-title">免费额度本地估算</h2>
+          <p class="section-sub">官方 API 不提供实时用量时，Smart3W 记录自己确认成功的搜索调用并推算本期剩余。这里是本地估算，不是服务商官方余额；多账号、其他客户端或计费差异都可能让实际剩余不同。</p>
+        </div>
+      </div>
+      <div class="quota-panel">
+        <div id="local-quota-banner" class="quota-banner" role="status">正在读取本地用量估算…</div>
+        <div class="quota-toolbar">
+          <span id="local-quota-updated" class="quota-toolbar-note" aria-live="polite"></span>
+          <button id="local-quota-refresh-btn" type="button" class="btn btn-outline btn-small">刷新本地估算</button>
+        </div>
+        <div id="local-quota-list" class="quota-grid" aria-live="polite"></div>
+      </div>
+    </section>
     <section class="usage-section" aria-labelledby="usage-title">
       <div class="section-head">
         <div>
@@ -597,7 +643,7 @@ a{color:inherit}
   'use strict';
 
   var BASE = window.location.pathname.replace(/\/+$/, '') || '/ui';
-  var App = { data: null, busy: false, testing: {}, results: {}, drafts: {}, runtimeDrafts: {}, usage: null, usageLoading: false, usageRequest: 0, dragName: null };
+  var App = { data: null, busy: false, testing: {}, results: {}, drafts: {}, runtimeDrafts: {}, usage: null, usageLoading: false, usageRequest: 0, quotaRefreshing: false, dragName: null };
 
   var bootView = document.getElementById('boot-view');
   var bootSpinner = bootView.querySelector('.spinner');
@@ -623,6 +669,10 @@ a{color:inherit}
   var usageList = document.getElementById('usage-list');
   var usageQueryBtn = document.getElementById('usage-query-btn');
   var usageStatus = document.getElementById('usage-status');
+  var localQuotaList = document.getElementById('local-quota-list');
+  var localQuotaBanner = document.getElementById('local-quota-banner');
+  var localQuotaUpdated = document.getElementById('local-quota-updated');
+  var localQuotaRefreshBtn = document.getElementById('local-quota-refresh-btn');
 
   var ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -763,6 +813,12 @@ a{color:inherit}
     if (mode === 'auto') {
       return '按查询特征（站点、语言、时效、是否需要正文等）自动选择来源；停用和缺少密钥的 provider 仍会被跳过。';
     }
+    if (mode === 'multi') {
+      return '多源融合（均衡）：按当前可用来源顺序并发查询最多 3 个来源，合并去重并按来源共识与本地重排返回；共享等待预算见下方运行设置的“多源融合搜索预算”。与免费优先不同，已配置 API Key 的来源会使用认证档并可能消耗额度。';
+    }
+    if (mode === 'deep') {
+      return '深度多源融合：按当前可用来源顺序并发查询最多 6 个来源，合并去重并按来源共识与本地重排返回；耗时与额度消耗通常高于均衡档，共享等待预算见下方运行设置。已配置 API Key 的来源会使用认证档并可能消耗额度。';
+    }
     var label = mode;
     (data.providers || []).forEach(function (p) { if (p.name === mode) label = p.label; });
     return '优先使用 ' + label + ' 作为默认来源；若不可用，再按 fallback 配置与可用来源顺序回退。';
@@ -773,6 +829,8 @@ a{color:inherit}
     options.push({ value: 'free', label: '免费优先（free）' });
     options.push({ value: 'priority', label: '按卡片顺序（priority）' });
     options.push({ value: 'auto', label: '自动按查询选择（auto）' });
+    options.push({ value: 'multi', label: '多源融合 · 均衡（multi，最多 3 个来源）' });
+    options.push({ value: 'deep', label: '多源融合 · 深度（deep，最多 6 个来源）' });
     (data.providers || []).forEach(function (p) {
       options.push({ value: p.name, label: '仅优先 ' + p.label + '（' + p.name + '）' });
     });
@@ -810,10 +868,14 @@ a{color:inherit}
     if (ok) {
       if (typeof r.latency_ms === 'number') metaParts.push(r.latency_ms + ' ms');
       if (typeof r.result_count === 'number') metaParts.push(r.result_count + ' 条结果');
+      if (r.access_mode === 'anonymous') metaParts.push('匿名免 Key 档');
+      else if (r.access_mode === 'authenticated') metaParts.push('认证 Key 档');
       if (r.fingerprint) metaParts.push('密钥指纹 ' + String(r.fingerprint).slice(0, 6));
       if (message === '调用成功') message = '';
     } else {
       if (r.error_code) metaParts.push(r.error_code);
+      if (r.access_mode === 'anonymous') metaParts.push('匿名免 Key 档');
+      else if (r.access_mode === 'authenticated') metaParts.push('认证 Key 档');
       if (r.status) metaParts.push('HTTP ' + r.status);
       if (typeof r.latency_ms === 'number' && r.latency_ms > 0) metaParts.push(r.latency_ms + ' ms');
     }
@@ -842,7 +904,11 @@ a{color:inherit}
       var multiName = (p.multi_key_envs || [])[0] || '';
       var empty = '';
       if (!p.keys || p.keys.length === 0) {
-        empty = '<div class="empty-keys"><strong>尚未配置 API Key。</strong>可在下方保存到 WebUI，或设置环境变量 <code>' + esc(envNames) + '</code>' + (multiName ? '（也支持 <code>' + esc(multiName) + '</code> 配置多个密钥）' : '') + '。</div>';
+        if (p.keyless) {
+          empty = '<div class="empty-keys"><strong>未配置 API Key，仍可使用匿名免 Key 档。</strong>匿名档有独立限流与冷却，失败不会借用或切换认证 Key；需要更高额度时再在下方保存到 WebUI，或设置环境变量 <code>' + esc(envNames) + '</code>' + (multiName ? '（也支持 <code>' + esc(multiName) + '</code> 配置多个密钥）' : '') + '。</div>';
+        } else {
+          empty = '<div class="empty-keys"><strong>尚未配置 API Key。</strong>可在下方保存到 WebUI，或设置环境变量 <code>' + esc(envNames) + '</code>' + (multiName ? '（也支持 <code>' + esc(multiName) + '</code> 配置多个密钥）' : '') + '。</div>';
+        }
       }
       var keyHtml = (p.keys || []).map(function (k) { return renderKeyItem(p, k); }).join('');
       var draft = App.drafts[p.name] || '';
@@ -870,9 +936,15 @@ a{color:inherit}
       '</div>';
     }
     var testing = !!App.testing[p.name];
-    var footerHint = p.supports_keys ? '测试会真实调用一次搜索 API（query: OpenAI），结果会更新该密钥的健康状态。' : '测试会真实调用一次 SearXNG（query: OpenAI），不消耗第三方 API 配额。';
-    inner += '<div class="provider-footer"><span class="footer-hint">' + footerHint + '</span><button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '"' + (testing ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试连通性') + '</button></div>';
+    var footerHint = p.supports_keys ? (p.keyless ? '连通性测试会真实调用一次搜索 API（query: OpenAI）。匿名档与认证档健康状态相互独立，不会跨档回退。' : '测试会真实调用一次搜索 API（query: OpenAI），结果会更新该密钥的健康状态。') : '测试会真实调用一次 SearXNG（query: OpenAI），不消耗第三方 API 配额。';
+    var anonymousTest = '';
+    if (p.keyless) {
+      var anonymousTesting = !!App.testing[p.name + ':' + p.anonymous_fingerprint];
+      anonymousTest = '<button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '" data-fingerprint="' + esc(p.anonymous_fingerprint) + '"' + (anonymousTesting ? ' disabled' : '') + '>' + (anonymousTesting ? '测试中…' : '测试匿名免 Key 档') + '</button>';
+    }
+    inner += '<div class="provider-footer"><span class="footer-hint">' + footerHint + '</span><button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '"' + (testing ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试连通性') + '</button>' + anonymousTest + '</div>';
     inner += renderTestPanel(p.name, '');
+    if (p.keyless) inner += renderTestPanel(p.name + ':' + p.anonymous_fingerprint, '');
     return '<div class="provider-body">' + inner + '</div>';
   }
 
@@ -881,6 +953,7 @@ a{color:inherit}
     if (p.free) chips.push('<span class="chip chip-free">★ 免费来源</span>');
     if (!p.enabled) chips.push('<span class="chip chip-disabled">已停用</span>');
     if (!p.available) chips.push('<span class="chip chip-nokey">缺少 API Key</span>');
+    if (p.keyless) chips.push('<span class="chip chip-ready">支持匿名免 Key</span>');
     var meta = '<span>接口：<code>' + esc(p.endpoint) + '</code></span>';
     if (p.docs_url) {
       meta += '<a class="docs-link" href="' + esc(p.docs_url) + '" target="_blank" rel="noopener noreferrer">官方文档 ↗</a>';
@@ -922,6 +995,97 @@ a{color:inherit}
     if (usageQueryBtn) {
       usageQueryBtn.disabled = false;
       usageQueryBtn.textContent = "查询所有可用额度";
+    }
+    clearLocalQuota();
+  }
+
+  function clearLocalQuota() {
+    App.quotaRefreshing = false;
+    if (localQuotaList) localQuotaList.innerHTML = '';
+    if (localQuotaBanner) {
+      localQuotaBanner.classList.remove('is-error');
+      localQuotaBanner.textContent = '正在等待登录后读取本地用量估算…';
+    }
+    if (localQuotaUpdated) localQuotaUpdated.textContent = '';
+    if (localQuotaRefreshBtn) {
+      localQuotaRefreshBtn.disabled = false;
+      localQuotaRefreshBtn.textContent = '刷新本地估算';
+    }
+  }
+
+  function formatQuotaCount(value) {
+    var number = Number(value);
+    return Number.isFinite(number) ? number.toLocaleString('en-US') : '—';
+  }
+
+  function formatQuotaTime(value) {
+    if (!value) return '—';
+    var date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return date.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function renderLocalQuota(quota) {
+    if (!localQuotaList || !localQuotaBanner) return;
+    if (!quota) {
+      clearLocalQuota();
+      return;
+    }
+    var items = Array.isArray(quota.items) ? quota.items : [];
+    var readable = quota.readable !== false;
+    localQuotaBanner.textContent = (readable ? '' : '本地用量账本无法读取，已用与剩余次数暂时未知。' + (quota.error ? '（' + quota.error + '）' : '') + ' ') + String(quota.notice || '');
+    localQuotaBanner.classList.toggle('is-error', !readable);
+    localQuotaUpdated.textContent = '读取于 ' + formatQuotaTime(quota.generated_at) + '（浏览器本地时间）· 只记录 Smart3W 成功调用';
+    localQuotaList.innerHTML = items.map(function (item) {
+      var known = typeof item.used === 'number' && Number.isFinite(item.used) && item.remaining !== null && item.remaining !== undefined;
+      var limit = Number(item.limit) || 0;
+      var used = known ? Number(item.used) : 0;
+      var remaining = known ? Number(item.remaining) : 0;
+      var over = known ? Math.max(0, Number(item.over_limit) || 0) : 0;
+      var pct = known && limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : 0;
+      var fillClass = pct >= 100 ? ' is-exhausted' : (pct >= 80 ? ' is-low' : '');
+      var badgeClass = known ? '' : ' is-error';
+      var badgeText = known ? '本地估算 · 非官方余额' : '本地账本不可读';
+      var numbersHtml = known
+        ? '<div class="quota-remain"><strong>' + esc(formatQuotaCount(remaining)) + '</strong><span>次估算剩余 / 上限 ' + esc(formatQuotaCount(limit)) + ' 次</span></div>'
+        : '<div class="quota-remain"><strong>—</strong><span>已用次数未知</span></div>';
+      var usedText = known
+        ? '已用 ' + formatQuotaCount(used) + ' 次' + (over > 0 ? ' · 超出估算上限 ' + formatQuotaCount(over) + ' 次' : '')
+        : '无法读取本地记录';
+      var barValue = Math.min(used, limit);
+      var barHtml = known
+        ? '<progress class="quota-bar' + fillClass + '" max="' + esc(limit) + '" value="' + esc(barValue) + '" aria-label="' + esc(item.label + ' 估算已用比例') + '" aria-valuetext="已用 ' + esc(used) + ' 次，上限 ' + esc(limit) + ' 次"></progress>'
+        : '<progress class="quota-bar" max="1" value="0" aria-hidden="true"></progress>';
+      return '<article class="quota-card' + (known ? '' : ' is-unknown') + '" data-quota-key="' + esc(item.key || '') + '">' +
+        '<div class="quota-card-head"><h3 class="quota-card-title">' + esc(item.label || item.key || '') + '</h3>' +
+        '<span class="quota-badge' + badgeClass + '">' + esc(badgeText) + '</span></div>' +
+        '<div class="quota-numbers">' + numbersHtml + '<div class="quota-used">' + esc(usedText) + '</div></div>' +
+        barHtml +
+        '<div class="quota-reset"><strong>' + esc(item.reset_basis || '') + '</strong><br>下次重置：' + esc(item.next_reset_local || item.next_reset || '—') + '</div>' +
+        '<p class="quota-copy is-rule">' + esc(item.rule_note || '') + '</p>' +
+        '<p class="quota-copy">' + esc(item.estimate_note || '') + '</p>' +
+        '</article>';
+    }).join('');
+  }
+
+  async function refreshLocalQuota() {
+    if (!App.data || App.quotaRefreshing) return;
+    App.quotaRefreshing = true;
+    localQuotaRefreshBtn.disabled = true;
+    localQuotaRefreshBtn.textContent = '刷新中…';
+    try {
+      var data = await api('/api/state');
+      if (App.data) {
+        App.data.local_quota = data.local_quota;
+        renderLocalQuota(App.data.local_quota);
+        showToast('本地用量估算已刷新');
+      }
+    } catch (error) {
+      handleError(error);
+    } finally {
+      App.quotaRefreshing = false;
+      localQuotaRefreshBtn.disabled = false;
+      localQuotaRefreshBtn.textContent = '刷新本地估算';
     }
   }
 
@@ -1138,6 +1302,7 @@ a{color:inherit}
     document.getElementById('order-chip').textContent = data.order_source === 'webui' ? '调用顺序：已在 WebUI 自定义' : '调用顺序：默认顺序';
     renderStrategy(data);
     renderRuntime(data);
+    renderLocalQuota(data.local_quota);
     providerList.innerHTML = providers.map(function (p, index) { return renderProvider(p, index, data); }).join('');
     bindDrag();
   }
@@ -1355,7 +1520,7 @@ a{color:inherit}
       names.splice(next, 0, name);
       saveOrder(names);
     } else if (action === 'test-provider') {
-      runTest(name, '');
+      runTest(name, btn.dataset.fingerprint || '');
     } else if (action === 'test-key') {
       runTest(name, btn.dataset.fingerprint || '');
     } else if (action === 'delete-key') {
@@ -1424,6 +1589,7 @@ a{color:inherit}
   });
   runtimeResetBtn.addEventListener("click", resetRuntimeSettings);
   usageQueryBtn.addEventListener("click", queryUsage);
+  localQuotaRefreshBtn.addEventListener("click", refreshLocalQuota);
 
   refreshBtn.addEventListener('click', function () { refreshState(true); });
 

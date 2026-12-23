@@ -17,16 +17,26 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from smart3w_dates import normalize_published_at
+from smart3w_fusion import FUSION_PROVIDER_LIMITS, run_fusion, select_fusion_providers
 from smart3w_provider_config import DEFAULT_SEARXNG_INSTANCE, effective_searxng_instance
 from smart3w_provider_health import classify_provider_error
 from smart3w_query import parse_query
 from smart3w_rank import finalize_results
 from smart3w_search_providers import (
+    PROVIDERS,
     ProviderError,
     free_provider_chain,
+    provider_keyless_capable,
     resolve_chain,
     resolve_requested_provider,
     search_external,
+)
+from smart3w_time_capabilities import (
+    rank_chain_by_time,
+    searxng_time_range,
+    time_filter_capability,
+    time_window,
+    validate_time_range,
 )
 from smart3w_url_utils import (
     PolicyRedirectHandler,
@@ -1069,16 +1079,98 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
     return out
 
 
+def _intended_search_access_mode(name: str, requested: str) -> str:
+    """推断本次搜索为该 provider 选择的档位（仅用于元数据，不实际调用上游）。"""
+    if name == "searxng":
+        return "anonymous"
+    if not provider_keyless_capable(name):
+        return "authenticated"
+    if requested == "free":
+        return "anonymous"
+    provider = PROVIDERS.get(name)
+    if provider is not None and not provider.api_keys():
+        return "anonymous"
+    return "authenticated"
+
+
+def _time_filter_metadata(
+    parsed,
+    time_range: str,
+    attempt_modes: dict[str, str],
+    succeeded: list[str],
+    *,
+    used_provider: str,
+    access_mode: str,
+) -> dict[str, object] | None:
+    """生成时间过滤能力的诚实元数据；没有有效时间窗口时返回 None。"""
+    window = time_window(parsed, time_range)
+    if window is None:
+        return None
+    details: list[dict[str, object]] = []
+    for name, mode in attempt_modes.items():
+        capability = time_filter_capability(
+            name, parsed, time_range, access_mode=mode or None
+        )
+        details.append({
+            "provider": name,
+            "access_mode": mode,
+            "succeeded": name in succeeded,
+            **capability,
+        })
+    succeeded_set = set(succeeded)
+    relevant = [item for item in details if item["provider"] in succeeded_set]
+    if not relevant:
+        relevant = details
+    levels = [str(item.get("level") or "unsupported") for item in relevant]
+    ranking = {"exact": 0, "approximate": 1, "unsupported": 2}
+    mode = max(levels, key=lambda item: ranking.get(item, 2)) if levels else "unsupported"
+    fields: list[str] = []
+    notes: list[str] = []
+    for item in relevant:
+        item_fields = item.get("fields")
+        if isinstance(item_fields, (list, tuple)):
+            for field in item_fields:
+                if isinstance(field, str) and field and field not in fields:
+                    fields.append(field)
+        note = str(item.get("notes") or "").strip()
+        if note and note not in notes:
+            notes.append(note)
+    return {
+        "time_range": time_range,
+        "window": {
+            "after": window.after.isoformat() if window.after is not None else "",
+            "before": window.before.isoformat() if window.before is not None else "",
+            "kind": window.kind,
+            "canonical": window.canonical,
+        },
+        "mode": mode,
+        "supports": bool(relevant) and all(bool(item.get("supports")) for item in relevant),
+        "degraded": any(str(item.get("level")) != "exact" for item in relevant),
+        "provider": used_provider,
+        "access_mode": access_mode,
+        "fields": fields,
+        "notes": " ".join(notes),
+        "providers": details,
+    }
+
+
 def search_web(query, count=10, instance=None, language="", time_range="",
                categories="", safesearch=0, engines="", provider="", fallback="",
-               intent="", need_content=False, deadline=None, include_raw=False):
-    """统一搜索入口：provider 链 + 查询操作符 + 统一契约 + 轻量重排。
+               intent="", need_content=False, deadline=None, include_raw=False,
+               fusion_mode="balanced"):
+    """统一搜索入口：provider 链 + 查询操作符 + 时间过滤能力 + 可选多源融合。
 
     provider 留空时按 WebUI 默认策略、SMART3W_SEARCH_PROVIDER、searxng 的优先级解析；
     传 auto 按查询特征选择；传 priority 按 WebUI 卡片顺序选择首个可用来源；
     传 free 先使用 WebUI 免费清单（否则 SMART3W_SEARCH_FREE_PROVIDERS，默认 searxng），
-    全部不可用后再按 fallback 及其余卡片顺序回退。fallback 为空时读取 SMART3W_SEARCH_FALLBACKS。
-    第三方 provider 的 API key 可来自环境变量或 WebUI 配置，未配置的会被跳过并记录原因。
+    并自动追加匿名免 key 档来源，再按 fallback 及其余卡片顺序回退；
+    WebUI 默认策略可设为单源（free/priority/auto/单个 provider 等）或显式多源（multi/deep）；
+    provider 留空时使用该默认，显式 provider 始终优先。传 multi（或 balanced/deep 简写，或默认 multi/deep）
+    按优先级链并发融合多个来源并用 fusion_mode 选档；未保存默认时仍跟随环境变量/单源 searxng。
+    第三方 provider 的 key 可来自环境变量或 WebUI 配置；支持匿名档的 provider 无 key 时
+    自动走匿名档，free 模式对所有双档 provider 显式使用匿名档，绝不跨档重试。
+    time_range 还支持自定义相对时长 <数字><h|d|w|mo|y>；时间过滤为近似或不支持时在
+    time_filter 元数据中标记 degraded，不静默宣称已精确过滤。
     """
     query = (query or "").strip() if isinstance(query, str) else ""
     out = {"success": False, "query": query, "results": [], "result_count": 0}
@@ -1095,8 +1187,13 @@ def search_web(query, count=10, instance=None, language="", time_range="",
     ):
         out["error"] = "safesearch 必须是 0/1/2"
         return out
-    if time_range not in SEARCH_TIME_RANGES:
-        out["error"] = "time_range 必须是 day/week/month/year 之一或留空"
+    if not isinstance(time_range, str):
+        out["error"] = "time_range 必须是 day/week/month/year，或 <数字><h|d|w|mo|y>（如 12h、3d、2mo）之一或留空"
+        return out
+    try:
+        time_range = validate_time_range(time_range)
+    except ValueError as exc:
+        out["error"] = str(exc)
         return out
     if not isinstance(include_raw, bool):
         out["error"] = "include_raw 必须是布尔值"
@@ -1108,15 +1205,53 @@ def search_web(query, count=10, instance=None, language="", time_range="",
     instance = effective_searxng_instance(instance if isinstance(instance, str) else "")
 
     requested = resolve_requested_provider(provider if isinstance(provider, str) else "")
-    chain, skipped = resolve_chain(
-        requested,
-        fallback,
-        parsed,
-        need_content=need_content,
-        engines=engines,
-        categories=categories,
-    )
-    out["provider_requested"] = requested
+    fusion = requested in ("multi", "fusion", "balanced", "deep")
+    selected_fusion_mode = fusion_mode
+    if requested in ("balanced", "deep"):
+        selected_fusion_mode = requested
+    if fusion:
+        if not isinstance(selected_fusion_mode, str):
+            out["error"] = "fusion_mode 必须是 balanced 或 deep"
+            return out
+        selected_fusion_mode = selected_fusion_mode.strip().lower()
+        if selected_fusion_mode not in FUSION_PROVIDER_LIMITS:
+            out["error"] = "fusion_mode 必须是 balanced 或 deep"
+            return out
+        route_requested = "multi"
+    else:
+        route_requested = requested
+
+    if fusion:
+        chain, skipped = resolve_chain(
+            "priority",
+            fallback,
+            parsed,
+            need_content=need_content,
+            engines=engines,
+            categories=categories,
+            time_range=time_range,
+        )
+        fusion_modes = {
+            name: _intended_search_access_mode(name, "priority") for name in chain
+        }
+        if time_window(parsed, time_range) is not None and not (
+            engines.strip() or categories.strip()
+        ):
+            chain = rank_chain_by_time(
+                chain, parsed, time_range, access_mode=fusion_modes
+            )
+        chain = select_fusion_providers(chain, selected_fusion_mode)
+    else:
+        chain, skipped = resolve_chain(
+            requested,
+            fallback,
+            parsed,
+            need_content=need_content,
+            engines=engines,
+            categories=categories,
+            time_range=time_range,
+        )
+    out["provider_requested"] = route_requested
     out["provider_skipped"] = skipped
     if not chain:
         out["error"] = "没有可用的搜索 provider（请检查 API key 或 provider 配置）"
@@ -1133,12 +1268,128 @@ def search_web(query, count=10, instance=None, language="", time_range="",
     external_count = min(50, max(count, count * 2))
     provider_failures: list[dict[str, object]] = []
     auth_skips: list[dict[str, str]] = []
+    attempt_modes: dict[str, str] = {}
+    searx_time = searxng_time_range(time_window(parsed, time_range)) or ""
 
+    if fusion:
+        for name in chain:
+            attempt_modes[name] = fusion_modes.get(name) or _intended_search_access_mode(
+                name, "priority"
+            )
+
+        def _call_fusion_provider(name: str):
+            nonlocal first_searxng, searxng_unresponsive, searxng_error_code
+            if name == "searxng":
+                data = _search_searxng(
+                    query, count, instance, language, searx_time, categories,
+                    safesearch, engines, deadline=deadline, include_raw=include_raw,
+                )
+                unresponsive = data.get("unresponsive_engines")
+                if isinstance(unresponsive, list) and unresponsive:
+                    searxng_unresponsive = unresponsive
+                if not data.get("success"):
+                    if data.get("error_code"):
+                        searxng_error_code = str(data["error_code"])
+                    raise ProviderError(
+                        str(data.get("error") or "搜索失败"),
+                        code=str(data.get("error_code") or "SEARXNG_FAILED"),
+                        retryable=True,
+                    )
+                first_searxng = data
+                normalized: dict[str, dict] = {}
+                _merge_results(
+                    normalized, data.get("results"), "searxng",
+                    include_raw=include_raw, normalized=True,
+                )
+                rows: list[dict] = []
+                for item in normalized.values():
+                    row = dict(item)
+                    row.setdefault("access_mode", "anonymous")
+                    row.setdefault("provider", "searxng")
+                    row.setdefault("engine", "searxng")
+                    rows.append(row)
+                return rows
+            return search_external(
+                name, query, parsed, external_count, language, time_range,
+                need_content, intent=intent,
+            )
+
+        fused = run_fusion(
+            chain, _call_fusion_provider, mode=selected_fusion_mode, count=count
+        )
+        tried = list(fused.get("providers_tried") or chain)
+        succeeded = list(fused.get("providers_succeeded") or [])
+        out["providers_tried"] = tried
+        out["providers_succeeded"] = succeeded
+        out["fusion"] = dict(fused.get("fusion") or {})
+        failures = fused.get("provider_failures") or []
+        if failures:
+            out["provider_failures"] = failures
+        time_meta = _time_filter_metadata(
+            parsed, time_range, attempt_modes, succeeded,
+            used_provider="fusion", access_mode="mixed",
+        )
+        if time_meta is not None:
+            # 顶层档位取实际返回结果来源的汇总；访问档位按实际来源模式标注。
+            modes_used = [attempt_modes.get(name, "") for name in succeeded]
+            unique_modes = sorted({mode for mode in modes_used if mode})
+            time_meta["access_mode"] = (
+                unique_modes[0] if len(unique_modes) == 1 else "mixed"
+                if unique_modes else ""
+            )
+            out["time_filter"] = time_meta
+        if not fused.get("success"):
+            for item in failures:
+                errors.append(f"{item.get('provider')}: {item.get('error')}")
+            out["error"] = "; ".join(errors) or "所有搜索 provider 均未返回结果"
+            out["log"] = out["error"]
+            if searxng_unresponsive:
+                out["unresponsive_engines"] = searxng_unresponsive
+            if searxng_error_code:
+                out["error_code"] = searxng_error_code
+            out["fallback_used"] = False
+            return out
+        results = finalize_results(list(fused.get("results") or []), parsed, count, intent)
+        out.update({
+            "success": True,
+            "provider": "fusion",
+            "engine": "fusion",
+            "results": results,
+            "result_count": len(results),
+            "params": {
+                "language": language,
+                "time_range": time_range,
+                "categories": categories,
+                "safesearch": safesearch,
+                "engines": engines,
+                "intent": intent,
+                "need_content": bool(need_content),
+                "fusion_mode": selected_fusion_mode,
+                "operators": {
+                    "sites": parsed.sites,
+                    "exclude_sites": parsed.exclude_sites,
+                    "phrases": parsed.phrases,
+                    "exclude_phrases": parsed.exclude_phrases,
+                    "exclude_terms": parsed.exclude_terms,
+                    "after": parsed.after.isoformat() if parsed.after else "",
+                    "before": parsed.before.isoformat() if parsed.before else "",
+                },
+            },
+        })
+        out["fallback_used"] = False
+        if searxng_unresponsive:
+            out["unresponsive_engines"] = searxng_unresponsive
+        if errors:
+            out["log"] = "; ".join(errors)
+        return out
+
+    prefer_keyless = requested == "free"
     for name in chain:
+        attempt_modes[name] = _intended_search_access_mode(name, requested)
         if name == "searxng":
             tried.append("searxng")
             data = _search_searxng(
-                query, count, instance, language, time_range, categories, safesearch, engines,
+                query, count, instance, language, searx_time, categories, safesearch, engines,
                 deadline=deadline, include_raw=include_raw,
             )
             if isinstance(data.get("unresponsive_engines"), list) and data["unresponsive_engines"]:
@@ -1164,6 +1415,7 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             rows = search_external(
                 name, query, parsed, external_count, language, time_range, need_content,
                 intent=intent,
+                prefer_keyless=bool(prefer_keyless and provider_keyless_capable(name)),
             )
         except ProviderError as exc:
             errors.append(f"{name}: {exc}")
@@ -1214,6 +1466,12 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         if item["provider"] != used_provider:
             skipped.append(item)
     if not used_provider:
+        time_meta = _time_filter_metadata(
+            parsed, time_range, attempt_modes, [],
+            used_provider="", access_mode="",
+        )
+        if time_meta is not None:
+            out["time_filter"] = time_meta
         out["error"] = "; ".join(errors) or "所有搜索 provider 均失败"
         if searxng_unresponsive:
             out["unresponsive_engines"] = searxng_unresponsive
@@ -1222,13 +1480,17 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         out["log"] = out["error"]
         return out
 
+    used_mode = attempt_modes.get(used_provider, "")
     results = finalize_results(list(merged.values()), parsed, count, intent)
+    for item in results:
+        item.setdefault("access_mode", used_mode)
     out.update({
         "success": True,
         "provider": used_provider,
         "engine": used_provider,
         "results": results,
         "result_count": len(results),
+        "access_mode": used_mode,
         "params": {
             "language": language,
             "time_range": time_range,
@@ -1248,9 +1510,18 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             },
         },
     })
+    time_meta = _time_filter_metadata(
+        parsed, time_range, attempt_modes, [used_provider],
+        used_provider=used_provider, access_mode=used_mode,
+    )
+    if time_meta is not None:
+        out["time_filter"] = time_meta
     if requested == "free":
-        # 免费优先策略：只有落到未声明为免费的 provider 时才算发生了付费后备。
-        out["fallback_used"] = used_provider not in free_provider_chain()
+        # 免费优先策略：用户声明的免费来源或自动追加的匿名免 key 来源都不算付费后备。
+        out["fallback_used"] = (
+            used_provider not in free_provider_chain()
+            and not provider_keyless_capable(used_provider)
+        )
     elif requested == "priority":
         # 已过滤掉停用/缺配置来源；只有首个可用来源失败后落到后续来源才算回退。
         out["fallback_used"] = used_provider != chain[0]

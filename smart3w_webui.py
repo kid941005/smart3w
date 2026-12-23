@@ -41,6 +41,7 @@ from smart3w_provider_config import (
     set_searxng_instance,
 )
 from smart3w_provider_usage import query_all_usage
+from smart3w_quota_ledger import local_quota_state
 from smart3w_runtime_settings import (
     RuntimeSettingsError,
     runtime_settings_state,
@@ -51,7 +52,10 @@ from smart3w_search_providers import (
     free_provider_chain,
     get_provider_health_store,
     key_fingerprint,
+    provider_access_modes,
+    provider_anonymous_fingerprint,
     provider_key_entries,
+    provider_keyless_capable,
     test_provider_connection,
 )
 from smart3w_webui_page import PAGE_HTML
@@ -363,13 +367,17 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
         provider = _provider_object(name)
         key_envs = list(provider.key_envs) if provider is not None else []
         multi_envs = list(provider.multi_key_envs) if provider is not None else []
+        keyless = bool(is_external and provider_keyless_capable(name))
         providers.append(
             {
                 "name": name,
                 **meta,
                 "enabled": name not in disabled,
                 "free": name in free_list,
-                "available": True if not is_external else bool(keys),
+                "available": True if not is_external else bool(keys or keyless),
+                "keyless": keyless,
+                "access_modes": provider_access_modes(name),
+                "anonymous_fingerprint": provider_anonymous_fingerprint(name) if keyless else "",
                 "endpoint": provider.base_url if provider is not None else effective_instance,
                 "key_envs": key_envs,
                 "multi_key_envs": multi_envs,
@@ -403,6 +411,7 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
             "source": instance_source,
         },
         "runtime": runtime_settings_state(),
+        "local_quota": local_quota_state(),
         "providers": providers,
     }
 

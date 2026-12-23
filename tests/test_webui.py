@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -12,9 +13,10 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+import smart3w_quota_ledger as quota_ledger
 import smart3w_webui as ui
 from smart3w_auth import AuthRateLimiter, BearerAuthMiddleware, TokenRegistry
-from smart3w_search_providers import PROVIDERS, key_fingerprint
+from smart3w_search_providers import PROVIDERS, anonymous_fingerprint, key_fingerprint
 from smart3w_version import __version__
 
 TOKEN = "local-unit-token-aaaaaaaaaaaaaaaa"
@@ -415,8 +417,19 @@ def test_state_reports_defaults_metadata_and_environment_free_source(make_ui, mo
         assert item["key_count"] == len(item["keys"]) == 0
         if item["name"] == "searxng":
             assert item["available"] is True and item["supports_keys"] is False
+            assert item["keyless"] is False and item["access_modes"] == ["anonymous"]
+            assert item["anonymous_fingerprint"] == ""
+        elif item["name"] in ("tavily", "exa", "firecrawl", "anysearch"):
+            # 免 Key 匿名档可用：无密钥也显示可用，并公开匿名指纹供单独测试。
+            assert item["available"] is True and item["supports_keys"] is True
+            assert item["keyless"] is True
+            assert item["access_modes"] == ["anonymous", "authenticated"]
+            assert item["anonymous_fingerprint"] == anonymous_fingerprint(item["name"])
+            assert item["endpoint"].startswith("https://") and item["key_envs"]
         else:
             assert item["available"] is False and item["supports_keys"] is True
+            assert item["keyless"] is False and item["access_modes"] == ["authenticated"]
+            assert item["anonymous_fingerprint"] == ""
             assert item["endpoint"].startswith("https://") and item["key_envs"]
     monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "exa, brave")
     monkeypatch.setenv("SMART3W_SEARCH_PROVIDER", "priority")
@@ -473,7 +486,15 @@ def test_order_invalid_payloads_leave_configuration_unchanged(make_ui, payload):
 
 def test_default_provider_modes_env_reset_and_validation(make_ui, monkeypatch):
     client = _logged_in(make_ui).client
-    for value, mode in (("free", "free"), ("priority", "priority"), ("auto", "auto"), ("exa", "exa"), ("exa-search", "exa")):
+    for value, mode in (
+        ("free", "free"),
+        ("priority", "priority"),
+        ("auto", "auto"),
+        ("multi", "multi"),
+        ("deep", "deep"),
+        ("exa", "exa"),
+        ("exa-search", "exa"),
+    ):
         response = client.post("/ui/api/default-provider", json={"value": value}, headers=CSRF)
         assert response.status_code == 200, response.text
         strategy = response.json()["state"]["strategy"]
@@ -491,6 +512,23 @@ def test_default_provider_modes_env_reset_and_validation(make_ui, monkeypatch):
     for bad in ({"value": "bogus"}, {"value": 123}, {"value": ""}, {"value": "   "}, {"value": None}, {}):
         response = client.post("/ui/api/default-provider", json=bad, headers=CSRF)
         assert response.status_code in (400, 409) and response.json()["success"] is False
+
+
+def test_page_exposes_single_and_multi_source_strategy_options(make_ui):
+    client = make_ui().client
+    html = client.get("/ui/").text
+    assert "多源融合 · 均衡（multi，最多 3 个来源）" in html
+    assert "多源融合 · 深度（deep，最多 6 个来源）" in html
+    assert "options.push({ value: 'multi'" in html
+    assert "options.push({ value: 'deep'" in html
+    assert "if (mode === 'multi')" in html
+    assert "if (mode === 'deep')" in html
+    assert "已配置 API Key 的来源会使用认证档并可能消耗额度" in html
+    # 单源策略仍然可显式选择，默认仍是跟随环境变量而非多源。
+    assert "options.push({ value: 'free', label: '免费优先（free）' })" in html
+    assert "options.push({ value: 'priority', label: '按卡片顺序（priority）' })" in html
+    assert "var options = [{ value: 'env', label: '跟随环境变量（' + data.strategy.env_provider + '）' }];" in html
+    assert "var strategySelect = document.getElementById('strategy-select');" in html
 
 
 def test_free_providers_update_empty_override_aliases_and_validation(make_ui, monkeypatch):
@@ -852,7 +890,7 @@ def test_runtime_settings_state_update_reset_and_validation(make_ui, ui_env):
     client = _logged_in(make_ui).client
     initial = client.get("/ui/api/state").json()
     fields = {field["key"]: field for field in initial["runtime"]["fields"]}
-    assert len(fields) == 13
+    assert len(fields) == 14
     assert fields["search_count"]["value"] == 10
     assert fields["read_top"]["value"] == 0
     assert fields["fetch_timeout"]["value"] == 30
@@ -1014,3 +1052,148 @@ def test_provider_usage_query_endpoint_is_auth_csrf_protected_and_read_only(
     )
     assert unauthenticated.status_code == 401
     assert len(calls) == before_calls
+
+
+# ---------- 本地免费额度估算 ----------
+
+
+QUOTA_NOW = datetime(2026, 12, 22, 8, 0, 45, tzinfo=timezone.utc)
+
+
+def _freeze_quota_clock(monkeypatch):
+    real_as_utc = quota_ledger._as_utc
+    monkeypatch.setattr(
+        quota_ledger,
+        "_as_utc",
+        lambda now=None: QUOTA_NOW if now is None else real_as_utc(now),
+    )
+
+
+def _local_item(state: dict, key: str) -> dict:
+    return next(item for item in state["local_quota"]["items"] if item["key"] == key)
+
+
+def test_local_quota_panel_markup_and_page_hooks(make_ui):
+    page = make_ui().client.get("/ui/").text
+    for marker in (
+        'id="local-quota-list"',
+        'id="local-quota-banner"',
+        'id="local-quota-updated"',
+        'id="local-quota-refresh-btn"',
+        "renderLocalQuota",
+        "refreshLocalQuota",
+        "clearLocalQuota",
+        "本地估算 · 非官方余额",
+        "本地账本不可读",
+        "免费额度本地估算",
+        "不是服务商官方余额",
+    ):
+        assert marker in page, marker
+    # 本地额度面板位于官方只读接口查询面板之前，且不引入外部脚本。
+    assert page.index('id="local-quota-title"') < page.index('id="usage-query-btn"')
+    assert 'id="local-quota-refresh-btn" type="button"' in page
+    assert "localQuotaRefreshBtn.addEventListener" in page
+    assert "GET /api/state" not in page  # 只应通过 api('/api/state') 调用
+    assert "api('/api/state')" in page
+    # CSP 的 style-src 只允许 nonce 样式块：进度条必须用原生 progress + CSS 伪元素，
+    # 不能靠 style="width:..." 内联样式（浏览器会拦截导致进度条永远为空）。
+    assert '<progress class="quota-bar' in page
+    assert "quota-bar-fill" not in page
+    assert not re.search(r"\sstyle\s*=", page)
+
+
+def test_local_quota_state_tracks_confirmed_usage_without_counting_dashboard_reads(
+    make_ui, monkeypatch, ui_env
+):
+    _freeze_quota_clock(monkeypatch)
+    client = _logged_in(make_ui).client
+    initial = client.get("/ui/api/state")
+    assert initial.status_code == 200, initial.text
+    initial_state = initial.json()
+    initial_quota = initial_state["local_quota"]
+    assert initial_quota["readable"] is True and initial_quota["error"] == ""
+    assert initial_quota["estimate_only"] is True and initial_quota["official"] is False
+    assert "非官方实时余额" in initial_quota["notice"] and "以服务商控制台为准" in initial_quota["notice"]
+    assert [item["key"] for item in initial_quota["items"]] == ["yuanbao", "doubao", "anysearch"]
+    assert [(item["limit"], item["used"], item["remaining"]) for item in initial_quota["items"]] == [
+        (2000, 0, 2000), (500, 0, 500), (2000, 0, 2000)
+    ]
+    assert all(item["estimate_only"] is True and item["official"] is False for item in initial_quota["items"])
+    assert initial_quota["generated_at"] == QUOTA_NOW.isoformat()
+    # 仅查看状态或刷新页面绝不创建账本、绝不消耗额度，也不创建单独的 provider 配置文件。
+    assert not quota_ledger.quota_ledger_path().exists()
+    assert not ui_env.exists()
+    assert client.get("/ui/api/state").json()["local_quota"]["items"] == initial_quota["items"]
+    assert not quota_ledger.quota_ledger_path().exists()
+
+    # 豆包搜索与豆包搜索 Fetch 是同一个共享桶；AnySearch 和元宝按各自周期计。
+    assert quota_ledger.record_quota_usage("yuanbao") is True
+    for _ in range(3):
+        assert quota_ledger.record_quota_usage("doubao_fetch") is True
+    for _ in range(2):
+        assert quota_ledger.record_quota_usage("doubao") is True
+    for _ in range(4):
+        assert quota_ledger.record_quota_usage("anysearch") is True
+    loaded = client.get("/ui/api/state").json()
+    yuanbao = _local_item(loaded, "yuanbao")
+    doubao = _local_item(loaded, "doubao")
+    anysearch = _local_item(loaded, "anysearch")
+    assert (yuanbao["limit"], yuanbao["used"], yuanbao["remaining"]) == (2000, 1, 1999)
+    assert (doubao["limit"], doubao["used"], doubao["remaining"]) == (500, 5, 495)
+    assert (anysearch["limit"], anysearch["used"], anysearch["remaining"]) == (2000, 4, 1996)
+    assert doubao["providers"] == ["doubao", "doubao_fetch"]
+    assert yuanbao["last_used_at"] == QUOTA_NOW.isoformat()
+    assert yuanbao["reset_basis"] == "每自然月 1 日 00:00（北京时间）重置"
+    assert doubao["reset_basis"] == "每月 1 日 00:00（北京时间）重置"
+    assert anysearch["reset_basis"] == "每日 00:00 UTC（北京时间 08:00）重置"
+    assert yuanbao["next_reset_local"] == "2027-01-01 00:00 北京时间"
+    assert anysearch["next_reset_local"] == "2026-12-23 00:00 UTC"
+    assert "2,000 次/天" in anysearch["rule_note"]
+    assert "2,000 次/自然月" in yuanbao["rule_note"]
+    assert "共享" in doubao["rule_note"] and "500 次" in doubao["rule_note"]
+    assert "仅统计" in anysearch["estimate_note"]
+    # 刷新面板 / 再次打开控制台不会增加用量，也不会调用任何真实上游。
+    for _ in range(3):
+        refreshed = client.get("/ui/api/state").json()
+        assert [(i["key"], i["used"]) for i in refreshed["local_quota"]["items"]] == [
+            ("yuanbao", 1), ("doubao", 5), ("anysearch", 4)
+        ]
+    assert not ui_env.exists()
+    ledger_file = quota_ledger.quota_ledger_path()
+    assert ledger_file.exists() and ledger_file.parent == ui_env.parent
+    saved = json.loads(ledger_file.read_text(encoding="utf-8"))
+    assert set(saved["buckets"]) == {"yuanbao", "doubao", "anysearch"}
+    assert list(ledger_file.parent.glob("*.tmp")) == []
+
+
+def test_unreadable_local_ledger_is_reported_as_unknown_without_overwrite(make_ui, monkeypatch):
+    _freeze_quota_clock(monkeypatch)
+    ledger_file = quota_ledger.quota_ledger_path()
+    ledger_file.parent.mkdir(parents=True, exist_ok=True)
+    corrupt = b'{"version": 1, "buckets": {'
+    ledger_file.write_bytes(corrupt)
+    client = _logged_in(make_ui).client
+    response = client.get("/ui/api/state")
+    assert response.status_code == 200, response.text
+    quota = response.json()["local_quota"]
+    assert quota["readable"] is False
+    assert "不是有效 JSON" in quota["error"]
+    assert quota["official"] is False and quota["estimate_only"] is True
+    assert len(quota["items"]) == 3
+    for item in quota["items"]:
+        assert item["used"] is None and item["remaining"] is None and item["over_limit"] is None
+    # 打开控制台或尝试计量新调用都不会把损坏账本重写为 0 或部分数据。
+    assert quota_ledger.record_quota_usage("yuanbao") is False
+    assert client.get("/ui/api/state").json()["local_quota"]["readable"] is False
+    assert ledger_file.read_bytes() == corrupt
+    assert list(ledger_file.parent.glob("*.tmp")) == []
+
+
+def test_local_quota_state_is_not_exposed_without_login(make_ui):
+    response = make_ui().client.get("/ui/api/state")
+    assert response.status_code == 401
+    assert "local_quota" not in response.text
+    page = make_ui().client.get("/ui/").text
+    assert "renderLocalQuota" in page  # 前端函数存在，但真实数据只由受保护的 /api/state 返回。
+    assert '"local_quota"' not in page
+    assert not quota_ledger.quota_ledger_path().exists()

@@ -289,7 +289,9 @@ def test_doctor_exposes_provider_health_without_key_values(monkeypatch):
     assert set(providers) == {"deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch"}
     assert providers["deepseek"]["key_count"] == 2
     assert providers["deepseek"]["health"]["state"] == "ok"
-    assert providers["tavily"]["health"]["state"] == "not_configured"
+    # Tavily 支持匿名免 Key 档：无密钥时健康状态为 ok（匿名指纹可用），不再标成未配置。
+    assert providers["tavily"]["health"]["state"] == "ok"
+    assert providers["brave"]["health"]["state"] == "not_configured"
     serialized = json.dumps(out, ensure_ascii=False)
     assert "doctor-secret-one" not in serialized and "doctor-secret-two" not in serialized
 

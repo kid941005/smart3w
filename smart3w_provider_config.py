@@ -30,7 +30,7 @@ MAX_SEARXNG_INSTANCE_CHARS = 2048
 CONFIG_VERSION = 1
 MAX_CONFIG_FILE_BYTES = 1024 * 1024
 MAX_API_KEY_CHARS = 8192
-DEFAULT_PROVIDER_MODES = ("free", "priority", "auto")
+DEFAULT_PROVIDER_MODES = ("free", "priority", "auto", "multi", "deep")
 PROVIDER_ALIASES = {
     "searx": "searxng",
     "brave-search": "brave",
@@ -46,6 +46,10 @@ PROVIDER_ALIASES = {
     "any-search": "anysearch",
     "any_search": "anysearch",
 }
+
+_DEFAULT_PROVIDER_ERROR = (
+    f"default_provider 必须是 {'/'.join(DEFAULT_PROVIDER_MODES)} 或已知 provider"
+)
 
 _CONFIG_LOCK = threading.RLock()
 
@@ -175,10 +179,10 @@ def _validate_config(data: object) -> dict[str, Any]:
         name = canonical_provider(raw_default)
         if name == "env":
             default_provider = None
-        elif name in ("free", "priority", "auto") or name in PROVIDER_NAMES:
+        elif name in DEFAULT_PROVIDER_MODES or name in PROVIDER_NAMES:
             default_provider = name
         else:
-            raise ProviderConfigError("default_provider 必须是 free/priority/auto 或已知 provider")
+            raise ProviderConfigError(_DEFAULT_PROVIDER_ERROR)
 
     raw_keys = data.get("keys", {})
     if raw_keys is None:
@@ -368,7 +372,7 @@ def set_default_provider(value: object) -> dict[str, Any]:
         elif name in DEFAULT_PROVIDER_MODES or name in PROVIDER_NAMES:
             normalized = name
         else:
-            raise ProviderConfigError("默认策略必须是 free/priority/auto 或已知 provider")
+            raise ProviderConfigError(_DEFAULT_PROVIDER_ERROR)
 
     def mutate(config: dict[str, Any]) -> None:
         config["default_provider"] = normalized
@@ -444,7 +448,11 @@ def effective_priority_order(config: dict[str, Any] | None = None) -> list[str]:
 
 
 def resolve_requested_provider(provider: str = "") -> str:
-    """显式 provider 优先；否则 WebUI 默认策略覆盖环境变量，最后回退 searxng。"""
+    """显式 provider 优先；否则 WebUI 默认策略覆盖环境变量，最后回退 searxng。
+
+    WebUI 默认策略中的 multi/deep 分别启用均衡（最多 3 个来源）与深度
+    （最多 6 个来源）并发融合；其余模式仍只采用首个可用来源的结果。
+    """
     explicit = provider.strip().lower() if isinstance(provider, str) else ""
     if explicit:
         return explicit

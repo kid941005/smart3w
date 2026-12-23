@@ -299,7 +299,7 @@ def test_free_mode_defaults_to_searxng_before_paid(monkeypatch):
     _set_all_external_keys(monkeypatch)
     chain, skipped = sp.resolve_chain("free", "", parse_query("q"))
 
-    assert chain == ["searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch"]
+    assert chain == ["searxng", "tavily", "exa", "firecrawl", "anysearch", "deepseek", "brave", "yuanbao", "doubao"]
     assert skipped == []
 
 
@@ -309,7 +309,7 @@ def test_free_mode_honors_custom_order_and_aliases(monkeypatch):
     monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "yuanbao-search, tavily, searx")
     chain, skipped = sp.resolve_chain("free", "", parse_query("q"))
 
-    assert chain == ["yuanbao", "tavily", "searxng", "deepseek", "brave", "exa", "firecrawl", "doubao", "anysearch"]
+    assert chain == ["yuanbao", "tavily", "searxng", "exa", "firecrawl", "anysearch", "deepseek", "brave", "doubao"]
     assert skipped == []
 
 
@@ -319,7 +319,7 @@ def test_free_mode_skips_unconfigured_but_keeps_searxng_fallback(monkeypatch):
     monkeypatch.setenv("SMART3W_SEARCH_FREE_PROVIDERS", "nonesuch,exa-search,brave")
     chain, skipped = sp.resolve_chain("free", "", parse_query("q"))
 
-    assert chain == ["exa", "searxng"]
+    assert chain == ["exa", "tavily", "firecrawl", "anysearch", "searxng"]
     assert {"provider": "brave", "reason": "未配置 API key"} in skipped
 
 
@@ -329,7 +329,7 @@ def test_free_mode_paid_fallback_argument_overrides_default_order(monkeypatch):
     chain, skipped = sp.resolve_chain("free", "firecrawl, exa", parse_query("q"))
 
     assert chain == [
-        "searxng", "firecrawl", "exa", "deepseek", "tavily", "brave", "yuanbao", "doubao", "anysearch"
+        "searxng", "tavily", "exa", "firecrawl", "anysearch", "deepseek", "brave", "yuanbao", "doubao"
     ]
     assert skipped == []
 

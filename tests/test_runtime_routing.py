@@ -125,3 +125,69 @@ def test_mcp_search_cache_separates_results_before_and_after_default_strategy_ch
     assert third["provider"] == "route-2"
     assert fourth.get("cached") is True
     assert fourth["provider"] == "route-2"
+
+
+def test_webui_default_multi_and_deep_use_fusion_while_single_mode_and_explicit_override_do_not(monkeypatch, tmp_path):
+    _isolate_routing(monkeypatch, tmp_path)
+    chain = ["searxng", "tavily", "brave", "exa", "firecrawl"]
+    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (list(chain), []))
+    calls = []
+
+    def row(name):
+        return {
+            "title": f"{name} result",
+            "url": f"https://{name}.example/article",
+            "snippet": "routing probe",
+            "provider": name,
+            "provider_rank": 0,
+            "engines": [name],
+        }
+
+    def fake_external(name, *args, **kwargs):
+        calls.append(name)
+        return [row(name)]
+
+    def fake_searxng(*args, **kwargs):
+        calls.append("searxng")
+        return {
+            "success": True,
+            "instance": "https://searx.example",
+            "results": [row("searxng")],
+            "result_count": 1,
+        }
+
+    monkeypatch.setattr(core, "search_external", fake_external)
+    monkeypatch.setattr(core, "_search_searxng", fake_searxng)
+    cfg.set_default_provider("multi")
+    balanced = core.search_web("webui mode probe", provider="")
+    assert balanced["success"] is True and balanced["provider"] == "fusion"
+    assert balanced["fusion"]["mode"] == "balanced"
+    assert balanced["providers_tried"] == chain[:3]
+    assert sorted(calls) == sorted(chain[:3])
+    assert balanced["result_count"] == 3
+
+    calls.clear()
+    cfg.set_default_provider("deep")
+    deep = core.search_web("webui mode probe", provider="")
+    assert deep["success"] is True and deep["provider"] == "fusion"
+    assert deep["fusion"]["mode"] == "deep"
+    assert deep["providers_tried"] == chain
+    assert sorted(calls) == sorted(chain)
+    assert deep["result_count"] == 5
+    assert cfg.search_routing_signature("") != cfg.search_routing_signature("searxng")
+
+    # 切回单源策略后不再并发融合，只采用首个可用来源。
+    calls.clear()
+    cfg.set_default_provider("priority")
+    single = core.search_web("webui mode probe", provider="")
+    assert single["success"] is True and single["provider"] == "searxng"
+    assert "fusion" not in single
+    assert calls == ["searxng"]
+
+    # WebUI 默认设为多源时，调用方显式指定单源仍然优先。
+    calls.clear()
+    cfg.set_default_provider("deep")
+    explicit = core.search_web("webui mode probe", provider="searxng")
+    assert explicit["success"] is True and explicit["provider"] == "searxng"
+    assert "fusion" not in explicit
+    assert calls == ["searxng"]

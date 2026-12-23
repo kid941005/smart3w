@@ -172,6 +172,17 @@ RUNTIME_SPECS: tuple[RuntimeSettingSpec, ...] = (
         description="递归抓取未显式传 max_pages 时使用的页面数量上限。",
         unit="页",
     ),
+    RuntimeSettingSpec(
+        key="fusion_search_budget_seconds",
+        env=None,
+        default=30,
+        minimum=2,
+        maximum=120,
+        group="搜索与缓存",
+        label="多源融合搜索预算",
+        description="WebUI 默认选择多源融合或显式 provider=multi/deep 时，并发查询多个搜索来源共享的总等待预算；超过预算后使用已返回的结果。",
+        unit="秒",
+    ),
 )
 
 RUNTIME_SPECS_BY_KEY: dict[str, RuntimeSettingSpec] = {spec.key: spec for spec in RUNTIME_SPECS}

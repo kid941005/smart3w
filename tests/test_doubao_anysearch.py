@@ -487,10 +487,11 @@ def test_anysearch_count_is_clamped(monkeypatch, count, expected):
 
 
 def test_anysearch_missing_key_and_empty_query(monkeypatch):
-    with pytest.raises(sp.ProviderError) as excinfo:
-        sp.PROVIDERS["anysearch"].search("q", parse_query("q"), 5, "", "", False)
-    assert excinfo.value.code == "MISSING_KEY"
-    assert excinfo.value.retryable is False
+    # AnySearch 支持匿名免 Key 档：无密钥时仍可调用，且不携带 Authorization。
+    captured = _capture(monkeypatch, _anysearch_payload([]))
+    rows = sp.PROVIDERS["anysearch"].search("q", parse_query("q"), 5, "", "", False)
+    assert rows == []
+    assert "Authorization" not in captured["headers"]
     monkeypatch.setenv("ANYSEARCH_API_KEY", "as-key")
     with pytest.raises(sp.ProviderError) as excinfo:
         sp.PROVIDERS["anysearch"].search("   ", parse_query("   "), 5, "", "", False)
@@ -819,11 +820,16 @@ def test_auto_chain_need_content_includes_new_providers(monkeypatch):
     assert skipped == []
 
 
-def test_auto_chain_skips_unconfigured_new_providers(monkeypatch):
+def test_auto_chain_skips_unconfigured_key_only_new_providers(monkeypatch):
     monkeypatch.setenv("SMART3W_DOUBAO_API_KEY", "only-doubao")
     chain, skipped = sp.resolve_chain("auto", "", parse_query("q"))
-    assert chain == ["doubao", "searxng"]
-    assert {"provider": "anysearch", "reason": "未配置 API key"} in skipped
+    # 免 Key 可用来源（Tavily/Exa/Firecrawl/AnySearch）无密钥也会进入 auto 链，
+    # 只有必须认证的 DeepSeek/Brave/元宝/豆包会被跳过。
+    assert chain == ["tavily", "exa", "firecrawl", "doubao", "anysearch", "searxng"]
+    assert {"provider": "anysearch", "reason": "未配置 API key"} not in skipped
+    assert {"provider": "deepseek", "reason": "未配置 API key"} in skipped
+    assert {"provider": "brave", "reason": "未配置 API key"} in skipped
+    assert {"provider": "yuanbao", "reason": "未配置 API key"} in skipped
     assert {"provider": "doubao", "reason": "未配置 API key"} not in skipped
 
 
@@ -832,14 +838,14 @@ def test_free_chain_includes_new_providers(monkeypatch):
     chain, skipped = sp.resolve_chain("free", "", parse_query("q"))
     assert chain == [
         "searxng",
-        "deepseek",
         "tavily",
-        "brave",
         "exa",
         "firecrawl",
+        "anysearch",
+        "deepseek",
+        "brave",
         "yuanbao",
         "doubao",
-        "anysearch",
     ]
     assert skipped == []
 
@@ -852,11 +858,11 @@ def test_free_chain_custom_order_with_aliases(monkeypatch):
         "anysearch",
         "doubao",
         "tavily",
+        "exa",
+        "firecrawl",
         "searxng",
         "deepseek",
         "brave",
-        "exa",
-        "firecrawl",
         "yuanbao",
     ]
     assert skipped == []
@@ -883,4 +889,3 @@ def test_explicit_and_alias_chains_for_new_providers(monkeypatch):
     chain, skipped = sp.resolve_chain("volcengine", "any-search", parse_query("q"))
     assert chain == ["doubao", "anysearch"]
     assert skipped == []
-
