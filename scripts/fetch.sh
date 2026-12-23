@@ -37,6 +37,13 @@ MAX_DOWNLOAD_BYTES="${SMART3W_MAX_DOWNLOAD_BYTES:-52428800}"
 MAX_REDIRECTS="${SMART3W_MAX_REDIRECTS:-10}"
 EFFECTIVE_URL_FILE=""
 META_FILE=""
+HTTP_META_FILE=""
+IF_NONE_MATCH="${SMART3W_HTTP_IF_NONE_MATCH:-}"
+IF_MODIFIED_SINCE="${SMART3W_HTTP_IF_MODIFIED_SINCE:-}"
+if [[ "$IF_NONE_MATCH" == *$'\n'* || "$IF_NONE_MATCH" == *$'\r'* || "$IF_MODIFIED_SINCE" == *$'\n'* || "$IF_MODIFIED_SINCE" == *$'\r'* ]]; then
+    echo "条件请求头环境变量不能包含换行" >&2
+    exit 1
+fi
 FETCH_CONTENT_TYPE=""
 DASH_SEPARATOR=0
 
@@ -84,6 +91,16 @@ while [[ $# -gt 0 ]]; do
         --meta-out)
             [[ $# -ge 2 ]] || { echo "--meta-out 需要一个参数" >&2; exit 1; }
             META_FILE="$2"; shift 2 ;;
+        --http-meta)
+            [[ $# -ge 2 ]] || { echo "--http-meta 需要一个参数" >&2; exit 1; }
+            HTTP_META_FILE="$2"; shift 2 ;;
+        --if-none-match|--if-modified-since)
+            [[ $# -ge 2 ]] || { echo "$1 需要一个参数" >&2; exit 1; }
+            if [[ "$2" == *$'\n'* || "$2" == *$'\r'* ]]; then
+                echo "$1 条件请求头不能包含换行" >&2; exit 1
+            fi
+            if [[ "$1" == "--if-none-match" ]]; then IF_NONE_MATCH="$2"; else IF_MODIFIED_SINCE="$2"; fi
+            shift 2 ;;
         --language|--time-range|--categories|--safesearch|--engines)
             [[ $# -ge 2 ]] || { echo "$1 需要一个参数" >&2; exit 1; }
             REMOTE_ARGS+=("$1" "$2")
@@ -139,6 +156,50 @@ _show_render_error() {
 # 检查文件是否有效（非空且可读）
 _is_valid_file() {
     [[ -s "$1" ]] && [[ -r "$1" ]]
+}
+
+# 指数退避 + 随机抖动；若 HTTP 元数据带 Retry-After，则把等待时间提升到服务器要求值。
+# SMART3W_RETRY_BASE_MS 默认 500，SMART3W_RETRY_MAX_MS 默认 8000，Retry-After 最大生效 30000ms。
+_retry_delay() {
+    local attempt="$1"
+    local meta="${2:-}"
+    local base_override="${3:-}"
+    local base_ms="${base_override:-${SMART3W_RETRY_BASE_MS:-500}}"
+    local max_ms="${SMART3W_RETRY_MAX_MS:-8000}"
+    local retry_after_max_ms="${SMART3W_RETRY_AFTER_MAX_MS:-30000}"
+    [[ "$base_ms" =~ ^[0-9]+$ ]] || base_ms=500
+    [[ "$max_ms" =~ ^[0-9]+$ ]] || max_ms=8000
+    [[ "$retry_after_max_ms" =~ ^[0-9]+$ ]] || retry_after_max_ms=30000
+    base_ms=$((10#$base_ms))
+    max_ms=$((10#$max_ms))
+    retry_after_max_ms=$((10#$retry_after_max_ms))
+    local shift=$(( attempt > 1 ? attempt - 1 : 0 ))
+    (( shift > 6 )) && shift=6
+    local delay_ms=$(( base_ms * (1 << shift) ))
+    (( delay_ms > max_ms )) && delay_ms=$max_ms
+    local min_ms=$(( delay_ms / 2 ))
+    local span=$(( delay_ms - min_ms + 1 ))
+    local jittered=$(( min_ms + RANDOM % span ))
+    local retry_after=""
+    if [[ -n "$meta" && -s "$meta" ]] && command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+        retry_after=$("$PYTHON_BIN" -c 'import json,sys
+try:
+    value = int(json.load(open(sys.argv[1], encoding="utf-8")).get("retry_after") or 0)
+except Exception:
+    value = 0
+print(value if 0 < value <= 300 else 0)' "$meta" 2>/dev/null || true)
+    fi
+    if [[ "$retry_after" =~ ^[1-9][0-9]*$ ]]; then
+        local ra_ms=$(( 10#$retry_after * 1000 ))
+        (( ra_ms > retry_after_max_ms )) && ra_ms=$retry_after_max_ms
+        (( ra_ms > jittered )) && jittered=$ra_ms
+    fi
+    if (( jittered > 0 )); then
+        local secs=$(( jittered / 1000 ))
+        local ms=$(( jittered % 1000 ))
+        sleep "$(printf '%d.%03d' "$secs" "$ms")"
+    fi
+    return 0
 }
 
 # 抓取完成后复检最终 URL（浏览器内部重定向无法逐跳拦截，只能事后校验）。
@@ -235,11 +296,15 @@ _fetch_by_python_http() {
     )
     [[ -n "$EFFECTIVE_URL_FILE" ]] && args+=(--effective-url "$EFFECTIVE_URL_FILE")
     [[ "${SMART3W_RESPECT_ROBOTS:-0}" == "1" ]] && args+=(--respect-robots)
+    [[ -n "$HTTP_META_FILE" ]] && args+=(--http-meta "$HTTP_META_FILE")
+    [[ -n "$IF_NONE_MATCH" ]] && args+=(--if-none-match "$IF_NONE_MATCH")
+    [[ -n "$IF_MODIFIED_SINCE" ]] && args+=(--if-modified-since "$IF_MODIFIED_SINCE")
 
     _info "策略1: Python HTTP 抓取..."
     while [[ $attempt -le $MAX_ATTEMPTS ]]; do
         [[ $attempt -gt 1 ]] && _info "  第 $attempt/$MAX_ATTEMPTS 次尝试..."
         rc=0
+        [[ -n "$HTTP_META_FILE" ]] && rm -f "$HTTP_META_FILE"
         meta=$("${args[@]}") || rc=$?
         if [[ $rc -eq 0 ]] && _is_valid_file "$output"; then
             FETCH_CONTENT_TYPE="$meta"
@@ -250,8 +315,9 @@ _fetch_by_python_http() {
         fi
         # 2 = 被 allowlist / SSRF / robots 拒绝，不能回退到 curl 绕过安全策略
         [[ $rc -eq 2 ]] && return 2
+        [[ $rc -eq 4 ]] && return 4
         attempt=$((attempt + 1))
-        [[ $attempt -le $MAX_ATTEMPTS ]] && sleep 1
+        [[ $attempt -le $MAX_ATTEMPTS ]] && _retry_delay "$attempt" "$HTTP_META_FILE"
     done
     return 1
 }
@@ -272,11 +338,15 @@ _fetch_by_curl() {
     )
     [[ -n "$EFFECTIVE_URL_FILE" ]] && args+=(--effective-url "$EFFECTIVE_URL_FILE")
     [[ "${SMART3W_RESPECT_ROBOTS:-0}" == "1" ]] && args+=(--respect-robots)
+    [[ -n "$HTTP_META_FILE" ]] && args+=(--http-meta "$HTTP_META_FILE")
+    [[ -n "$IF_NONE_MATCH" ]] && args+=(--if-none-match "$IF_NONE_MATCH")
+    [[ -n "$IF_MODIFIED_SINCE" ]] && args+=(--if-modified-since "$IF_MODIFIED_SINCE")
 
     _info "策略1b: curl 引擎抓取..."
     while [[ $attempt -le $MAX_ATTEMPTS ]]; do
         [[ $attempt -gt 1 ]] && _info "  第 $attempt/$MAX_ATTEMPTS 次尝试..."
         rc=0
+        [[ -n "$HTTP_META_FILE" ]] && rm -f "$HTTP_META_FILE"
         meta=$("${args[@]}") || rc=$?
         if [[ $rc -eq 0 ]] && _is_valid_file "$output"; then
             FETCH_CONTENT_TYPE="$meta"
@@ -286,8 +356,9 @@ _fetch_by_curl() {
             return 0
         fi
         [[ $rc -eq 2 ]] && return 2
+        [[ $rc -eq 4 ]] && return 4
         attempt=$((attempt + 1))
-        [[ $attempt -le $MAX_ATTEMPTS ]] && sleep 1
+        [[ $attempt -le $MAX_ATTEMPTS ]] && _retry_delay "$attempt" "$HTTP_META_FILE"
     done
     return 1
 }
@@ -328,7 +399,7 @@ _fetch_by_scrapling() {
         fi
 
         attempt=$((attempt + 1))
-        [[ $attempt -le $MAX_ATTEMPTS ]] && sleep 1
+        [[ $attempt -le $MAX_ATTEMPTS ]] && _retry_delay "$attempt" "" 1000
     done
 
     _show_render_error "scrapling HTTP" "$errlog"
@@ -372,7 +443,7 @@ _fetch_by_stealthy() {
         fi
 
         attempt=$((attempt + 1))
-        [[ $attempt -le $MAX_ATTEMPTS ]] && sleep 2
+        [[ $attempt -le $MAX_ATTEMPTS ]] && _retry_delay "$attempt" "" 1000
     done
 
     _show_render_error "scrapling stealthy" "$errlog"
@@ -701,6 +772,90 @@ _fail_fetch() {
     return 1
 }
 
+# 页面质量门控：仅 smart 模式在 COMPRESS=1 时调用。
+# 0=正常或检查不可用（保留当前结果），3=疑似 JS 外壳/反爬挑战页，其他错误按 0 处理。
+_page_quality_status() {
+    local raw_file="$1"
+    local content_type="${2:-}"
+    command -v "$PYTHON_BIN" >/dev/null 2>&1 || { _warn "找不到 Python 解释器，跳过页面质量检查"; return 0; }
+    local errlog="$SMART3W_TMP_DIR/page_quality.err"
+    : > "$errlog"
+    local rc=0
+    "$PYTHON_BIN" "$SCRIPT_DIR/page_quality.py" "$raw_file" --content-type "$content_type" >/dev/null 2>"$errlog" || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        return 0
+    fi
+    if [[ $rc -eq 3 ]]; then
+        local msg=""
+        msg=$(tail -n 2 "$errlog" 2>/dev/null | tr '\n' ' ')
+        _warn "${msg:-页面疑似 JS 外壳/反爬挑战页}"
+        return 3
+    fi
+    _warn "页面质量检查不可用 (rc=$rc)，沿用当前策略结果"
+    return 0
+}
+
+# 在浏览器策略中按 scrapling HTTP → stealthy 顺序尝试，并逐个检查渲染结果质量。
+# 成功写入 result_var；全部无可用候选返回 1，安全策略拒绝透传 2。
+_try_browser_render() {
+    local url="$1"
+    local raw_file="$2"
+    local result_var="$3"
+    local method_name=""
+    local qrc=0
+    local render_rc=0
+
+    rm -f "$raw_file"
+    [[ -n "$EFFECTIVE_URL_FILE" ]] && rm -f "$EFFECTIVE_URL_FILE"
+    _fetch_by_scrapling "$url" "$raw_file" || render_rc=$?
+    if [[ $render_rc -eq 2 ]]; then
+        rm -f "$raw_file"
+        [[ -n "$EFFECTIVE_URL_FILE" ]] && rm -f "$EFFECTIVE_URL_FILE"
+        return 2
+    fi
+    if [[ $render_rc -eq 0 ]]; then
+        if [[ $COMPRESS -eq 1 ]]; then
+            qrc=0
+            _page_quality_status "$raw_file" "text/html" || qrc=$?
+            [[ $qrc -ne 3 ]] && method_name="scrapling-http"
+        else
+            method_name="scrapling-http"
+        fi
+    fi
+
+    if [[ -z "$method_name" ]]; then
+        if [[ $render_rc -ne 2 ]]; then
+            rm -f "$raw_file"
+            [[ -n "$EFFECTIVE_URL_FILE" ]] && rm -f "$EFFECTIVE_URL_FILE"
+        fi
+        render_rc=0
+        _fetch_by_stealthy "$url" "$raw_file" || render_rc=$?
+        if [[ $render_rc -eq 2 ]]; then
+            rm -f "$raw_file"
+            [[ -n "$EFFECTIVE_URL_FILE" ]] && rm -f "$EFFECTIVE_URL_FILE"
+            return 2
+        fi
+        if [[ $render_rc -eq 0 ]]; then
+            if [[ $COMPRESS -eq 1 ]]; then
+                qrc=0
+                _page_quality_status "$raw_file" "text/html" || qrc=$?
+                [[ $qrc -ne 3 ]] && method_name="scrapling-stealthy"
+            else
+                method_name="scrapling-stealthy"
+            fi
+        fi
+    fi
+
+    if [[ -z "$method_name" ]]; then
+        rm -f "$raw_file"
+        [[ -n "$EFFECTIVE_URL_FILE" ]] && rm -f "$EFFECTIVE_URL_FILE"
+        return 1
+    fi
+    FETCH_CONTENT_TYPE="text/html"
+    printf -v "$result_var" '%s' "$method_name"
+    return 0
+}
+
 # 按模式执行抓取策略
 _run_fetch_mode() {
     local mode="$1"
@@ -714,6 +869,10 @@ _run_fetch_mode() {
             local py_rc=0
             _fetch_by_python_http "$url" "$raw_file" || py_rc=$?
             [[ $py_rc -eq 2 ]] && return 2
+            if [[ $py_rc -eq 4 ]]; then
+                printf -v "$result_var" '%s' 'python-http'
+                return 4
+            fi
             if [[ $py_rc -eq 0 ]]; then
                 method_name="python-http"
             elif _fetch_by_curl "$url" "$raw_file"; then
@@ -721,6 +880,10 @@ _run_fetch_mode() {
             else
                 local curl_rc=$?
                 [[ $curl_rc -eq 2 ]] && return 2
+                if [[ $curl_rc -eq 4 ]]; then
+                    printf -v "$result_var" '%s' 'curl'
+                    return 4
+                fi
             fi
             ;;
         fetch)
@@ -731,8 +894,19 @@ _run_fetch_mode() {
             ;;
         smart)
             local py_rc=0
+            local browser_method=""
+            local browser_rc=0
+            local original_method=""
+            local original_ct=""
+            local backup_raw=""
+            local backup_effective=""
+            local qrc=0
             _fetch_by_python_http "$url" "$raw_file" || py_rc=$?
             [[ $py_rc -eq 2 ]] && return 2
+            if [[ $py_rc -eq 4 ]]; then
+                printf -v "$result_var" '%s' 'python-http'
+                return 4
+            fi
             if [[ $py_rc -eq 0 ]]; then
                 method_name="python-http"
             elif _fetch_by_curl "$url" "$raw_file"; then
@@ -740,12 +914,67 @@ _run_fetch_mode() {
             else
                 local curl_rc=$?
                 [[ $curl_rc -eq 2 ]] && return 2
+                if [[ $curl_rc -eq 4 ]]; then
+                    printf -v "$result_var" '%s' 'curl'
+                    return 4
+                fi
             fi
-            if [[ -z "$method_name" ]]; then
-                if _fetch_by_scrapling "$url" "$raw_file"; then
-                    method_name="scrapling-http"
-                elif _fetch_by_stealthy "$url" "$raw_file"; then
-                    method_name="scrapling-stealthy"
+
+            if [[ -n "$method_name" ]]; then
+                if [[ $COMPRESS -eq 1 ]]; then
+                    qrc=0
+                    _page_quality_status "$raw_file" "$FETCH_CONTENT_TYPE" || qrc=$?
+                    if [[ $qrc -eq 3 ]]; then
+                        original_method="$method_name"
+                        original_ct="$FETCH_CONTENT_TYPE"
+                        backup_raw=$(_make_temp) || backup_raw=""
+                        if [[ -z "$backup_raw" ]] || ! cp -- "$raw_file" "$backup_raw"; then
+                            [[ -n "$backup_raw" ]] && rm -f "$backup_raw"
+                            _warn "无法备份 HTTP 结果，跳过浏览器升级"
+                        else
+                            if [[ -n "$EFFECTIVE_URL_FILE" && -s "$EFFECTIVE_URL_FILE" ]]; then
+                                backup_effective=$(_make_temp) || backup_effective=""
+                                if [[ -n "$backup_effective" ]] && ! cp -- "$EFFECTIVE_URL_FILE" "$backup_effective"; then
+                                    rm -f "$backup_effective"
+                                    backup_effective=""
+                                fi
+                            fi
+                            browser_method=""
+                            browser_rc=0
+                            _try_browser_render "$url" "$raw_file" browser_method || browser_rc=$?
+                            if [[ $browser_rc -eq 2 ]]; then
+                                rm -f "$backup_raw" "$backup_effective"
+                                return 2
+                            fi
+                            if [[ $browser_rc -eq 0 && -n "$browser_method" ]]; then
+                                method_name="$browser_method"
+                                rm -f "$backup_raw" "$backup_effective"
+                                _info "页面质量门控已通过浏览器渲染升级: $method_name"
+                            else
+                                local restore_rc=0
+                                cp -- "$backup_raw" "$raw_file" || restore_rc=$?
+                                if [[ $restore_rc -eq 0 && -n "$backup_effective" && -n "$EFFECTIVE_URL_FILE" ]]; then
+                                    cp -- "$backup_effective" "$EFFECTIVE_URL_FILE" || restore_rc=$?
+                                fi
+                                rm -f "$backup_raw" "$backup_effective"
+                                if [[ $restore_rc -ne 0 ]]; then
+                                    _warn "恢复原 HTTP 抓取结果失败"
+                                    return 1
+                                fi
+                                method_name="$original_method"
+                                FETCH_CONTENT_TYPE="$original_ct"
+                                _warn "浏览器未得到更高质量的页面，保留原 $method_name 结果"
+                            fi
+                        fi
+                    fi
+                fi
+            else
+                browser_method=""
+                browser_rc=0
+                _try_browser_render "$url" "$raw_file" browser_method || browser_rc=$?
+                [[ $browser_rc -eq 2 ]] && return 2
+                if [[ $browser_rc -eq 0 && -n "$browser_method" ]]; then
+                    method_name="$browser_method"
                 fi
             fi
             ;;
@@ -810,6 +1039,13 @@ do_fetch() {
     if [[ $run_status -eq 2 ]]; then
         _fail_fetch "$temp_raw" "$temp_compressed" "URL 被安全策略拒绝（allowlist/SSRF/robots）"
         return 1
+    fi
+
+    if [[ $run_status -eq 4 ]]; then
+        _ok "HTTP 304 Not Modified（沿用本地缓存正文）"
+        echo "   方法: $method_used"
+        rm -f "$temp_raw" "$temp_compressed"
+        return 0
     fi
 
     if [[ $run_status -ne 0 ]]; then

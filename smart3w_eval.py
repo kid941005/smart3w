@@ -1,17 +1,28 @@
-"""搜索质量评估集加载、命中评分与汇总。
+"""搜索质量评估集加载、命中评分、分级排序指标与汇总。
 
-评估集只描述"应该命中哪些域名/术语"，不绑定具体 URL，避免排名变化导致
-数据集频繁失效。脚本 scripts/search_eval.py 负责真实网络运行。
+- 实时评估集（eval/search_queries.json）描述"应该命中哪些域名/术语"，不绑定
+  具体 URL，避免排名变化导致数据集频繁失效；脚本 scripts/search_eval.py 负责
+  真实网络运行。该部分保持原有的 hit@k / MRR 口径不变。
+- 离线基准（eval/benchmark_search.json）使用分级相关性 qrels（URL -> 0-3）
+  计算 nDCG@k、MRR、Hit@k，并支持输入一个或多个运行结果（run）做同查询
+  逐来源/provider 与总体对比。评估本身不访问网络、不调用 provider 模块；
+  离线夹具结果不代表实时公网检索质量。
 """
 
 from __future__ import annotations
 
 import json
+import math
+import urllib.parse
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
 DEFAULT_DATASET = Path(__file__).resolve().with_name("eval") / "search_queries.json"
 MAX_RESULTS_FOR_SCORE = 100
+MAX_RELEVANCE_GRADE = 3
+DEFAULT_RANKING_K = 10
+_URL_TRACKING_PARAMS = frozenset({"fbclid", "gclid", "msclkid", "mc_cid", "mc_eid", "ref"})
 
 
 def load_queries(path: str | Path | None = None) -> list[dict[str, Any]]:
@@ -52,8 +63,14 @@ def load_queries(path: str | Path | None = None) -> list[dict[str, Any]]:
             isinstance(value, str) and value.strip() for value in expect_terms
         ):
             raise ValueError(f"评估集 {query_id} 的 expect_terms 必须是字符串数组")
-        if not expect_domains and not expect_terms:
-            raise ValueError(f"评估集 {query_id} 至少需要一个 expect_domains 或 expect_terms")
+        raw_qrels = item.get("qrels")
+        qrels = normalize_qrels(raw_qrels) if raw_qrels is not None else {}
+        if not expect_domains and not expect_terms and not any(
+            grade > 0 for grade in qrels.values()
+        ):
+            raise ValueError(
+                f"评估集 {query_id} 至少需要一个 expect_domains、expect_terms 或正相关 qrels"
+            )
         normalized.append(
             {
                 "id": query_id.strip(),
@@ -62,6 +79,7 @@ def load_queries(path: str | Path | None = None) -> list[dict[str, Any]]:
                 "expect_domains": [value.strip().lower() for value in expect_domains],
                 "expect_terms": [value.strip().casefold() for value in expect_terms],
                 "count": count,
+                "qrels": qrels,
             }
         )
     return normalized
@@ -184,3 +202,361 @@ def run_evaluation(
         if progress is not None:
             progress(spec, row)
     return {"summary": summarize(rows), "queries": rows}
+
+
+# ---------------------------------------------------------------------------
+# 分级相关性排序评估（nDCG@k / MRR / Hit@k）与多 run 对比
+# ---------------------------------------------------------------------------
+
+
+def normalize_result_url(url: object) -> str:
+    """规范化用于 qrels 匹配的 URL；非 http(s) 或非法 URL 返回空字符串。
+
+    规则与 smart3w_fusion.canonicalize_url 对齐：scheme/host 小写、去 www、
+    默认端口、fragment、末尾斜杠与 utm_*/跟踪参数；其余 query 参数排序后保留。
+    """
+    if not isinstance(url, str):
+        return ""
+    raw = url.strip()
+    if not raw:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https"):
+            return ""
+        host = (parts.hostname or "").lower().strip(".")
+        port = parts.port
+    except ValueError:
+        return ""
+    if not host or any(ch.isspace() for ch in host):
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    if not host:
+        return ""
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and not (
+        (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+    ):
+        netloc = f"{netloc}:{port}"
+    path = parts.path or "/"
+    if len(path) > 1:
+        path = path.rstrip("/") or "/"
+    pairs: list[tuple[str, str]] = []
+    try:
+        query_pairs = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    except ValueError:
+        return ""
+    for key, value in query_pairs:
+        lowered = key.lower()
+        if lowered.startswith("utm_") or lowered in _URL_TRACKING_PARAMS:
+            continue
+        pairs.append((key, value))
+    pairs.sort()
+    query = urllib.parse.urlencode(pairs, doseq=False)
+    return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
+
+
+def normalize_qrels(qrels: object) -> dict[str, int]:
+    """校验并规范化分级 qrels（{URL: 0-3 整数}）；None 返回 {}，非法输入抛 ValueError。"""
+    if qrels is None:
+        return {}
+    if not isinstance(qrels, Mapping) or not qrels:
+        raise ValueError("qrels 必须是非空对象（URL -> 0-3 整数）")
+    normalized: dict[str, int] = {}
+    for url, grade in qrels.items():
+        if not isinstance(url, str):
+            raise ValueError("qrels 的 URL 键必须是字符串")
+        key = normalize_result_url(url)
+        if not key:
+            raise ValueError(f"qrels URL 非法: {url!r}")
+        if (
+            isinstance(grade, bool)
+            or not isinstance(grade, int)
+            or not 0 <= grade <= MAX_RELEVANCE_GRADE
+        ):
+            raise ValueError(
+                f"qrels[{url!r}] 必须是 0-{MAX_RELEVANCE_GRADE} 的整数"
+            )
+        if key in normalized:
+            raise ValueError(f"qrels URL 规范化后重复: {url!r}")
+        normalized[key] = grade
+    return normalized
+
+
+def score_ranking(
+    results: list[dict[str, Any]],
+    qrels: Mapping[str, int] | None,
+    k: int = DEFAULT_RANKING_K,
+) -> dict[str, Any]:
+    """按分级 qrels 计算 nDCG@k、MRR@k、Hit@k。
+
+    - results 为按名次排列的结果；非对象条目忽略，缺少/非法 URL 或重复的规范化
+      URL 仍占据名次但 gain 记 0（同一 URL 重复出现不重复计分）。
+    - qrels 为 {URL: 0-3 整数}；没有 qrels 或没有正相关等级时 has_qrels=False，
+      指标全为 0，不计入汇总均值。
+    - 空结果、top-k 内没有正相关条目（IDCG 为 0）时除零安全返回 0.0。
+    - gain = 2^rel - 1，discount = log2(rank + 1)，IDCG 按正相关等级降序取前 k。
+    """
+    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= MAX_RESULTS_FOR_SCORE:
+        raise ValueError(f"k 必须是 1-{MAX_RESULTS_FOR_SCORE} 的整数")
+    if not isinstance(results, list):
+        raise TypeError("results 必须是结果列表")
+    normalized = normalize_qrels(qrels) if qrels else {}
+    positive_grades = sorted(
+        (grade for grade in normalized.values() if grade > 0), reverse=True
+    )
+    top = [item for item in results if isinstance(item, dict)][:k]
+    has_qrels = bool(positive_grades)
+    dcg = 0.0
+    idcg = 0.0
+    first_rank = 0
+    seen: set[str] = set()
+    if has_qrels:
+        for index in range(min(k, len(positive_grades))):
+            idcg += ((2 ** positive_grades[index]) - 1) / math.log2(index + 2)
+        for rank, item in enumerate(top, start=1):
+            key = normalize_result_url(item.get("url"))
+            grade = 0
+            if key and key not in seen:
+                seen.add(key)
+                grade = int(normalized.get(key, 0))
+            if grade > 0:
+                if not first_rank:
+                    first_rank = rank
+                dcg += ((2 ** grade) - 1) / math.log2(rank + 1)
+    return {
+        "k": k,
+        "has_qrels": has_qrels,
+        "result_count": len(top),
+        "ndcg_at_k": round(dcg / idcg, 4) if (has_qrels and idcg > 0) else 0.0,
+        "mrr": round(1.0 / first_rank, 4) if first_rank else 0.0,
+        "hit_at_k": bool(first_rank),
+        "first_relevant_rank": first_rank,
+    }
+
+
+def summarize_ranking(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """汇总逐 query 排序指标；无 qrels 的 query 不计入均值但计入覆盖统计。"""
+    total = len(rows)
+    judged = [row for row in rows if row.get("has_qrels")]
+    summary: dict[str, Any] = {
+        "queries": total,
+        "qrels_queries": len(judged),
+        "qrels_coverage": round(len(judged) / total, 4) if total else 0.0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": 0.0,
+        "empty_result_queries": sum(1 for row in rows if not row.get("result_count")),
+    }
+    if judged:
+        count = len(judged)
+        summary["ndcg_at_k"] = round(
+            sum(float(row.get("ndcg_at_k") or 0.0) for row in judged) / count, 4
+        )
+        summary["mrr"] = round(
+            sum(float(row.get("mrr") or 0.0) for row in judged) / count, 4
+        )
+        summary["hit_at_k"] = round(
+            sum(1 for row in judged if row.get("hit_at_k")) / count, 4
+        )
+    return summary
+
+
+def _coerce_query_results(raw: object, *, context: str) -> list[dict[str, Any]]:
+    """把单个 query 的运行结果规范为 dict 列表；接受结果列表或 {"results": [...]}。"""
+    if raw is None:
+        return []
+    if isinstance(raw, Mapping):
+        if "results" in raw:
+            return _coerce_query_results(raw["results"], context=context)
+        raise ValueError(f"{context}: 结果必须是列表或含 results 的对象")
+    if not isinstance(raw, list):
+        raise ValueError(f"{context}: 结果必须是列表")
+    return [dict(item) for item in raw if isinstance(item, Mapping)]
+
+
+def _coerce_run_results(payload: object, *, context: str) -> dict[str, list[dict[str, Any]]]:
+    """把单个 run 规范为 {query_id: [result, ...]}。"""
+    if payload is None:
+        return {}
+    if isinstance(payload, Mapping):
+        if "results" in payload and (
+            "name" in payload
+            or set(payload.keys()) <= {"name", "provider", "results", "note", "k"}
+        ):
+            return _coerce_run_results(payload["results"], context=context)
+        mapping: dict[str, list[dict[str, Any]]] = {}
+        for query_id, raw in payload.items():
+            if not isinstance(query_id, str) or not query_id.strip():
+                raise ValueError(f"{context}: query id 必须是非空字符串")
+            key = query_id.strip()
+            if key in mapping:
+                raise ValueError(f"{context}: query id 重复: {key}")
+            mapping[key] = _coerce_query_results(raw, context=f"{context}[{key}]")
+        return mapping
+    if isinstance(payload, list):
+        mapping = {}
+        for index, entry in enumerate(payload):
+            if not isinstance(entry, Mapping):
+                raise ValueError(f"{context}[{index}]: 每项必须是对象")
+            query_id = entry.get("id", entry.get("query_id"))
+            if not isinstance(query_id, str) or not query_id.strip():
+                raise ValueError(f"{context}[{index}]: 缺少 query id")
+            key = query_id.strip()
+            if key in mapping:
+                raise ValueError(f"{context}: query id 重复: {key}")
+            mapping[key] = _coerce_query_results(
+                entry.get("results", []), context=f"{context}[{key}]"
+            )
+        return mapping
+    raise ValueError(f"{context}: 必须是 query_id -> 结果列表的映射或带 id/results 的列表")
+
+
+def evaluate_runs(
+    queries: list[dict[str, Any]],
+    runs: Mapping[str, object],
+    k: int = DEFAULT_RANKING_K,
+) -> dict[str, Any]:
+    """对一组命名运行结果按同一查询集/qrels 计算排序指标与逐来源对比。
+
+    - queries：包含唯一 id 与可选 qrels 的查询规格；无 qrels 的查询不计入均值，
+      但保留在逐查询行中并标记 has_qrels=False。
+    - runs：{run_name: {query_id: [results]}}；也接受 [{"id", "results"}] 形状或
+      带 name/results 包装的单个 run。缺失的 query 按空结果计 0 分并计入
+      missing_queries；run 中不属于查询集的 query id 记入 unknown_query_ids。
+    逐来源/provider 对比可通过把各来源结果作为独立命名 run 传入实现。
+    """
+    if isinstance(k, bool) or not isinstance(k, int) or not 1 <= k <= MAX_RESULTS_FOR_SCORE:
+        raise ValueError(f"k 必须是 1-{MAX_RESULTS_FOR_SCORE} 的整数")
+    if not isinstance(queries, list) or not queries:
+        raise ValueError("queries 必须是非空列表")
+    if not isinstance(runs, Mapping) or not runs:
+        raise ValueError("runs 必须是 run 名称到结果映射的非空对象")
+
+    specs: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, spec in enumerate(queries):
+        if not isinstance(spec, Mapping):
+            raise ValueError(f"queries[{index}] 必须是对象")
+        query_id = spec.get("id")
+        if not isinstance(query_id, str) or not query_id.strip():
+            raise ValueError(f"queries[{index}] 缺少非空 id")
+        key = query_id.strip()
+        if key in seen_ids:
+            raise ValueError(f"查询 id 重复: {key}")
+        seen_ids.add(key)
+        raw_qrels = spec.get("qrels")
+        qrels = normalize_qrels(raw_qrels) if raw_qrels else {}
+        specs.append(
+            {
+                "id": key,
+                "query": str(spec.get("query") or ""),
+                "qrels": qrels,
+            }
+        )
+    qrels_queries = sum(
+        1 for spec in specs if any(grade > 0 for grade in spec["qrels"].values())
+    )
+
+    report_runs: dict[str, Any] = {}
+    for raw_name, payload in runs.items():
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError("run 名称必须是非空字符串")
+        name = raw_name.strip()
+        if name in report_runs:
+            raise ValueError(f"run 名称重复: {name}")
+        mapping = _coerce_run_results(payload, context=f"run[{name}]")
+        rows: list[dict[str, Any]] = []
+        missing = 0
+        for spec in specs:
+            present = spec["id"] in mapping
+            if not present:
+                missing += 1
+            results = mapping.get(spec["id"], [])
+            rows.append(
+                {
+                    "id": spec["id"],
+                    "query": spec["query"],
+                    "present": present,
+                    **score_ranking(results, spec["qrels"], k),
+                }
+            )
+        overall = summarize_ranking(rows)
+        overall["missing_queries"] = missing
+        overall["unknown_query_ids"] = sorted(set(mapping) - seen_ids)
+        report_runs[name] = {
+            "overall": overall,
+            "queries": rows,
+        }
+
+    return {
+        "k": k,
+        "queries": [spec["id"] for spec in specs],
+        "qrels_queries": qrels_queries,
+        "runs": report_runs,
+    }
+
+
+def load_runs_file(path: str | Path) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """读取外部运行结果 JSON，返回 {run_name: {query_id: [result, ...]}}。
+
+    支持以下形状：
+    1. {"runs": [{"name": "baseline", "results": {...}}, ...]}
+    2. {"runs": {"baseline": {...}, "optimized": {...}}}
+    3. {"name": "baseline", "results": {"q1": [...]}}（name 省略时用文件名）
+    4. {"q1": [...], "q2": [...]} 或 [{"id": "q1", "results": [...]}]（默认文件名）
+
+    其中 results 可为 query_id -> 结果列表的映射，或 [{"id"/"query_id", "results"}]
+    列表；单个 query 的结果也可写成 {"results": [...]}。非法输入抛 ValueError。
+    """
+    run_path = Path(path)
+    try:
+        payload = json.loads(run_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"无法读取运行结果 {run_path}: {exc}") from exc
+    if not isinstance(payload, Mapping):
+        raise ValueError(f"运行结果 {run_path} 顶层必须是对象")
+    stem = run_path.stem
+    runs: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    if "runs" in payload:
+        raw_runs = payload["runs"]
+        if isinstance(raw_runs, list):
+            for index, entry in enumerate(raw_runs):
+                if not isinstance(entry, Mapping):
+                    raise ValueError(f"{run_path}: runs[{index}] 必须是对象")
+                raw_name = entry.get("name")
+                name = (
+                    raw_name.strip()
+                    if isinstance(raw_name, str) and raw_name.strip()
+                    else f"{stem}-run-{index + 1}"
+                )
+                if name in runs:
+                    raise ValueError(f"{run_path}: run 名称重复: {name}")
+                if "results" not in entry:
+                    raise ValueError(f"{run_path}: runs[{index}] 缺少 results")
+                runs[name] = _coerce_run_results(entry["results"], context=f"{run_path}:{name}")
+        elif isinstance(raw_runs, Mapping):
+            for raw_name, entry in raw_runs.items():
+                if not isinstance(raw_name, str) or not raw_name.strip():
+                    raise ValueError(f"{run_path}: run 名称必须是非空字符串")
+                name = raw_name.strip()
+                if name in runs:
+                    raise ValueError(f"{run_path}: run 名称重复: {name}")
+                runs[name] = _coerce_run_results(entry, context=f"{run_path}:{name}")
+        else:
+            raise ValueError(f"{run_path}: runs 必须是对象或数组")
+    elif "results" in payload:
+        raw_name = payload.get("name")
+        name = (
+            raw_name.strip()
+            if isinstance(raw_name, str) and raw_name.strip()
+            else stem
+        )
+        runs[name] = _coerce_run_results(payload["results"], context=f"{run_path}:{name}")
+    else:
+        runs[stem] = _coerce_run_results(payload, context=f"{run_path}:{stem}")
+    if not runs:
+        raise ValueError(f"{run_path}: 没有可评估的 run")
+    return runs

@@ -1,0 +1,70 @@
+{
+  "name": "offline-page-quality-gate",
+  "description": "确定性离线页面质量门控夹具：包含 JS 挂载空壳、反爬挑战页（含无 script 标签的挑战页）与正常长文/静态页/非 HTML 文档，比较朴素 script 启发式与真实 smart3w_page_quality.assess_page_quality 的检出率与误报率；不代表真实网站分布。",
+  "samples": [
+    {
+      "id": "react-mount-shell",
+      "category": "spa_shell",
+      "expected": "suspect",
+      "content_type": "text/html; charset=utf-8",
+      "note": "只有 #root 挂载点与外部 bundle，无可见正文。",
+      "content": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Loading App</title></head>\n<body><div id=\"root\"></div><script src=\"/assets/bundle.js\"></script></body></html>"
+    },
+    {
+      "id": "noscript-app-shell",
+      "category": "spa_shell",
+      "expected": "suspect",
+      "content_type": "text/html",
+      "note": "noscript 提示 + 空 #app + 脚本，可见正文为空。",
+      "content": "<!doctype html><html><head><title>Dashboard</title></head><body><noscript>You need to enable JavaScript to run this app.</noscript><div id=\"app\"></div><script src=\"/static/js/main.js\"></script></body></html>"
+    },
+    {
+      "id": "challenge-cn-no-script",
+      "category": "challenge_page",
+      "expected": "suspect",
+      "content_type": "text/html; charset=utf-8",
+      "note": "中文安全验证与滑块提示，不包含 script 标签；朴素 script 启发式漏报。",
+      "content": "<!doctype html><html lang=\"zh-CN\"><head><title>安全验证</title></head><body><div class=\"verify\"><h1>请稍候</h1><p>请稍候，正在进行安全验证，请完成滑块验证后继续访问。</p></div><noscript>需要启用 JavaScript 以继续。</noscript></body></html>"
+    },
+    {
+      "id": "docs-article-with-cf-script",
+      "category": "normal_article",
+      "expected": "ok",
+      "content_type": "text/html; charset=utf-8",
+      "note": "长文正文含 #app 挂载内容与统计/Cloudflare challenge-platform 脚本；朴素 script 启发式误报。",
+      "content": "<!doctype html><html lang=\"zh-CN\"><head><title>Smart3W 使用指南</title><script src=\"/cdn-cgi/challenge-platform/scripts/jsd/main.js\"></script></head><body><div id=\"app\"><main><h1>Smart3W 使用指南</h1><p>Smart3W 提供搜索、抓取、站点发现与结构化抽取能力。生产环境中的长文页面经常会附带统计脚本或 CDN 注入的挑战平台脚本，但正文仍然完整可见。</p><p>质量门控应只标记没有可见正文的脚本空壳或真正的验证页，而不是因为出现 script 标签就升级浏览器。本文继续给出足够长的可见正文，用于验证正常页面不会被误报。</p></main></div><script>window.__APP_STATE__={\"ready\":true};</script></body></html>"
+    },
+    {
+      "id": "static-hello-page",
+      "category": "static_page",
+      "expected": "ok",
+      "content_type": "text/html",
+      "note": "无脚本、有可见正文的静态页面。",
+      "content": "<!doctype html><html><head><title>Hello</title></head><body><main><h1>静态页面</h1><p>这是一个没有脚本的静态页面，正文完整可读。</p></main></body></html>"
+    },
+    {
+      "id": "markdown-script-example",
+      "category": "non_html_markdown",
+      "expected": "ok",
+      "content_type": "text/markdown; charset=utf-8",
+      "note": "Markdown 调试笔记中讨论 script 标签；非 HTML 内容不应被门控误报。",
+      "content": "# 抓取调试笔记\n\n有些页面会返回 `<script src=\"app.js\"></script>` 这样的 HTML 片段。这里只是在文档中讨论脚本标签，并不是需要浏览器渲染的空壳页面。"
+    },
+    {
+      "id": "json-api-payload",
+      "category": "non_html_json",
+      "expected": "ok",
+      "content_type": "application/json",
+      "note": "JSON API 载荷内含 HTML 片段字符串，不是页面 HTML。",
+      "content": "{\"html\":\"<div id=\\\"root\\\"></div><script src=\\\"/app.js\\\"></script>\",\"status\":\"ok\",\"note\":\"API payload, not a rendered page\"}"
+    },
+    {
+      "id": "plain-text-challenge-quote",
+      "category": "non_html_text",
+      "expected": "ok",
+      "content_type": "text/plain; charset=utf-8",
+      "note": "纯文本中引用挑战页措辞和 script 片段，非 HTML 不应被误报。",
+      "content": "Just a moment... Verify you are human. <script>challenge snippet in captured text</script> 仅为文本摘录。"
+    }
+  ]
+}

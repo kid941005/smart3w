@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.parse
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 # 从 scripts/ 运行时也能 import 仓库根目录的公共模块
@@ -64,6 +67,10 @@ class HTTPXUnavailable(RuntimeError):
 
 class DownloadTooLarge(RuntimeError):
     """响应体超过下载上限，避免恶意大文件写满磁盘。"""
+
+
+class HTTPNotModified(RuntimeError):
+    """HTTP 304 Not Modified：沿用调用方已缓存正文，helper 不写输出文件。"""
 
 
 DEFAULT_MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
@@ -260,6 +267,56 @@ def _write_effective(path: str | None, url: str) -> None:
         pass
 
 
+def _clean_conditional_header(value: str | None, label: str) -> str:
+    raw = value or ""
+    if "\r" in raw or "\n" in raw:
+        raise ValueError(f"{label} 条件请求头包含非法换行")
+    return raw.strip()
+
+
+def _retry_after_seconds(value: str | None) -> int:
+    """把 Retry-After（秒数或 HTTP-date）归一为 0..300 秒；非法值返回 0。"""
+    raw = (value or "").strip()
+    if not raw:
+        return 0
+    if raw.isdigit():
+        return min(int(raw), 300)
+    try:
+        moment = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if moment is None:
+        return 0
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    seconds = int((moment - datetime.now(timezone.utc)).total_seconds())
+    return max(0, min(seconds, 300))
+
+
+def _write_http_meta(
+    path: str | None,
+    status: int,
+    headers,
+    final_url: str,
+) -> None:
+    """写终端响应元数据供上层缓存验证器/重试；失败不影响抓取正文。"""
+    if not path:
+        return
+    try:
+        meta = {
+            "status": int(status),
+            "final_url": final_url,
+            "content_type": str(headers.get("content-type", "") or ""),
+            "etag": str(headers.get("etag", "") or "").strip(),
+            "last_modified": str(headers.get("last-modified", "") or "").strip(),
+            "retry_after": _retry_after_seconds(str(headers.get("retry-after", "") or "")),
+        }
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _write_body(output: str, chunks, max_bytes: int | None = None, deadline: float | None = None) -> None:
     """先写 .part 再原子替换，避免异常时留下被误判为成功的半截文件。"""
     part = output + ".part"
@@ -310,12 +367,17 @@ def _fetch_with_curl(
     effective_url_path: str | None = None,
     respect_robots: bool = False,
     validate_only: bool = False,
+    if_none_match: str = "",
+    if_modified_since: str = "",
+    http_meta_path: str | None = None,
 ) -> str:
     """curl 引擎：与 httpx 引擎共用同一套逐跳 URL 策略和 robots 检查。"""
     timeout = max(1, int(timeout))
     max_redirects = max(0, int(max_redirects))
     checker = RobotsChecker() if respect_robots and RobotsChecker is not None else None
     max_bytes = _max_download_bytes()
+    etag_header = _clean_conditional_header(if_none_match, "If-None-Match")
+    modified_header = _clean_conditional_header(if_modified_since, "If-Modified-Since")
     accept = HTML_ACCEPT if env_flag("SMART3W_ACCEPT_HTML", False) else MARKDOWN_ACCEPT
     current = url
     for hop in range(max_redirects + 1):
@@ -362,6 +424,11 @@ def _fetch_with_curl(
             "-w",
             "%{http_code}",
         ]
+        if hop == 0:
+            if etag_header:
+                cmd.extend(["-H", f"If-None-Match: {etag_header}"])
+            if modified_header:
+                cmd.extend(["-H", f"If-Modified-Since: {modified_header}"])
         proxy = _proxy_for(current)
         if proxy:
             cmd.extend(["--proxy", proxy])
@@ -392,6 +459,12 @@ def _fetch_with_curl(
         code = (proc.stdout or "").strip()
         headers = _parse_curl_headers(header_name)
         Path(header_name).unlink(missing_ok=True)
+        if code.isdigit() and int(code) > 0:
+            _write_http_meta(http_meta_path, int(code), headers, current)
+        if code == "304":
+            if part_path:
+                Path(part_path).unlink(missing_ok=True)
+            raise HTTPNotModified(f"HTTP 304 Not Modified: {current}")
         if proc.returncode != 0:
             if part_path:
                 Path(part_path).unlink(missing_ok=True)
@@ -440,11 +513,18 @@ def fetch_url(
     respect_robots: bool = False,
     validate_only: bool = False,
     engine: str = "python",
+    if_none_match: str = "",
+    if_modified_since: str = "",
+    http_meta_path: str | None = None,
 ) -> str:
     """抓取 URL，返回最终响应的 Content-Type；失败抛异常。
 
     engine=python 使用 httpx，engine=curl 使用 curl；两者的逐跳安全策略一致。
+    条件请求头只发送到首跳；304 抛 HTTPNotModified 且不写 output。可选 meta
+    侧车记录终端 HTTP 状态、ETag/Last-Modified 与 Retry-After，供上层缓存/重试。
     """
+    if_none_match = _clean_conditional_header(if_none_match, "If-None-Match")
+    if_modified_since = _clean_conditional_header(if_modified_since, "If-Modified-Since")
     if engine == "curl":
         return _fetch_with_curl(
             url,
@@ -455,6 +535,9 @@ def fetch_url(
             effective_url_path=effective_url_path,
             respect_robots=respect_robots,
             validate_only=validate_only,
+            if_none_match=if_none_match,
+            if_modified_since=if_modified_since,
+            http_meta_path=http_meta_path,
         )
     return _fetch_with_httpx(
         url,
@@ -465,6 +548,9 @@ def fetch_url(
         effective_url_path=effective_url_path,
         respect_robots=respect_robots,
         validate_only=validate_only,
+        if_none_match=if_none_match,
+        if_modified_since=if_modified_since,
+        http_meta_path=http_meta_path,
     )
 
 
@@ -478,6 +564,9 @@ def _fetch_with_httpx(
     effective_url_path: str | None = None,
     respect_robots: bool = False,
     validate_only: bool = False,
+    if_none_match: str = "",
+    if_modified_since: str = "",
+    http_meta_path: str | None = None,
 ) -> str:
     """抓取 URL，返回最终响应的 Content-Type；失败抛异常。
 
@@ -502,9 +591,16 @@ def _fetch_with_httpx(
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         "Cache-Control": "no-cache",
     }
+    first_hop_headers = dict(headers)
+    etag_header = _clean_conditional_header(if_none_match, "If-None-Match")
+    modified_header = _clean_conditional_header(if_modified_since, "If-Modified-Since")
+    if etag_header:
+        first_hop_headers["If-None-Match"] = etag_header
+    if modified_header:
+        first_hop_headers["If-Modified-Since"] = modified_header
 
     current = url
-    for _ in range(max_redirects + 1):
+    for hop in range(max_redirects + 1):
         proxy = _proxy_for(current)
         pin_direct = proxy is None and env_flag("SMART3W_DNS_PIN", True)
         pin_host = ""
@@ -558,14 +654,19 @@ def _fetch_with_httpx(
                 headers=headers,
             )
         with client:
-            with client.stream("GET", current) as response:
-                if response.is_redirect:
+            request_headers = first_hop_headers if hop == 0 else headers
+            with client.stream("GET", current, headers=request_headers) as response:
+                # httpx 的 Response.is_redirect 对全部 3xx 为 True（含 304），
+                # 不能直接拿来判断重定向，否则 304 会被误报成缺少 Location。
+                _write_http_meta(http_meta_path, response.status_code, response.headers, str(response.url))
+                if response.status_code == 304:
+                    raise HTTPNotModified(f"HTTP 304 Not Modified: {response.url}")
+                if response.status_code in (301, 302, 303, 307, 308):
                     location = response.headers.get("location")
                     if not location:
                         raise httpx.HTTPError(f"重定向缺少 Location: {current}")
                     current = urllib.parse.urljoin(str(response.url), location)
                     continue
-
                 response.raise_for_status()
                 if validate_only:
                     _write_effective(effective_url_path, str(response.url))
@@ -600,6 +701,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--respect-robots", action="store_true")
     parser.add_argument("--validate-only", action="store_true")
     parser.add_argument("--engine", choices=["python", "curl"], default="python")
+    parser.add_argument("--if-none-match", default="")
+    parser.add_argument("--if-modified-since", default="")
+    parser.add_argument("--http-meta", default=None)
     parser.add_argument("--check-policy", action="store_true")
     parser.add_argument("--check-robots", action="store_true")
     parser.add_argument("--resolve-url", nargs=2, metavar=("BASE", "LOCATION"))
@@ -644,10 +748,15 @@ def main(argv: list[str] | None = None) -> int:
             respect_robots=respect_robots,
             validate_only=args.validate_only,
             engine=args.engine,
+            if_none_match=args.if_none_match,
+            if_modified_since=args.if_modified_since,
+            http_meta_path=args.http_meta,
         )
         if content_type:
             print(content_type)
         return 0
+    except HTTPNotModified:
+        return 4
     except BlockedURLError as exc:
         print(f"URL 被拒绝: {exc}", file=sys.stderr)
         return 2

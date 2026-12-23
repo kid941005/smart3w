@@ -690,3 +690,60 @@ def test_budget_falls_back_when_runtime_read_fails(monkeypatch):
 
     monkeypatch.setattr(runtime_module, "get_runtime_setting", broken_get)
     assert get_fusion_budget_seconds() == float(DEFAULT_FUSION_BUDGET_SECONDS)
+
+
+def test_run_fusion_prefers_materially_richer_text_fields_but_keeps_similar_primary():
+    def fake_call(name: str):
+        if name == "alpha":
+            return [{
+                "title": "Home",
+                "url": "https://example.com/article",
+                "snippet": "Short summary without details.",
+                "content": "tiny",
+                "published_at": "2026-01-01T00:00:00Z",
+                "provider": "alpha",
+            }]
+        if name == "beta":
+            return [{
+                "title": "A much richer guide to reliable web search systems",
+                "url": "https://example.com/article?utm_source=beta",
+                "snippet": "Short summary without details. Added context about architecture, budgets and retries.",
+                "content": "A long and complete article body covering search orchestration and providers.",
+                "published_at": "2026-02-01T00:00:00Z",
+                "provider": "beta",
+            }]
+        return [{"title": "Gamma heading", "url": "https://example.com/article?utm_source=gamma", "snippet": "Short summary without details, beta plus gamma."}]
+
+    out = run_fusion(["alpha", "beta", "gamma"], fake_call, mode="balanced", budget_seconds=1.0, count=5)
+    merged = out["results"][0]
+    # 显著更丰富的标题/正文/摘要替换主来源的弱文本；published_at 仍保留首个有效值。
+    assert merged["title"] == "A much richer guide to reliable web search systems"
+    assert merged["content"] == "A long and complete article body covering search orchestration and providers."
+    assert merged["snippet"].endswith("Added context about architecture, budgets and retries.")
+    assert merged["published_at"] == "2026-01-01T00:00:00Z"
+    assert merged["provider"] == "alpha"
+    assert merged["agreement_count"] == 3
+
+
+def test_run_fusion_max_results_overrides_default_prefilter_cap():
+    def fake_call(name: str):
+        return [
+            {"title": f"{name}-{index}", "url": f"https://example.com/{name}/{index}", "provider_rank": index}
+            for index in range(5)
+        ]
+
+    default = run_fusion(["alpha", "beta"], fake_call, mode="balanced", budget_seconds=1.0, count=1)
+    assert default["result_count"] == 2
+    expanded = run_fusion(
+        ["alpha", "beta"],
+        fake_call,
+        mode="balanced",
+        budget_seconds=1.0,
+        count=1,
+        max_results=10,
+    )
+    assert expanded["result_count"] == 10
+    assert len({row["url"] for row in expanded["results"]}) == 10
+    for bad in (0, -1, True, 1.5, "10"):
+        with pytest.raises(ValueError):
+            run_fusion(["alpha"], fake_call, mode="balanced", budget_seconds=1.0, max_results=bad)

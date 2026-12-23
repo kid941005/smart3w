@@ -1,0 +1,101 @@
+{
+  "name": "offline-extraction-fidelity",
+  "description": "确定性离线正文抽取夹具：比较朴素去标签与真实 smart3w_core.compress_html 的正文事实召回、噪声抑制、结构保持与压缩比；来源为手写 HTML，不代表真实网站分布。",
+  "weights": {
+    "recall": 0.5,
+    "cleanliness": 0.25,
+    "structure": 0.25
+  },
+  "samples": [
+    {
+      "id": "asyncio-zh-guide",
+      "note": "中文技术教程：脚本/样式/导航/侧栏/页脚噪声 + 三级标题、代码块、表格、链接。",
+      "html": "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<title>Python asyncio 事件循环指南</title>\n<style>.nav { display:flex; } .ad-banner { color:red; }</style>\n<script>console.log(\"analytics noise\"); window.tracker = \"ad\";</script>\n</head>\n<body>\n<header><a href=\"/\">首页</a><nav>登录 注册 会员中心 每日推荐</nav></header>\n<main>\n<h1>Python asyncio 事件循环完全指南</h1>\n<p>事件循环是 asyncio 的核心。协程通过 loop.run_until_complete() 提交给事件循环执行。</p>\n<h2>创建事件循环</h2>\n<p>在 Python 3.10 及以上可以使用 asyncio.run() 启动主协程。</p>\n<pre><code class=\"language-python\">import asyncio\n\nasync def main():\n    await asyncio.sleep(0)\n    return \"ok\"\n\nprint(asyncio.run(main()))\n</code></pre>\n<h2>常见调度方法对比</h2>\n<table>\n<thead><tr><th>方法</th><th>用途</th><th>返回</th></tr></thead>\n<tbody>\n<tr><td>asyncio.run</td><td>启动主入口</td><td>协程结果</td></tr>\n<tr><td>run_until_complete</td><td>运行直到完成</td><td>Future 结果</td></tr>\n<tr><td>run_forever</td><td>保持事件循环运行</td><td>不返回</td></tr>\n</tbody>\n</table>\n<h2>延伸阅读</h2>\n<p>参考 <a href=\"https://docs.python.org/3/library/asyncio-eventloop.html\">Python 官方事件循环文档</a> 与 <a href=\"https://docs.python.org/3/library/asyncio-task.html\">asyncio 任务文档</a>。</p>\n</main>\n<aside class=\"recommend\">相关推荐：限时优惠课程 立即领取资料 广告</aside>\n<footer>Copyright 2026 Example Site | 隐私政策 | 联系我们 | 订阅我们的营销邮件</footer>\n</body>\n</html>",
+      "must_include": [
+        "Python asyncio 事件循环完全指南",
+        "事件循环是 asyncio 的核心",
+        "loop.run_until_complete()",
+        "await asyncio.sleep(0)",
+        "启动主入口",
+        "保持事件循环运行",
+        "Python 官方事件循环文档"
+      ],
+      "noise_terms": [
+        "console.log",
+        "window.tracker",
+        "display:flex",
+        "登录",
+        "每日推荐",
+        "相关推荐",
+        "限时优惠",
+        "隐私政策",
+        "订阅我们的营销邮件"
+      ],
+      "structure": {
+        "headings": 4,
+        "code_fences": 1,
+        "table_rows": 4,
+        "links": 2
+      }
+    },
+    {
+      "id": "tokio-en-guide",
+      "note": "英文 Rust Tokio 指南：追踪脚本/页眉广告/页脚噪声 + 标题、代码围栏、两行表格、链接。",
+      "html": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Tokio Runtime Guide</title>\n<style>.cookie-banner { display:block; }</style>\n<script>window.dataLayer = []; console.log(\"tracking pixel\");</script>\n</head>\n<body>\n<header><nav>Sign in · Create account · Pricing</nav></header>\n<main>\n<h1>Tokio Runtime Guide</h1>\n<p>The Tokio runtime executes asynchronous tasks. Use tokio::runtime::Builder to configure a multi-thread runtime.</p>\n<h2>Basic example</h2>\n<pre><code class=\"language-rust\">use tokio::runtime::Builder;\n\nfn main() {\n    let rt = Builder::new_multi_thread().enable_all().build().unwrap();\n    rt.block_on(async { println!(\"hello tokio\"); });\n}\n</code></pre>\n<h2>Runtime flavors</h2>\n<table>\n<thead><tr><th>Flavor</th><th>Threads</th></tr></thead>\n<tbody>\n<tr><td>current_thread</td><td>one</td></tr>\n<tr><td>multi_thread</td><td>worker pool</td></tr>\n</tbody>\n</table>\n<h2>See also</h2>\n<p>Read the <a href=\"https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html\">Builder API docs</a> and the <a href=\"https://tokio.rs/tokio/tutorial\">official tutorial</a>.</p>\n</main>\n<aside class=\"ad\">Sponsored: Buy cloud credits now</aside>\n<footer>All rights reserved | Cookie settings | Subscribe to our newsletter</footer>\n</body>\n</html>",
+      "must_include": [
+        "Tokio Runtime Guide",
+        "The Tokio runtime executes asynchronous tasks",
+        "tokio::runtime::Builder",
+        "Builder::new_multi_thread().enable_all().build().unwrap()",
+        "current_thread",
+        "worker pool",
+        "Builder API docs",
+        "official tutorial"
+      ],
+      "noise_terms": [
+        "console.log",
+        "dataLayer",
+        "display:block",
+        "Sign in",
+        "Create account",
+        "Sponsored: Buy cloud credits now",
+        "Cookie settings",
+        "Subscribe to our newsletter",
+        "All rights reserved"
+      ],
+      "structure": {
+        "headings": 4,
+        "code_fences": 1,
+        "table_rows": 3,
+        "links": 2
+      }
+    },
+    {
+      "id": "mcp-http-zh-note",
+      "note": "中文规范笔记：无代码/表格，仅标题与链接；验证缺省结构维度不会拖累其他维度。",
+      "html": "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<title>MCP Streamable HTTP 要点</title>\n<style>.banner { display:none; }</style>\n<script>console.log(\"page view\");</script>\n</head>\n<body>\n<header><nav>登录 注册 热门文章</nav></header>\n<main>\n<h1>MCP Streamable HTTP 传输要点</h1>\n<p>Streamable HTTP 使用单一端点同时处理 POST 与 GET 请求，响应可以是 JSON 或 SSE 流。</p>\n<h2>会话管理</h2>\n<p>服务端可通过 Mcp-Session-Id 响应头分配会话；2025-06-18 版规范调整了会话终止后的重新初始化要求。</p>\n<h2>参考链接</h2>\n<p>详见 <a href=\"https://modelcontextprotocol.io/specification/2025-06-18/basic/transports\">官方传输规范</a> 与 <a href=\"https://github.com/modelcontextprotocol/python-sdk\">Python SDK 仓库</a>。</p>\n</main>\n<aside>广告 限时优惠</aside>\n<footer>版权声明 · 联系我们</footer>\n</body>\n</html>",
+      "must_include": [
+        "Streamable HTTP 使用单一端点同时处理 POST 与 GET 请求",
+        "响应可以是 JSON 或 SSE 流",
+        "Mcp-Session-Id 响应头分配会话",
+        "2025-06-18 版规范调整了会话终止后的重新初始化要求",
+        "官方传输规范",
+        "Python SDK 仓库"
+      ],
+      "noise_terms": [
+        "console.log",
+        "display:none",
+        "登录",
+        "热门文章",
+        "广告",
+        "限时优惠",
+        "版权声明",
+        "联系我们"
+      ],
+      "structure": {
+        "headings": 3,
+        "links": 2
+      }
+    }
+  ]
+}

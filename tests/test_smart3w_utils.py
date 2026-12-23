@@ -569,3 +569,26 @@ def test_scrapling_wrapper_writes_effective_url(tmp_path):
     target = tmp_path / "effective.txt"
     se._write_effective(str(target), " https://example.com/ ")
     assert target.read_text(encoding="utf-8") == "https://example.com/\n"
+
+def test_img_markdown_preserves_alt_and_title_with_escaping():
+    soup = _soup(
+        '<img src="https://example.com/a.png" alt=\'Logo [v2] "A"\' title=\'A "quoted" title\'>'
+    )
+    assert core._img_markdown(soup.img) == '![Logo \\[v2\\] "A"](https://example.com/a.png "A \\"quoted\\" title")'
+
+
+def test_img_markdown_collapses_whitespace_and_keeps_plain_alt():
+    soup = _soup('<img src="https://example.com/a.png" alt="  Site   logo \n">')
+    assert core._img_markdown(soup.img) == "![Site logo](https://example.com/a.png)"
+
+
+def test_dedupe_parts_dedupes_images_by_url_not_alt_or_title():
+    parts = [
+        "![first](https://example.com/a.png)",
+        '![second](https://example.com/a.png "title")',
+        "![other](https://example.com/b.png)",
+        "![other](https://example.com/b.png)",
+        "a",
+        "a",
+    ]
+    assert core._dedupe_parts(parts) == "![first](https://example.com/a.png)\n\n![other](https://example.com/b.png)\n\na"

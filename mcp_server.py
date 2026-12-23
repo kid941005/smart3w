@@ -48,6 +48,7 @@ from smart3w_discovery import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv
     path_allowed,
     same_site,
 )
+from smart3w_fetch_cache import PersistentFetchCache, clear_persistent_fetch_cache
 from smart3w_fetch_utils import (
     DEFAULT_CACHE_SIZE,
     DEFAULT_CACHE_TTL,
@@ -189,6 +190,7 @@ def _clear_runtime_caches() -> None:
     """运行期设置保存后清空缓存，保证新 TTL/容量下一次请求立即生效。"""
     FETCH_CACHE.clear()
     SEARCH_CACHE.clear()
+    clear_persistent_fetch_cache()
     _sync_runtime_cache_limits()
 
 
@@ -386,6 +388,9 @@ def _fetch_process_env(respect_robots: bool | None = None) -> dict[str, str]:
     # 鉴权 token 只属于 MCP 服务本身，不下发给 fetch.sh/curl/浏览器子进程
     env.pop("SMART3W_AUTH_TOKEN", None)
     env.pop("SMART3W_AUTH_TOKENS", None)
+    # 条件请求头只能由本次调用的 extra_env 注入，避免宿主环境残留影响普通抓取
+    env.pop("SMART3W_HTTP_IF_NONE_MATCH", None)
+    env.pop("SMART3W_HTTP_IF_MODIFIED_SINCE", None)
     return env
 
 
@@ -394,6 +399,7 @@ def _run_fetch(
     timeout: int = DEFAULT_TIMEOUT,
     respect_robots: bool | None = None,
     cancel_event: threading.Event | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> str:
     """Run fetch.sh and return stdout.
 
@@ -410,6 +416,8 @@ def _run_fetch(
         raise FetchCancelledError("抓取已取消")
 
     env = _fetch_process_env(respect_robots)
+    if extra_env:
+        env.update(extra_env)
 
     command = [_resolve_bash(), str(FETCH_SH), *args]
 
@@ -488,6 +496,22 @@ def _read_page_meta(path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _safe_cache_validator(value: object) -> str:
+    """把缓存中的 ETag / Last-Modified 净化为可安全回传的条件请求头值。"""
+    if not isinstance(value, str):
+        return ""
+    if "\r" in value or "\n" in value:
+        return ""
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 1024:
+        return ""
+    try:
+        cleaned.encode("latin-1")
+    except UnicodeEncodeError:
+        return ""
+    return cleaned
+
+
 def _do_fetch_file(
     url: str,
     mode: str,
@@ -497,6 +521,7 @@ def _do_fetch_file(
     cancel_event: threading.Event | None = None,
     accept_html: bool = False,
     deadline: float | None = None,
+    conditional: dict[str, str] | None = None,
 ) -> dict:
     """真正调用 fetch.sh 抓取一个 URL，返回包含完整正文的结构化结果。"""
     if cancel_event is not None and cancel_event.is_set():
@@ -505,6 +530,7 @@ def _do_fetch_file(
         out_path = tmp.name
     effective_path = f"{out_path}.effective"
     meta_path = f"{out_path}.meta.json"
+    http_meta_path = f"{out_path}.http.json"
 
     try:
         args = [
@@ -512,15 +538,28 @@ def _do_fetch_file(
             "--timeout", str(timeout), "--retry", str(FETCH_RETRY),
             "--effective-url", effective_path,
             "--meta-out", meta_path,
+            "--http-meta", http_meta_path,
         ]
         if not compress:
             args.append("--no-compress")
         if accept_html:
             args.append("--accept-html")
+        conditional_env: dict[str, str] = {}
+        if conditional:
+            if_none_match = _safe_cache_validator(conditional.get("if_none_match"))
+            if_modified_since = _safe_cache_validator(conditional.get("if_modified_since"))
+            # 经环境变量而不是 argv 传递：Windows MSYS 会改写 argv 中包含双引号的
+            # ETag（如 "v1"），导致服务端收不到合法的 If-None-Match。
+            if if_none_match:
+                conditional_env["SMART3W_HTTP_IF_NONE_MATCH"] = if_none_match
+            if if_modified_since:
+                conditional_env["SMART3W_HTTP_IF_MODIFIED_SINCE"] = if_modified_since
 
         run_kwargs: dict[str, Any] = {"respect_robots": respect_robots}
         if cancel_event is not None:
             run_kwargs["cancel_event"] = cancel_event
+        if conditional_env:
+            run_kwargs["extra_env"] = conditional_env
         subprocess_timeout = _fetch_subprocess_timeout(timeout, mode, deadline)
         if subprocess_timeout <= 0:
             raise FetchTimeoutError(f"抓取超时（>{timeout}s）")
@@ -533,15 +572,42 @@ def _do_fetch_file(
         except FetchTimeoutError as exc:
             # 对外报告用户设置的超时，而不是内部放大的子进程超时
             raise FetchTimeoutError(f"抓取超时（>{timeout}s）") from exc
-        try:
-            content, content_truncated = _read_text_capped(Path(out_path), MAX_FETCH_OUTPUT_BYTES)
-        except OSError as exc:
-            raise FetchError(f"fetch.sh 未生成输出文件: {exc}") from exc
-
         method = None
         match = re.search(r"方法:\s*([^\s|]+)", log)
         if match:
             method = match.group(1)
+        http_meta = _read_page_meta(http_meta_path)
+        if http_meta.get("status") == 304 and method in (None, "python-http", "curl"):
+            final_url = http_meta.get("final_url")
+            result304: dict[str, Any] = {
+                "success": True,
+                "not_modified": True,
+                "url": url,
+                "mode": mode,
+                "method": method,
+            }
+            if isinstance(final_url, str) and final_url:
+                blocked304 = ssrf_blocked(final_url)
+                if blocked304:
+                    return {
+                        "success": False,
+                        "url": url,
+                        "mode": mode,
+                        "method": method,
+                        "effective_url": final_url,
+                        "error": f"重定向目标被拦截: {blocked304}",
+                        "error_code": "SSRF_BLOCKED",
+                    }
+                result304["effective_url"] = final_url
+            for key in ("etag", "last_modified"):
+                value = _safe_cache_validator(http_meta.get(key))
+                if value:
+                    result304[key] = value
+            return result304
+        try:
+            content, content_truncated = _read_text_capped(Path(out_path), MAX_FETCH_OUTPUT_BYTES)
+        except OSError as exc:
+            raise FetchError(f"fetch.sh 未生成输出文件: {exc}") from exc
 
         effective_url = _read_effective_url(effective_path)
         if effective_url:
@@ -568,11 +634,16 @@ def _do_fetch_file(
         }
         if effective_url:
             result["effective_url"] = effective_url
+        if method in (None, "python-http", "curl"):
+            for key in ("etag", "last_modified"):
+                value = _safe_cache_validator(http_meta.get(key))
+                if value:
+                    result[key] = value
         page_meta = _read_page_meta(meta_path)
         for key in ("published_at", "published_at_source"):
-            value = page_meta.get(key)
-            if isinstance(value, str) and value:
-                result[key] = value
+            page_value = page_meta.get(key)
+            if isinstance(page_value, str) and page_value:
+                result[key] = page_value
         document_match = re.search(r"^__SMART3W_DOCUMENT__\s+(\{.*\})\s*$", log, re.MULTILINE)
         if document_match:
             try:
@@ -590,6 +661,7 @@ def _do_fetch_file(
         Path(out_path).unlink(missing_ok=True)
         Path(effective_path).unlink(missing_ok=True)
         Path(meta_path).unlink(missing_ok=True)
+        Path(http_meta_path).unlink(missing_ok=True)
 
 
 def _finalize_fetch_result(
@@ -613,6 +685,30 @@ def _finalize_fetch_result(
         out["original_length"] = len(content)
         out["filter"] = {"query": query, **stats}
     return apply_window(out, start_index, effective_limit if effective_limit else max_length)
+
+
+class _InflightFetch:
+    """单飞抓取共享状态：leader 执行，followers 等待同一结果或错误。"""
+
+    __slots__ = ("event", "result", "error", "cancelled")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.result: dict[str, Any] | None = None
+        self.error: BaseException | None = None
+        self.cancelled = False
+
+
+_FETCH_INFLIGHT: dict[tuple[str, str, bool, bool], _InflightFetch] = {}
+_FETCH_INFLIGHT_LOCK = threading.Lock()
+_FETCH_EPHEMERAL_KEYS = frozenset(
+    {"cached", "cache_age", "cache_source", "revalidated", "not_modified", "coalesced"}
+)
+
+
+def _cacheable_fetch_result(result: dict[str, Any]) -> dict[str, Any]:
+    """去掉一次请求的状态字段，得到可复用的原始抓取结果。"""
+    return {key: value for key, value in result.items() if key not in _FETCH_EPHEMERAL_KEYS}
 
 
 def _run_fetch_file(
@@ -666,59 +762,186 @@ def _run_fetch_file(
         raise FetchCancelledError("抓取已取消")
 
     cache_key = (normalize_url(url), mode, compress, accept_html)
-    result = None
-    if use_cache and max_age_seconds != 0:
+    # -1 表示按全局 TTL（SMART3W_CACHE_TTL，默认 300s）判定新鲜度；
+    # 缓存本身保留 7 天，只用于支持显式 max_age_seconds 的大值。
+    effective_max_age = float(
+        get_runtime_setting("cache_ttl", DEFAULT_CACHE_TTL)
+        if max_age_seconds < 0
+        else max_age_seconds
+    )
+    store = PersistentFetchCache.from_env(
+        max_entries=int(get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE))
+    )
+    result: dict[str, Any] | None = None
+    stale_result: dict[str, Any] | None = None
+    if use_cache:
         cached_entry = FETCH_CACHE.get_with_age(cache_key)
         if cached_entry is not None:
             cached, age = cached_entry
             cached = cast(dict[str, Any], cached)
-            # -1 表示按全局 TTL（SMART3W_CACHE_TTL，默认 300s）判定新鲜度；
-            # 缓存本身保留 7 天，只用于支持显式 max_age_seconds 的大值。
-            effective_max_age = (
-                get_runtime_setting("cache_ttl", DEFAULT_CACHE_TTL)
-                if max_age_seconds < 0
-                else max_age_seconds
-            )
-            if age <= effective_max_age:
+            if max_age_seconds != 0 and age <= effective_max_age:
                 result = {
                     **cached,
                     "url": url,
                     "cached": True,
                     "cache_age": round(age, 3),
+                    "cache_source": "memory",
                 }
+            else:
+                stale_result = dict(cached)
+        if store is not None:
+            disk_entry = store.lookup(cache_key)
+            if disk_entry is not None:
+                disk_raw, disk_age = disk_entry
+                if result is None and max_age_seconds != 0 and disk_age <= effective_max_age:
+                    result = {
+                        **disk_raw,
+                        "url": url,
+                        "cached": True,
+                        "cache_age": round(disk_age, 3),
+                        "cache_source": "disk",
+                    }
+                elif result is None and stale_result is None:
+                    stale_result = dict(disk_raw)
 
     if result is None:
-        RATE_LIMITER.wait(url)
-        if cancel_event is not None and cancel_event.is_set():
-            raise FetchCancelledError("抓取已取消")
-        acquired = FETCH_SEMAPHORE.acquire(timeout=min(30.0, max(0.1, deadline - time.monotonic())))
-        if not acquired:
-            raise FetchTimeoutError("抓取并发已满，请稍后重试")
-        try:
-            result = _do_fetch_file(
-                url, mode, compress, timeout,
-                respect_robots=respect_robots,
-                cancel_event=cancel_event,
-                accept_html=accept_html,
-                deadline=deadline,
+        conditional: dict[str, str] = {}
+        if (
+            stale_result is not None
+            and stale_result.get("success")
+            and isinstance(stale_result.get("content"), str)
+        ):
+            etag = _safe_cache_validator(stale_result.get("etag"))
+            last_modified = _safe_cache_validator(stale_result.get("last_modified"))
+            if etag:
+                conditional["if_none_match"] = etag
+            if last_modified:
+                conditional["if_modified_since"] = last_modified
+
+        def _execute_fetch_once() -> dict[str, Any]:
+            RATE_LIMITER.wait(url)
+            if cancel_event is not None and cancel_event.is_set():
+                raise FetchCancelledError("抓取已取消")
+            acquired = FETCH_SEMAPHORE.acquire(
+                timeout=min(30.0, max(0.1, deadline - time.monotonic()))
             )
-        except FetchCancelledError:
-            raise
-        except FetchError as exc:
-            return {
-                "success": False,
-                "url": url,
-                "mode": mode,
-                "error": str(exc),
-                "error_code": exc.error_code,
-            }
-        finally:
-            FETCH_SEMAPHORE.release()
+            if not acquired:
+                raise FetchTimeoutError("抓取并发已满，请稍后重试")
+            try:
+                try:
+                    raw = _do_fetch_file(
+                        url, mode, compress, timeout,
+                        respect_robots=respect_robots,
+                        cancel_event=cancel_event,
+                        accept_html=accept_html,
+                        deadline=deadline,
+                        conditional=conditional or None,
+                    )
+                except FetchCancelledError:
+                    raise
+                except FetchError as exc:
+                    return {
+                        "success": False,
+                        "url": url,
+                        "mode": mode,
+                        "error": str(exc),
+                        "error_code": exc.error_code,
+                    }
+            finally:
+                FETCH_SEMAPHORE.release()
+            if not raw.get("not_modified"):
+                return raw
+            if stale_result is None or not isinstance(stale_result.get("content"), str):
+                return {
+                    "success": False,
+                    "url": url,
+                    "mode": mode,
+                    "method": raw.get("method"),
+                    "error": "服务端返回 HTTP 304，但本地没有可用缓存正文",
+                    "error_code": "FETCH_FAILED",
+                }
+            merged = dict(stale_result)
+            merged["url"] = url
+            merged["mode"] = mode
+            if raw.get("method"):
+                merged["method"] = raw["method"]
+            for key in ("etag", "last_modified"):
+                value = _safe_cache_validator(raw.get(key))
+                if value:
+                    merged[key] = value
+            if isinstance(raw.get("effective_url"), str) and raw["effective_url"]:
+                merged["effective_url"] = raw["effective_url"]
+            merged["cached"] = True
+            merged["revalidated"] = True
+            merged["cache_age"] = 0.0
+            merged["cache_source"] = "revalidated"
+            return merged
 
-        # 单条目过大时不进缓存，避免 64 条大页面把内存撑爆
-        if result.get("success") and len(str(result.get("content") or "")) <= MAX_CACHE_CONTENT_BYTES:
-            FETCH_CACHE.put(cache_key, result)
+        # 同一 URL + 模式 + 压缩/协商方式的实际抓取合并为一次：
+        # 其他并发调用等待 leader 的结果，避免重复消耗上游额度与浏览器资源。
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise FetchCancelledError("抓取已取消")
+            if deadline - time.monotonic() <= 0:
+                raise FetchTimeoutError("请求预算已耗尽，抓取已停止")
+            with _FETCH_INFLIGHT_LOCK:
+                flight = _FETCH_INFLIGHT.get(cache_key)
+                leader = flight is None
+                if flight is None:
+                    flight = _InflightFetch()
+                    _FETCH_INFLIGHT[cache_key] = flight
+            if not leader:
+                while not flight.event.is_set():
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise FetchCancelledError("抓取已取消")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise FetchTimeoutError("等待同 URL 抓取超时")
+                    flight.event.wait(min(0.05, remaining))
+                if flight.cancelled:
+                    continue
+                if flight.error is not None:
+                    raise flight.error
+                if flight.result is None:
+                    continue
+                result = dict(flight.result)
+                result["coalesced"] = True
+                break
+            try:
+                fetched = _execute_fetch_once()
+                try:
+                    # 单条目过大时不进缓存，避免 64 条大页面把内存/磁盘撑爆
+                    if fetched.get("success") and len(str(fetched.get("content") or "")) <= MAX_CACHE_CONTENT_BYTES:
+                        cache_copy = _cacheable_fetch_result(fetched)
+                        FETCH_CACHE.put(cache_key, cache_copy)
+                        if store is not None:
+                            store.put(cache_key, cache_copy)
+                except Exception as cache_exc:  # noqa: BLE001 - 缓存故障不能影响已成功的抓取
+                    logging.getLogger("smart3w").warning("抓取缓存写入失败，已忽略: %s", cache_exc)
+                flight.result = fetched
+            except FetchCancelledError:
+                flight.cancelled = True
+                with _FETCH_INFLIGHT_LOCK:
+                    if _FETCH_INFLIGHT.get(cache_key) is flight:
+                        del _FETCH_INFLIGHT[cache_key]
+                flight.event.set()
+                raise
+            except BaseException as exc:
+                flight.error = exc
+                with _FETCH_INFLIGHT_LOCK:
+                    if _FETCH_INFLIGHT.get(cache_key) is flight:
+                        del _FETCH_INFLIGHT[cache_key]
+                flight.event.set()
+                raise
+            else:
+                with _FETCH_INFLIGHT_LOCK:
+                    if _FETCH_INFLIGHT.get(cache_key) is flight:
+                        del _FETCH_INFLIGHT[cache_key]
+                flight.event.set()
+                result = flight.result
+                break
 
+    assert result is not None
     return _finalize_fetch_result(result, query, max_tokens, start_index, max_length)
 
 

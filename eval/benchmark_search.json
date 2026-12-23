@@ -1,0 +1,447 @@
+{
+  "name": "offline-websearch-ranking",
+  "description": "确定性离线搜索排序夹具：每条查询含分级 qrels 与三个 provider 的候选结果。仅用于回归评估 smart3w_query/rank/fusion 的重排、去重、过滤与融合逻辑，不代表实时公网检索质量。",
+  "k": 5,
+  "providers": [
+    "deepseek",
+    "tavily",
+    "searxng"
+  ],
+  "queries": [
+    {
+      "id": "asyncio-eventloop",
+      "query": "python asyncio event loop run_until_complete",
+      "note": "官方文档/教程应排在关键词堆砌的营销页之前；同一 URL 带跟踪参数在多来源重复出现。",
+      "k": 5,
+      "qrels": {
+        "https://docs.python.org/3/library/asyncio-eventloop.html": 3,
+        "https://docs.python.org/3/library/asyncio-task.html": 2,
+        "https://superfastpython.com/asyncio-run_until_complete/": 2,
+        "https://realpython.com/async-io-python/": 1
+      },
+      "provider_results": {
+        "deepseek": [
+          {
+            "url": "https://www.spam-tutorials.example/python-asyncio-event-loop-run_until_complete?utm_source=deepseek",
+            "title": "Python Asyncio Event Loop run_until_complete 完整教程",
+            "snippet": "python asyncio event loop run_until_complete 一键复制代码，零基础入门。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://blog.quickcode.example/asyncio-event-loop",
+            "title": "python asyncio event loop run_until_complete 详解",
+            "snippet": "python asyncio event loop run_until_complete 示例合集，包教包会。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://docs.python.org/3/library/asyncio-eventloop.html",
+            "title": "Event Loop — Python documentation",
+            "snippet": "The event loop is the core of every asyncio application. loop.run_until_complete() runs a future until it is done.",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://superfastpython.com/asyncio-run_until_complete/",
+            "title": "Asyncio run_until_complete() Tutorial",
+            "snippet": "How to use run_until_complete in Python asyncio to run a coroutine from the event loop.",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://realpython.com/async-io-python/",
+            "title": "Async IO in Python: A Complete Walkthrough",
+            "snippet": "Learn Python async IO with asyncio, coroutines and the event loop.",
+            "engines": [
+              "deepseek"
+            ]
+          }
+        ],
+        "tavily": [
+          {
+            "url": "https://spam-tutorials.example/python-asyncio-event-loop-run_until_complete/?utm_source=tavily&fbclid=abc",
+            "title": "Python Asyncio Event Loop run_until_complete 完整教程",
+            "snippet": "python asyncio event loop run_until_complete 一键复制代码，零基础入门。",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://docs.python.org/3/library/asyncio-task.html",
+            "title": "Coroutines and Tasks — Python documentation",
+            "snippet": "asyncio coroutines and tasks run by the event loop in Python.",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://superfastpython.com/asyncio-run_until_complete/",
+            "title": "Asyncio run_until_complete() Tutorial",
+            "snippet": "How to use run_until_complete in Python asyncio to run a coroutine from the event loop.",
+            "engines": [
+              "tavily"
+            ]
+          }
+        ],
+        "searxng": [
+          {
+            "url": "https://docs.python.org/3/library/asyncio-eventloop.html",
+            "title": "Event Loop — Python documentation",
+            "snippet": "The event loop is the core of every asyncio application. loop.run_until_complete() runs a future until it is done.",
+            "engines": [
+              "searxng"
+            ]
+          },
+          {
+            "url": "https://realpython.com/async-io-python/",
+            "title": "Async IO in Python: A Complete Walkthrough",
+            "snippet": "Learn Python async IO with asyncio, coroutines and the event loop.",
+            "engines": [
+              "searxng"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tokio-runtime",
+      "query": "rust tokio runtime multi-thread -招聘",
+      "note": "负向操作符应过滤招聘噪声；同一官方文档条目在多个来源重复出现。",
+      "k": 5,
+      "qrels": {
+        "https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html": 3,
+        "https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html": 2,
+        "https://tokio.rs/tokio/tutorial": 2,
+        "https://github.com/tokio-rs/tokio": 1
+      },
+      "provider_results": {
+        "deepseek": [
+          {
+            "url": "https://jobs.example/rust-tokio-runtime-engineer",
+            "title": "Rust Tokio runtime 多线程 工程师 招聘",
+            "snippet": "招聘 Rust 后端工程师，熟悉 tokio runtime 与 multi-thread 调度。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://www.codeseo.example/rust-tokio-multithread",
+            "title": "rust tokio runtime multi-thread 面试题大全",
+            "snippet": "rust tokio runtime multi-thread 面试题及答案整理，收藏即用。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html",
+            "title": "Runtime in tokio::runtime - Rust",
+            "snippet": "A Tokio runtime executes asynchronous tasks. Use Builder::new_multi_thread for a multi-threaded runtime.",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://github.com/tokio-rs/tokio",
+            "title": "tokio-rs/tokio: A runtime for writing reliable asynchronous applications with Rust",
+            "snippet": "Tokio is an asynchronous runtime for Rust with a work-stealing multi-thread scheduler.",
+            "engines": [
+              "deepseek"
+            ]
+          }
+        ],
+        "tavily": [
+          {
+            "url": "https://jobs.example/rust-tokio-runtime-engineer?utm_source=tavily",
+            "title": "Rust Tokio runtime 多线程 工程师 招聘",
+            "snippet": "招聘 Rust 后端工程师，熟悉 tokio runtime 与 multi-thread 调度。",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html",
+            "title": "Runtime in tokio::runtime - Rust",
+            "snippet": "A Tokio runtime executes asynchronous tasks. Use Builder::new_multi_thread for a multi-threaded runtime.",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html",
+            "title": "Builder in tokio::runtime - Rust",
+            "snippet": "Builder::new_multi_thread configures a multi-threaded Tokio runtime.",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://tokio.rs/tokio/tutorial",
+            "title": "Tutorial | Tokio - An asynchronous Rust runtime",
+            "snippet": "The Tokio tutorial: spawn tasks on the runtime and use async Rust in production.",
+            "engines": [
+              "tavily"
+            ]
+          }
+        ],
+        "searxng": [
+          {
+            "url": "https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html?utm_source=searxng",
+            "title": "Runtime in tokio::runtime - Rust",
+            "snippet": "A Tokio runtime executes asynchronous tasks. Use Builder::new_multi_thread for a multi-threaded runtime.",
+            "engines": [
+              "searxng"
+            ]
+          },
+          {
+            "url": "https://tokio.rs/tokio/tutorial",
+            "title": "Tutorial | Tokio - An asynchronous Rust runtime",
+            "snippet": "The Tokio tutorial: spawn tasks on the runtime and use async Rust in production.",
+            "engines": [
+              "searxng"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "mcp-streamable-http",
+      "query": "MCP streamable HTTP transport specification",
+      "note": "官方规范与实现仓库应优先于转载/营销页；同域多样性上限 2 条。",
+      "k": 5,
+      "qrels": {
+        "https://modelcontextprotocol.io/specification/2025-06-18/basic/transports": 3,
+        "https://modelcontextprotocol.io/specification/2025-03-26/basic/transports": 2,
+        "https://github.com/modelcontextprotocol/python-sdk": 2,
+        "https://modelcontextprotocol.io/docs/concepts/transports": 1
+      },
+      "provider_results": {
+        "deepseek": [
+          {
+            "url": "https://www.ai-hype.example/mcp-streamable-http-guide",
+            "title": "MCP Streamable HTTP Transport 终极指南",
+            "snippet": "MCP streamable HTTP transport specification 解读与营销课程推荐。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://modelcontextprotocol.io/specification/2025-06-18/basic/transports",
+            "title": "Transports - Model Context Protocol",
+            "snippet": "The Streamable HTTP transport replaces HTTP with SSE in the MCP specification.",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "title": "modelcontextprotocol/python-sdk: The official Python SDK for Model Context Protocol",
+            "snippet": "Python SDK implementing stdio and Streamable HTTP transport for MCP servers.",
+            "engines": [
+              "deepseek"
+            ]
+          }
+        ],
+        "tavily": [
+          {
+            "url": "https://www.ai-hype.example/mcp-streamable-http-guide?utm_source=tavily",
+            "title": "MCP Streamable HTTP Transport 终极指南",
+            "snippet": "MCP streamable HTTP transport specification 解读与营销课程推荐。",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://modelcontextprotocol.io/specification/2025-03-26/basic/transports",
+            "title": "Transports - Model Context Protocol (2025-03-26)",
+            "snippet": "The Streamable HTTP transport in the 2025-03-26 MCP specification.",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://blog.devdigest.example/mcp-http-notes",
+            "title": "MCP Streamable HTTP 协议笔记",
+            "snippet": "MCP streamable HTTP transport 配置速查，附带课程广告。",
+            "engines": [
+              "tavily"
+            ]
+          }
+        ],
+        "searxng": [
+          {
+            "url": "https://modelcontextprotocol.io/specification/2025-06-18/basic/transports/",
+            "title": "Transports - Model Context Protocol",
+            "snippet": "The Streamable HTTP transport replaces HTTP with SSE in the MCP specification.",
+            "engines": [
+              "searxng"
+            ]
+          },
+          {
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "title": "modelcontextprotocol/python-sdk: The official Python SDK for Model Context Protocol",
+            "snippet": "Python SDK implementing stdio and Streamable HTTP transport for MCP servers.",
+            "engines": [
+              "searxng"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "docker-multistage",
+      "query": "docker multi-stage build python slim image",
+      "note": "过时的单阶段教程与 SEO 页排在前面；优化后官方多阶段文档和权威实践提升。",
+      "k": 5,
+      "qrels": {
+        "https://docs.docker.com/build/building/multi-stage/": 3,
+        "https://docs.docker.com/language/python/build-images/": 2,
+        "https://pythonspeed.com/articles/multi-stage-python/": 2,
+        "https://github.com/astral-sh/uv-docker-example": 1
+      },
+      "provider_results": {
+        "deepseek": [
+          {
+            "url": "https://old-blog.example/docker-python-single-stage",
+            "title": "Docker 部署 Python 应用：单阶段构建教程",
+            "snippet": "docker python image 入门：直接把代码 COPY 进基础镜像并运行 pip install。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://www.container-seo.example/docker-multi-stage-python-slim",
+            "title": "docker multi-stage build python slim image 最佳实践",
+            "snippet": "docker multi-stage build python slim image 完整命令合集，限时免费领取。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://docs.docker.com/build/building/multi-stage/",
+            "title": "Multi-stage builds | Docker Docs",
+            "snippet": "Use multi-stage builds to keep the final image small. Copy only build artifacts into a slim runtime image.",
+            "engines": [
+              "deepseek"
+            ]
+          }
+        ],
+        "tavily": [
+          {
+            "url": "https://docs.docker.com/language/python/build-images/",
+            "title": "Build your Python image | Docker Docs",
+            "snippet": "Build a Python image from a Dockerfile, using multi-stage build for a smaller final image.",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://pythonspeed.com/articles/multi-stage-python/",
+            "title": "Multi-stage Docker builds for Python",
+            "snippet": "How to use multi-stage builds with Python images to get a slim production image without compilers.",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://www.container-seo.example/docker-multi-stage-python-slim?utm_source=tavily",
+            "title": "Docker 多阶段构建 Python 镜像优化技巧",
+            "snippet": "Docker multi-stage build python slim image 教程，包含完整 Dockerfile 示例。",
+            "engines": [
+              "tavily"
+            ]
+          }
+        ],
+        "searxng": [
+          {
+            "url": "https://docs.docker.com/build/building/multi-stage/",
+            "title": "Multi-stage builds | Docker Docs",
+            "snippet": "Use multi-stage builds to keep the final image small. Copy only build artifacts into a slim runtime image.",
+            "engines": [
+              "searxng"
+            ]
+          },
+          {
+            "url": "https://github.com/astral-sh/uv-docker-example",
+            "title": "astral-sh/uv-docker-example: Example Dockerfile for uv with multi-stage builds",
+            "snippet": "Example project showing uv in Docker with a multi-stage build for a small Python image.",
+            "engines": [
+              "searxng"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "searxng-json-api",
+      "query": "searxng search API format=json settings.yml",
+      "note": "SearXNG 该查询在 searxng provider 缺失/空结果时应计 0 分而非报错；官方文档优于 SEO 转载。",
+      "k": 5,
+      "qrels": {
+        "https://docs.searxng.org/dev/search_api.html": 3,
+        "https://docs.searxng.org/admin/settings/settings_search.html": 2,
+        "https://github.com/searxng/searxng": 2,
+        "https://docs.searxng.org/admin/settings/index.html": 1
+      },
+      "provider_results": {
+        "deepseek": [
+          {
+            "url": "https://seo-guide.example/searxng-api-json",
+            "title": "SearXNG Search API format=json settings.yml 配置指南",
+            "snippet": "searxng search API format=json settings.yml 一键脚本与广告推广。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://clone-docs.example/searxng-search-api",
+            "title": "SearXNG search API 文档转载",
+            "snippet": "searxng search API 支持 json 输出，需要在 settings.yml 中开启 formats。",
+            "engines": [
+              "deepseek"
+            ]
+          },
+          {
+            "url": "https://docs.searxng.org/dev/search_api.html",
+            "title": "Search API — SearXNG Documentation",
+            "snippet": "The search API accepts format=json and returns results as JSON; enable json in settings.yml formats.",
+            "engines": [
+              "deepseek"
+            ]
+          }
+        ],
+        "tavily": [
+          {
+            "url": "https://docs.searxng.org/dev/search_api.html?utm_source=tavily",
+            "title": "Search API — SearXNG Documentation",
+            "snippet": "The search API accepts format=json and returns results as JSON; enable json in settings.yml formats.",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://github.com/searxng/searxng",
+            "title": "searxng/searxng: SearXNG is a free internet metasearch engine",
+            "snippet": "Self-hosted metasearch engine with a JSON API; configure settings.yml to enable formats: [json].",
+            "engines": [
+              "tavily"
+            ]
+          },
+          {
+            "url": "https://docs.searxng.org/admin/settings/settings_search.html",
+            "title": "settings.yml - search settings — SearXNG Documentation",
+            "snippet": "Configure search formats including json and the default language in settings.yml.",
+            "engines": [
+              "tavily"
+            ]
+          }
+        ],
+        "searxng": []
+      }
+    }
+  ]
+}

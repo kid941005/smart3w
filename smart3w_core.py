@@ -17,7 +17,12 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from smart3w_dates import normalize_published_at
-from smart3w_fusion import FUSION_PROVIDER_LIMITS, run_fusion, select_fusion_providers
+from smart3w_fusion import (
+    FUSION_PROVIDER_LIMITS,
+    get_fusion_budget_seconds,
+    run_fusion,
+    select_fusion_providers,
+)
 from smart3w_provider_config import DEFAULT_SEARXNG_INSTANCE, effective_searxng_instance
 from smart3w_provider_health import classify_provider_error
 from smart3w_query import parse_query
@@ -27,6 +32,7 @@ from smart3w_search_providers import (
     ProviderError,
     free_provider_chain,
     provider_keyless_capable,
+    provider_search_deadline,
     resolve_chain,
     resolve_requested_provider,
     search_external,
@@ -141,16 +147,42 @@ def _open_search(req, timeout=SEARCH_TIMEOUT):
     return opener.open(req, timeout=max(1.0, min(float(SEARCH_TIMEOUT), requested)))
 
 
+_MARKDOWN_IMAGE_PART_RE = re.compile(
+    r'^!\[(?:\\.|[^\]\\])*\]\((\S+)(?:\s+"(?:\\.|[^"\\])*")?\)$'
+)
+_MARKDOWN_IMAGE_ANY_RE = re.compile(r"!\[(?:\\.|[^\]\\])*\]\([^)\n]+\)")
+
+
+def _escape_markdown_image_alt(value):
+    """保留图片替代文本，转义会破坏 Markdown 链接语法的字符并折叠空白。"""
+    text = " ".join(str(value or "").split())
+    return text.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+
+
+def _escape_markdown_image_title(value):
+    text = " ".join(str(value or "").split())
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def _img_markdown(node, attrs=IMAGE_ATTRS):
-    """从 img 节点提取 Markdown 图片链接；无有效 src 时返回 None。"""
+    """从 img 节点提取 Markdown 图片（保留 alt 与 title）；无有效 src 时返回 None。"""
     for attr in attrs:
         src = node.get(attr)
         if not src or src.startswith("data:"):
             continue
         if src.startswith("//"):
             src = "https:" + src
-        return f"![]({src})"
+        alt = _escape_markdown_image_alt(node.get("alt"))
+        title = _escape_markdown_image_title(node.get("title"))
+        suffix = f' "{title}"' if title else ""
+        return f"![{alt}]({src}{suffix})"
     return None
+
+
+def _markdown_image_key(part):
+    """按图片目标 URL 生成去重键；不是单个 Markdown 图片块时返回 None。"""
+    match = _MARKDOWN_IMAGE_PART_RE.match(part)
+    return match.group(1) if match else None
 
 
 def _is_list_item(part):
@@ -182,10 +214,11 @@ def _dedupe_parts(parts):
         part = part.strip()
         if not part:
             continue
-        if part.startswith("![]("):
-            if part in seen_images:
-                continue
-            seen_images.add(part)
+        image_key = _markdown_image_key(part)
+        if image_key is not None:
+            if image_key in seen_images:
+               continue
+            seen_images.add(image_key)
         elif part == prev:
             continue
         lines.append(part)
@@ -428,7 +461,7 @@ def compress_html(input_path, output_path):
         # 懒加载图片使用 data-src/data-original，html2md 只识别 src；
         # 若 Rust 产物丢失了这些图片则回退纯 Python，保证图片不丢
         lazy_images = ("data-src" in html or "data-original" in html)
-        if rust_markdown and not (lazy_images and "![](" not in rust_markdown):
+        if rust_markdown and not (lazy_images and not _MARKDOWN_IMAGE_ANY_RE.search(rust_markdown)):
             # Rust 产物统一走列表符号规范化 + 去重，与纯 Python 输出格式保持一致
             parts = [
                 _normalize_markdown_lists(part)
@@ -1199,6 +1232,9 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         out["error"] = "include_raw 必须是布尔值"
         return out
 
+    budget_deadline = time.monotonic() + SEARCH_TOTAL_TIMEOUT
+    if isinstance(deadline, (int, float)) and not isinstance(deadline, bool):
+        budget_deadline = min(budget_deadline, float(deadline))
     parsed = parse_query(query)
     if parsed.language:
         language = parsed.language
@@ -1277,12 +1313,23 @@ def search_web(query, count=10, instance=None, language="", time_range="",
                 name, "priority"
             )
 
+        remaining_budget = budget_deadline - time.monotonic()
+        if remaining_budget <= 0:
+            out["error"] = "搜索总超时"
+            out["log"] = out["error"]
+            out["fallback_used"] = False
+            return out
+        fusion_budget_seconds = min(get_fusion_budget_seconds(), remaining_budget)
+        # 融合等待预算同时作为各来源 HTTP 请求的截止时间；否则 run_fusion 已
+        # 返回 timed_out 后，后台线程仍可能继续占用额度直到外层总预算。
+        fusion_deadline = min(budget_deadline, time.monotonic() + fusion_budget_seconds)
+
         def _call_fusion_provider(name: str):
             nonlocal first_searxng, searxng_unresponsive, searxng_error_code
             if name == "searxng":
                 data = _search_searxng(
                     query, count, instance, language, searx_time, categories,
-                    safesearch, engines, deadline=deadline, include_raw=include_raw,
+                    safesearch, engines, deadline=fusion_deadline, include_raw=include_raw,
                 )
                 unresponsive = data.get("unresponsive_engines")
                 if isinstance(unresponsive, list) and unresponsive:
@@ -1309,13 +1356,20 @@ def search_web(query, count=10, instance=None, language="", time_range="",
                     row.setdefault("engine", "searxng")
                     rows.append(row)
                 return rows
-            return search_external(
-                name, query, parsed, external_count, language, time_range,
-                need_content, intent=intent,
-            )
+            with provider_search_deadline(fusion_deadline):
+                return search_external(
+                    name, query, parsed, external_count, language, time_range,
+                    need_content, intent=intent,
+                )
 
         fused = run_fusion(
-            chain, _call_fusion_provider, mode=selected_fusion_mode, count=count
+            chain,
+            _call_fusion_provider,
+            mode=selected_fusion_mode,
+            budget_seconds=fusion_budget_seconds,
+            count=count,
+            # 上限覆盖全部来源可能返回的行数，避免上层查询过滤前先被 count*2 裁掉。
+            max_results=count + external_count * len(chain),
         )
         tried = list(fused.get("providers_tried") or chain)
         succeeded = list(fused.get("providers_succeeded") or [])
@@ -1390,7 +1444,7 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             tried.append("searxng")
             data = _search_searxng(
                 query, count, instance, language, searx_time, categories, safesearch, engines,
-                deadline=deadline, include_raw=include_raw,
+                deadline=budget_deadline, include_raw=include_raw,
             )
             if isinstance(data.get("unresponsive_engines"), list) and data["unresponsive_engines"]:
                 searxng_unresponsive = data["unresponsive_engines"]
@@ -1412,11 +1466,12 @@ def search_web(query, count=10, instance=None, language="", time_range="",
 
         tried.append(name)
         try:
-            rows = search_external(
-                name, query, parsed, external_count, language, time_range, need_content,
-                intent=intent,
-                prefer_keyless=bool(prefer_keyless and provider_keyless_capable(name)),
-            )
+            with provider_search_deadline(budget_deadline):
+                rows = search_external(
+                    name, query, parsed, external_count, language, time_range, need_content,
+                    intent=intent,
+                    prefer_keyless=bool(prefer_keyless and provider_keyless_capable(name)),
+                )
         except ProviderError as exc:
             errors.append(f"{name}: {exc}")
             category = classify_provider_error(exc)

@@ -11,6 +11,9 @@ import os
 import re
 import time
 import urllib.parse
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from html import unescape
@@ -85,6 +88,19 @@ DOUBAO_AUTH_ERROR_CODES = frozenset({10401, 10403, 10409})
 DOUBAO_QUOTA_ERROR_CODES = frozenset({10406, 10408, 10410, 10412})
 DOUBAO_RATE_LIMIT_ERROR_CODES = frozenset({700429})
 MAX_ANYSEARCH_RESULTS = 10
+# 每次 search_external 调用可通过上下文设置单调截止时间，使同请求内的 HTTP
+# 超时、多 key 轮换与多源并发请求共享同一份总预算。
+_PROVIDER_DEADLINE: ContextVar[float | None] = ContextVar("smart3w_provider_deadline", default=None)
+
+
+@contextmanager
+def provider_search_deadline(deadline: float | None) -> Iterator[None]:
+    """为当前调用上下文设置 provider 请求的共享单调截止时间（time.monotonic）。"""
+    token = _PROVIDER_DEADLINE.set(deadline)
+    try:
+        yield
+    finally:
+        _PROVIDER_DEADLINE.reset(token)
 ANYSEARCH_AUTH_ERROR_CODES = frozenset(
     {"401", "403", "unauthorized", "forbidden", "invalid_api_key", "authentication_error"}
 )
@@ -386,9 +402,24 @@ def _request_text(
     # 与抓取路径共用同一套选择逻辑：SMART3W_PROXY_URL 优先于标准代理变量，
     # NO_PROXY 命中则直连。关闭 trust_env 避免 httpx 重复解析方括号 IPv6 的 NO_PROXY。
     proxy = proxy_for_url(url)
+    deadline = _PROVIDER_DEADLINE.get()
+    effective_timeout: float = float(timeout)
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ProviderError(
+                "provider 请求超出本次搜索总时间预算",
+                code="SEARCH_BUDGET_EXCEEDED",
+                retryable=False,
+                category="timeout",
+            )
+        if effective_timeout <= 0:
+            effective_timeout = remaining
+        else:
+            effective_timeout = min(effective_timeout, remaining)
     try:
         with httpx.Client(
-            timeout=timeout,
+            timeout=effective_timeout,
             follow_redirects=False,
             trust_env=False,
             proxy=proxy,
@@ -415,6 +446,13 @@ def _request_text(
                     )
                 total = 0
                 for chunk in response.iter_bytes():
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise ProviderError(
+                            "provider 响应读取超出本次搜索总时间预算",
+                            code="SEARCH_BUDGET_EXCEEDED",
+                            retryable=False,
+                            category="timeout",
+                        )
                     total += len(chunk)
                     if total > MAX_PROVIDER_RESPONSE_BYTES:
                         raise ProviderError(
@@ -426,6 +464,13 @@ def _request_text(
     except ProviderError:
         raise
     except httpx.TimeoutException as exc:
+        if deadline is not None and time.monotonic() >= deadline - 0.05:
+            raise ProviderError(
+                "provider 请求超出本次搜索总时间预算",
+                code="SEARCH_BUDGET_EXCEEDED",
+                retryable=False,
+                category="timeout",
+            ) from exc
         raise ProviderError("provider 请求超时", code="TIMEOUT", retryable=True) from exc
     except httpx.HTTPError as exc:
         raise ProviderError("provider 网络错误", code="NETWORK_ERROR", retryable=True) from exc

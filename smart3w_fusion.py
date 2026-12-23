@@ -11,10 +11,12 @@
 - canonicalize_url(url)：生成 http(s) 结果的规范 URL 键；无法安全规范化的 URL
   返回 None（该行会被跳过）。
 - get_fusion_budget_seconds()：每次调用实时读取运行期设置，缺省 30 秒。
-- run_fusion(providers, call_provider, *, mode, budget_seconds=None, count=10)：
+- run_fusion(providers, call_provider, *, mode, budget_seconds=None, count=10,
+  max_results=None)：
   并发调用 call_provider(name)，所有调用共享同一个墙钟截止时间；到点立即用已
   返回结果返回，未完成来源记入 timed_out（Python 线程无法强杀，后台请求可能稍后
-  自行结束，但不会阻塞本次调用返回）。
+  自行结束，但不会阻塞本次调用返回）。max_results 缺省仍为 count*2，调用方可在
+  上层过滤前显式传入更大上限，避免有查询相关性的后续结果被提前裁掉。
 """
 
 from __future__ import annotations
@@ -187,6 +189,34 @@ def _has_text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+_TEXT_FIELD_QUALITY_CAPS: dict[str, int] = {
+    "title": 200,
+    "snippet": 600,
+    "summary": 1500,
+    "content": 4000,
+}
+
+
+def _prefer_fusion_text(current: str, candidate: object, field: str) -> str:
+    """为同一规范 URL 选择信息量更丰富的文本；相近长度保持主来源稳定。
+
+    质量仅用去多余空白后的字符数（按字段封顶），避免更长但无信息增量的
+    空白差异覆盖主来源。候选需明显更丰富（至少 1.25 倍且多 4 个有效字符）
+    才替换，使相邻级别的摘要在稳定性与信息量之间取得平衡。
+    """
+    if not _has_text(candidate):
+        return current
+    assert isinstance(candidate, str)
+    if not _has_text(current):
+        return candidate
+    cap = _TEXT_FIELD_QUALITY_CAPS.get(field, 1000)
+    current_len = min(len(" ".join(current.split())), cap)
+    candidate_len = min(len(" ".join(candidate.split())), cap)
+    if candidate_len >= current_len * 1.25 and candidate_len - current_len >= 4:
+        return candidate
+    return current
+
+
 def _string_values(value: object) -> list[str]:
     if isinstance(value, str):
         raw_values = [value]
@@ -237,7 +267,10 @@ def _normalize_run_providers(providers: Iterable[str] | str) -> list[str]:
 
 
 def _merge_contributions(
-    provider_list: list[str], rows_by_provider: dict[str, list[dict[str, Any]]], count: int
+    provider_list: list[str],
+    rows_by_provider: dict[str, list[dict[str, Any]]],
+    count: int,
+    max_results: int | None = None,
 ) -> list[dict[str, Any]]:
     """按规范 URL 合并各来源的可见结果，按共识/来源名次排序并截断。"""
     groups: dict[str, dict[str, Any]] = {}
@@ -284,8 +317,7 @@ def _merge_contributions(
             state["provider_names"].add(provider)
             texts = state["texts"]
             for field in _TEXT_FIELDS:
-                if not texts[field] and _has_text(row.get(field)):
-                    texts[field] = row[field]
+                texts[field] = _prefer_fusion_text(texts[field], row.get(field), field)
             if not state["published_at"] and _has_text(row.get("published_at")):
                 state["published_at"] = row["published_at"]
                 if _has_text(row.get("published_at_source")):
@@ -300,7 +332,7 @@ def _merge_contributions(
             state["first_seen"],
         ),
     )
-    limit = max(count * 2, count)
+    limit = max(count * 2, count) if max_results is None else max_results
     results: list[dict[str, Any]] = []
     for state in ordered_states[:limit]:
         result = state["primary"]
@@ -323,7 +355,7 @@ def _merge_contributions(
         result["confidence"] = confidence
         result["uncertain"] = confidence == "low"
         for field in _TEXT_FIELDS:
-            if not _has_text(result.get(field)) and state["texts"][field]:
+            if state["texts"][field]:
                 result[field] = state["texts"][field]
         if not _has_text(result.get("published_at")) and state["published_at"]:
             result["published_at"] = state["published_at"]
@@ -372,6 +404,7 @@ def run_fusion(
     mode: str,
     budget_seconds: float | None = None,
     count: int = 10,
+    max_results: int | None = None,
 ) -> dict[str, Any]:
     """并发查询多个来源，按规范 URL 合并并标注共识置信度。
 
@@ -388,9 +421,12 @@ def run_fusion(
       次执行建立截止时间起计，超时后立即返回已返回来源的结果；未完成者列入
       fusion.timed_out。Python 无法强杀线程，后台请求可能随后自行结束；本函数
       绝不等待它们（executor.shutdown(wait=False, cancel_futures=True)）。
-    - count：正整数，结果最多返回 max(count*2, count)=count*2 条唯一 URL；排序
+    - count：正整数，缺省结果最多返回 max(count*2, count)=count*2 条唯一 URL；排序
       依次按 agreement_count 降序、provider_rank 升序、来源顺序、首次出现顺序，
       让高共识结果优先进入上层重排；不做查询相关性过滤。
+    - max_results：可选正整数，覆盖缺省的 count*2 截断上限。上层还要按查询
+      相关性过滤时，应传入足以容纳全部来源结果的更大上限，避免预截断后
+      过滤为空或丢失本可命中的后续结果。
 
     返回结构：
     {
@@ -407,9 +443,10 @@ def run_fusion(
     合法，返回 success=False 的完整结构。
 
     每个结果在首个/主来源行的浅拷贝上合并：
-    - url 为规范 URL；title/snippet/summary/content/published_at 优先保留主行
-      的非空值，空时按来源顺序补入后续来源的首个非空值（published_at_source
-      随补入的 published_at 一起取用）。
+    - url 为规范 URL；title/snippet/summary/content 在各贡献行中选择信息量更
+      丰富的非空文本（去多余空白后的有效长度，按字段封顶；候选需至少 1.25 倍
+      且多 4 个字符才替换，相近质量保留主/较早来源）。published_at 保留首个
+      有效非空值（published_at_source 随 published_at 一起取用）。
     - seenIn：返回过该规范 URL 的去重来源名，按字母排序。
     - engine：主来源名（首次返回该 URL 的来源，按 providers 顺序）；engines 为
       各贡献行 engines、来源名与主来源名的并集，按字母排序。
@@ -428,6 +465,12 @@ def run_fusion(
         raise TypeError("call_provider 必须是可调用对象")
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise ValueError("count 必须是正整数")
+    if max_results is not None and (
+        isinstance(max_results, bool)
+        or not isinstance(max_results, int)
+        or max_results < 1
+    ):
+        raise ValueError("max_results 必须是正整数或 None")
     if budget_seconds is None:
         budget = get_fusion_budget_seconds()
     else:
@@ -494,7 +537,9 @@ def run_fusion(
     provider_failures = [
         {"provider": name, "error": failures_by_name[name]} for name in failed
     ]
-    results = _merge_contributions(provider_list, rows_by_provider, count)
+    results = _merge_contributions(
+        provider_list, rows_by_provider, count, max_results=max_results
+    )
     elapsed_ms = int(round((time.monotonic() - started) * 1000))
     low_confidence = len(succeeded) < 2 or not any(
         item["agreement_count"] >= 2 for item in results

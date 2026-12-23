@@ -44,7 +44,7 @@ Homepage = "https://github.com/kid941005/smart3w"
 Issues = "https://github.com/kid941005/smart3w/issues"
 
 [tool.setuptools]
-py-modules = ["mcp_server", "smart3w_auth", "smart3w_budget", "smart3w_content", "smart3w_core", "smart3w_dates", "smart3w_discovery", "smart3w_document", "smart3w_eval", "smart3w_fetch_utils", "smart3w_fusion", "smart3w_interact", "smart3w_mcp_boundary", "smart3w_provider_config", "smart3w_provider_health", "smart3w_provider_usage", "smart3w_query", "smart3w_quota_ledger", "smart3w_rank", "smart3w_rust", "smart3w_runtime_settings", "smart3w_scholar", "smart3w_search_providers", "smart3w_time_capabilities", "smart3w_untrusted", "smart3w_url_utils", "smart3w_version", "smart3w_webui", "smart3w_webui_page"]
+py-modules = ["mcp_server", "smart3w_auth", "smart3w_benchmark", "smart3w_budget", "smart3w_content", "smart3w_core", "smart3w_dates", "smart3w_discovery", "smart3w_document", "smart3w_eval", "smart3w_fetch_cache", "smart3w_fetch_utils", "smart3w_fusion", "smart3w_interact", "smart3w_mcp_boundary", "smart3w_page_quality", "smart3w_provider_config", "smart3w_provider_health", "smart3w_provider_usage", "smart3w_query", "smart3w_quota_ledger", "smart3w_rank", "smart3w_rust", "smart3w_runtime_settings", "smart3w_scholar", "smart3w_search_providers", "smart3w_time_capabilities", "smart3w_untrusted", "smart3w_url_utils", "smart3w_version", "smart3w_webui", "smart3w_webui_page"]
 packages = ["eval", "scripts", "smart3w_mcp_tools"]
 include-package-data = true
 
@@ -71,17 +71,20 @@ ignore = ["E501"]
 python_version = "3.10"
 files = [
     "mcp_server.py",
+    "smart3w_benchmark.py",
     "smart3w_content.py",
     "smart3w_core.py",
     "smart3w_dates.py",
     "smart3w_discovery.py",
     "smart3w_document.py",
     "smart3w_eval.py",
+    "smart3w_fetch_cache.py",
     "smart3w_provider_config.py",
     "smart3w_provider_health.py",
     "smart3w_provider_usage.py",
     "smart3w_quota_ledger.py",
     "smart3w_query.py",
+    "smart3w_page_quality.py",
     "smart3w_rank.py",
     "smart3w_scholar.py",
     "smart3w_search_providers.py",
