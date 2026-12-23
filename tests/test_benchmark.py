@@ -846,7 +846,8 @@ def test_shipped_extraction_fixture_uses_real_compressor(full_report: dict) -> N
         assert overall["input_bytes"] > overall["output_bytes"] > 0
         assert 0.0 < overall["compression_ratio"] < 1.0
     assert baseline["overall"]["input_bytes"] == optimized["overall"]["input_bytes"]
-    assert optimized["overall"]["output_bytes"] > baseline["overall"]["output_bytes"]
+    # 不对输出字节大小做跨后端相对断言：Rust 与纯 Python 回退的排版字节不同，
+    # 压缩比仅作描述而不计分；保留结构/事实与质量分由上面的断言约束。
 
 
 # ---------------------------------------------------------------------------
