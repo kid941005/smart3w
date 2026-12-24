@@ -867,20 +867,22 @@ def test_searxng_instance_endpoint_rejects_bad_requests_without_writing(make_ui,
 # ---------- 运行期设置与只读额度查询 ----------
 
 
-def test_runtime_and_usage_panels_markup_and_page_hooks(make_ui):
+def test_runtime_and_unified_quota_panel_markup_and_page_hooks(make_ui):
     page = make_ui().client.get("/ui/").text
     for marker in (
         'id="runtime-form"',
         'id="runtime-fields"',
         'id="runtime-reset-btn"',
-        'id="usage-query-btn"',
-        'id="usage-list"',
+        'id="quota-title"',
+        'id="quota-refresh-btn"',
+        'id="quota-list"',
+        'id="quota-status"',
         "/api/runtime-settings",
         "/api/provider-usage/query",
         "renderRuntime",
-        "renderUsage",
-        "clearUsage",
-        "queryUsage",
+        "renderQuota",
+        "refreshQuota",
+        "clearQuota",
     ):
         assert marker in page
     assert "__CSP_NONCE__" not in page and "__SMART3W_VERSION__" not in page
@@ -1073,28 +1075,43 @@ def _local_item(state: dict, key: str) -> dict:
     return next(item for item in state["local_quota"]["items"] if item["key"] == key)
 
 
-def test_local_quota_panel_markup_and_page_hooks(make_ui):
+def test_unified_quota_panel_markup_and_source_labels(make_ui):
     page = make_ui().client.get("/ui/").text
     for marker in (
-        'id="local-quota-list"',
-        'id="local-quota-banner"',
-        'id="local-quota-updated"',
-        'id="local-quota-refresh-btn"',
-        "renderLocalQuota",
-        "refreshLocalQuota",
-        "clearLocalQuota",
-        "本地估算 · 非官方余额",
-        "本地账本不可读",
-        "免费额度本地估算",
+        'id="quota-title"',
+        'id="quota-list"',
+        'id="quota-banner"',
+        'id="quota-status"',
+        'id="quota-refresh-btn"',
+        "buildQuotaRows",
+        "renderQuota",
+        "refreshQuota",
+        "clearQuota",
+        "实际 · 官方查询",
+        "测算 · 本地估算",
+        "无官方实时值",
+        "本地用量账本无法读取",
+        "搜索剩余额度",
         "不是服务商官方余额",
     ):
         assert marker in page, marker
-    # 本地额度面板位于官方只读接口查询面板之前，且不引入外部脚本。
-    assert page.index('id="local-quota-title"') < page.index('id="usage-query-btn"')
-    assert 'id="local-quota-refresh-btn" type="button"' in page
-    assert "localQuotaRefreshBtn.addEventListener" in page
+    # 本地测算与官方查询必须合并在同一个额度面板里，不再各自渲染一组卡片。
+    assert page.count('aria-labelledby="quota-title"') == 1
+    assert page.count('id="quota-refresh-btn"') == 1
+    for legacy in (
+        'id="local-quota-title"', 'id="local-quota-list"', 'id="local-quota-refresh-btn"',
+        'id="usage-title"', 'id="usage-list"', 'id="usage-query-btn"', 'id="usage-status"',
+        "renderLocalQuota", "refreshLocalQuota", "clearLocalQuota", "renderUsage", "queryUsage", "clearUsage",
+    ):
+        assert legacy not in page, legacy
+    assert page.index('id="quota-title"') < page.index('id="quota-refresh-btn"') < page.index('id="quota-list"')
+    assert 'id="quota-refresh-btn" type="button"' in page
+    assert "quotaRefreshBtn.addEventListener(\"click\", refreshQuota)" in page
+    assert "buildQuotaRows(quota, usage)" in page
+    assert "renderQuota();" in page
     assert "GET /api/state" not in page  # 只应通过 api('/api/state') 调用
     assert "api('/api/state')" in page
+    assert "/api/provider-usage/query" in page
     # CSP 的 style-src 只允许 nonce 样式块：进度条必须用原生 progress + CSS 伪元素，
     # 不能靠 style="width:..." 内联样式（浏览器会拦截导致进度条永远为空）。
     assert '<progress class="quota-bar' in page
@@ -1194,7 +1211,7 @@ def test_local_quota_state_is_not_exposed_without_login(make_ui):
     assert response.status_code == 401
     assert "local_quota" not in response.text
     page = make_ui().client.get("/ui/").text
-    assert "renderLocalQuota" in page  # 前端函数存在，但真实数据只由受保护的 /api/state 返回。
+    assert "renderQuota" in page  # 前端函数存在，但真实数据只由受保护的 /api/state 返回。
     assert '"local_quota"' not in page
     assert not quota_ledger.quota_ledger_path().exists()
 

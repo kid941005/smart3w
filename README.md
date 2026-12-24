@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.24.1-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.25.0-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -20,7 +20,7 @@
 | 🎓 **学术检索** | OpenAlex / Crossref：论文搜索、作品、引用、参考文献与开放获取全文 |
 | 🩺 **Provider 健康管理** | 外部 provider 故障分类、按 key/服务冷却、多 key 轮换与可选持久化 |
 | 📄 **网页抓取** | 分层策略（Python HTTP → curl → scrapling → stealthy）；压缩启用的 smart 质量门控自动升级浏览器；同 URL 并发单飞、ETag / Last-Modified 条件请求与 304 复用、抖动重试 |
-| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui/` 管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，只读查询各来源的官方用量或不可查说明，并展示免费额度的本地用量与估算剩余，以及只计数的抓取缓存/回源指标 |
+| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui/` 管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到统一的“搜索剩余额度”面板，逐卡标注实际值与测算值，以及只计数的抓取缓存/回源指标 |
 | 📚 **文档解析** | PDF / Word / Excel / PowerPoint / CSV 自动转 Markdown；PDF 低文字/扫描页可选 tesseract OCR（OCR 文本重建段落、多栏与表格）；DOCX 保留超链接、列表、代码块、页眉页脚、批注脚注、合并与嵌套表格，修订删除用删除线保留 |
 | ⚡ **Rust 加速** | 可选 sidecar 二进制加速 HTML→Markdown / PDF / XLSX / CSV，缺失或失败自动回退纯 Python |
 | 🧾 **搜索即读** | 可选直接读取前 N 条搜索结果的正文 |
@@ -145,7 +145,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.24.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.25.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -255,7 +255,7 @@ Tavily、Exa、Firecrawl 与 AnySearch 支持匿名免 Key 档（`KEYLESS_PROVID
 
 ### 搜索 API 控制台（WebUI）
 
-HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<host>:<port>/ui/`（stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；管理搜索 provider、SearXNG 主实例地址与运行期设置，只读查询各来源用量，并展示免费额度的本地用量与估算剩余（本地账本，不是官方实时余额），不会修改环境变量里已有的密钥。
+HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<host>:<port>/ui/`（stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；管理搜索 provider、SearXNG 主实例地址与运行期设置，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到同一个“搜索剩余额度”面板并逐卡标注数据来源（本地账本只是测算，不是官方实时余额），不会修改环境变量里已有的密钥。
 
 - **登录与会话**：浏览器打开 `/ui/`，输入现有的 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 之一即可登录；控制台权限等同于持有该 token。登录成功后使用内存会话 Cookie（`Path=/ui`、`HttpOnly`、`SameSite=Strict`，HTTPS 请求带 `Secure`），密钥不会通过 Cookie 或 URL 传递。重启服务会清空登录会话，但磁盘上的 provider 配置保留。管理 API 也接受 `Authorization: Bearer <token>`；写请求需要页面的 `X-Smart3W-UI: 1` 请求头，这是页面自动发送的 CSRF 防护，正常浏览器操作无需手动设置。
 - **调整调用顺序**：拖动卡片或用上移/下移按钮重排全部 9 个来源（SearXNG、DeepSeek、Tavily、Brave、Exa、Firecrawl、元宝、豆包、AnySearch）；顺序保存在配置中，不只是页面本地状态。
@@ -268,8 +268,8 @@ HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<hos
 - **密钥管理**：环境变量中的 API key 只读并排在前面；通过页面保存的 key 按 provider 追加到其后并自动去重，不替换环境变量配置。页面只返回掩码指纹，不回显明文；页面只能移除自己保存的 key，不能删除环境变量中的 key。卡片会显示来源是否支持匿名免 Key 档；每张卡片除认证连通性测试外还有“测试匿名免 Key 档”，即使已保存 key 也只发起匿名请求，匿名档与真实 key 的健康/冷却独立记录。修改启停、顺序、免费清单、策略、SearXNG 地址、运行期设置或增删 key 后，下一次 MCP 搜索即读取新配置并隔离旧路由缓存或清空运行缓存，无需重启。
 - **连通性测试**：卡片上的“测试连通性”或单把密钥的“测试此密钥”会真实发起一次小规模查询（`query="OpenAI"`、`count=3`、不取正文），可能消耗免费额度或付费额度，并受上游健康冷却/重试规则影响。测试绕过已有冷却直接针对所选密钥（未指定时优先未冷却的 key）发起一次调用，成功/失败会记入该密钥的健康状态，但不会自动轮换到其他 key。结果返回时延、结果数和脱敏错误类别；缺少 key、配额不足、鉴权失败等都会直接显示。
 - **运行期设置（保存即生效）**：同一页面可编辑 14 项运行参数，按“搜索”“搜索与缓存”“抓取与超时”分组，显示生效值、覆盖状态、来源、单位与允许范围。参数必须是 JSON 整数且落在范围内，布尔、浮点、字符串、越界值或未知键会使整次保存被拒绝且不写盘。`search_count` 默认 10（1-100）、`read_top` 默认 0（0-5）、`read_top_timeout` 默认 8 秒（1-60）、`search_cache_ttl` 默认 300 秒（0-604800）、`search_recent_cache_ttl` 默认 60 秒（0-604800）、`cache_ttl` 默认 300 秒（0-604800）、`cache_max_entries` 默认 64（1-4096）、`fetch_timeout` 默认 30 秒（1-120）、`max_fetch_seconds` 默认 110 秒（10-600）、`request_budget_seconds` 默认 110 秒（10-600）、`max_crawl_seconds` 默认 110 秒（10-600）、`crawl_max_depth` 默认 1（1-5）、`crawl_max_pages` 默认 20（1-500）、`fusion_search_budget_seconds` 默认 30 秒（2-120，无对应环境变量，用于多源融合共享墙钟预算）。省略工具参数时取运行设置：WebUI 保存的覆盖值优先于对应环境变量（若绑定）与出厂默认；`search_cache_ttl` 未单独覆盖且未设置 `SMART3W_SEARCH_CACHE_TTL` 时，继承生效的抓取 `cache_ttl`（包括 WebUI 保存的 `cache_ttl`）。保存覆盖或清除全部覆盖后，服务端立即清空抓取与搜索结果缓存并同步缓存容量，下一次 MCP 调用即读取新值；调用方显式参数（`count`、`read_top`、`timeout`、`max_depth`/`max_pages` 等）仍优先。显式 URL 列表不会因 `crawl_max_depth` 默认值被当作递归；递归默认只用于 `seed_url` 或显式递归请求。搜索/结果缓存 TTL 为 `0` 表示不写入缓存；抓取 `cache_ttl=0` 使默认新鲜度判定（`max_age_seconds=-1`）不复用旧条目，显式 `max_age_seconds>0` 仍按调用方给定的新鲜度判定。运行设置与 provider 配置保存于同一 `provider_config.json`，无需新增 Compose 环境变量；仍按单进程/单 worker 使用。
-- **官方用量与免费规则查询**：点击“查询全部”会调用管理接口 `POST /api/provider-usage/query`（与其它管理 API 一样需要登录与 `X-Smart3W-UI: 1`，只读，不写配置或健康状态、不发起搜索、不消耗搜索额度）。页面逐个 provider 展示状态、官方剩余/上限/已用（或文档套餐说明）、查询时间与每个已配置 key 的掩码指纹明细，不返回明文 key 或上游响应正文。Tavily 调用官方只读 `GET https://api.tavily.com/usage` 显示当前 key/套餐用量与上限；Firecrawl 调用 `GET https://api.firecrawl.dev/v2/team/credit-usage`，展示团队账户 credits（可能与抓取等功能共享，不等同于纯免费搜索次数）；DeepSeek 调用 `GET https://api.deepseek.com/user/balance`，展示账户余额/赠金（按币种），不是每月免费搜索次数。Brave 与 Exa 的官方用量接口需要额外 Admin/Team Management 凭据，当前普通搜索 Key 不满足，面板标为不可查询并附控制台链接；SearXNG 无额度接口；腾讯元宝（需腾讯云 TC3 SecretId/SecretKey）、豆包与 AnySearch 没有可用普通搜索 Key 查询的实时额度接口，只展示各自控制台入口与官方文档口径的免费规则，并明确标注“非实时余额”。官方接口返回部分 key 失败时保留 `partial` 与每个 key 的状态，全部失败标为 `error`；多 key 仅在全部成功且单位一致时汇总顶层数值，不跨币种或跨单位相加；不可查询/缺少 key 时不会伪造余额。
-- **免费额度本地估算（非官方余额）**：WebUI 在官方查询面板前新增“免费额度本地估算”。账本文件为 `provider_usage_ledger.json`，位于 provider 配置同一目录（Docker 默认 `/data/jobs/provider_usage_ledger.json`，随现有 `/data/jobs` 挂载持久化，无需新增 Compose 变量或环境变量）。固定三个额度桶：腾讯元宝搜索每自然月 2,000 次（北京时间每月 1 日 00:00 重置）；豆包搜索与豆包搜索 Fetch 共享每月 500 次（北京时间每月 1 日 00:00 重置），本服务当前只接入豆包搜索，故只记录经由它发起的调用，无法观测豆包 Fetch 或其他客户端的消耗；AnySearch 每天 2,000 次（UTC 00:00，即北京时间 08:00 重置），匿名档与所有认证 key 共用同一桶。仅在上游返回可解析的成功响应时记 1 次（结果为空也计），无论来自 MCP 工具还是 WebUI 真实连通性测试；鉴权/配额/限流/网络/响应结构错误、参数拒绝、缓存命中、读取页面或刷新状态均不计。账本按进程内锁串行并以临时文件、fsync 与原子替换写入；损坏或无写权限时面板显示未知/错误且不覆盖损坏文件，搜索仍可继续。估算不包含共享同一账号的其他应用、豆包 Fetch、多 worker/多容器并发写入或上游已计费但客户端判定失败的调用，可能与真实剩余不同；它不是服务商官方余额，也不替代各控制台用量，估算剩余仅供参考。
+- **搜索剩余额度（统一面板）**：WebUI 把官方实际用量与本地免费额度测算合并为每个来源至多一张卡片，统一显示剩余额度，并用徽标区分数据来源：绿色「实际 · 官方查询」或「实际 · 部分可查」表示服务商只读接口的返回，黄色「测算 · 本地估算」表示本地账本推算，灰色/红色表示无实时值、未配置或查询失败。官方查询默认不自动发起；点击面板的“刷新额度”会先读取 `/api/state` 更新本地账本与测算值，再调用管理接口 `POST /api/provider-usage/query`（与其它管理 API 一样需要登录与 `X-Smart3W-UI: 1`，只读，不写配置或健康状态、不发起搜索、不消耗搜索额度）。只要官方接口返回了实际数值，该来源就显示实际卡（剩余/上限/已用、查询时间）；接口不可查询、未配置、个人/普通搜索 Key 无权限或查询失败时，已被本地账本覆盖的来源显示测算卡，其余来源显示不可用或错误说明，不把测算冒充官方值，也不因刷新失败丢弃上一次已取得的实际值。官方接口只返回部分 key 成功时保留 `partial`，卡片显示「实际 · 部分可查」且不合并数值，逐 key 展示掩码指纹与状态；接口详情默认折叠，不返回明文 key 或上游响应正文。Tavily、Firecrawl、DeepSeek 的接口、单位与限制如下：Tavily 调用官方只读 `GET https://api.tavily.com/usage` 显示当前 key/套餐用量与上限；Firecrawl 调用 `GET https://api.firecrawl.dev/v2/team/credit-usage`，展示团队账户 credits（可能与抓取等功能共享，不等同于纯免费搜索次数）；DeepSeek 调用 `GET https://api.deepseek.com/user/balance`，展示账户余额/赠金（按币种），不是每月免费搜索次数。Brave 与 Exa 的官方用量接口需要额外 Admin/Team Management 凭据，普通搜索 Key 不满足时显示不可用或查询失败并附控制台链接；SearXNG 无官方额度接口。腾讯元宝（需腾讯云 TC3 SecretId/SecretKey）、豆包与 AnySearch 没有可用普通搜索 Key 查询的实时额度接口：本地账本覆盖的这三个来源显示测算卡及不可查询说明，不显示伪造的官方余额。官方查询全部 key 失败时标为 `error`；多 key 仅在全部成功且单位一致时汇总顶层数值，不跨币种或跨单位相加，不可查询或缺少 key 时不伪造余额。
+- **本地免费额度估算（测算值，非官方余额）**：本地账本文件为 `provider_usage_ledger.json`，位于 provider 配置同一目录（Docker 默认 `/data/jobs/provider_usage_ledger.json`，随现有 `/data/jobs` 挂载持久化，无需新增 Compose 变量或环境变量）。固定三个额度桶：腾讯元宝搜索每自然月 2,000 次（北京时间每月 1 日 00:00 重置）；豆包搜索与豆包搜索 Fetch 共享每月 500 次（北京时间每月 1 日 00:00 重置），本服务当前只接入豆包搜索，故只记录经由它发起的调用，无法观测豆包 Fetch 或其他客户端的消耗；AnySearch 每天 2,000 次（UTC 00:00，即北京时间 08:00 重置），匿名档与所有认证 key 共用同一桶。仅在上游返回可解析的成功响应时记 1 次（结果为空也计），无论来自 MCP 工具还是 WebUI 真实连通性测试；鉴权/配额/限流/网络/响应结构错误、参数拒绝、缓存命中、读取页面或刷新状态均不计。账本按进程内锁串行并以临时文件、fsync 与原子替换写入；损坏或无写权限时面板显示未知/错误且不覆盖损坏文件，搜索仍可继续。估算不包含共享同一账号的其他应用、豆包 Fetch、多 worker/多容器并发写入或上游已计费但客户端判定失败的调用，可能与真实剩余不同；它不是服务商官方余额，也不替代各控制台用量，估算剩余仅供参考。
 - **持久化与保护**：Docker 镜像默认将配置保存到 `/data/jobs/provider_config.json`；容器挂载 `./smart3w_data:/data/jobs` 后即持久化，**Compose 不需要再显式设置路径变量**。排序、策略、免费清单、密钥、SearXNG 地址与运行期参数覆盖保存在同一份配置中。其他运行方式或需覆盖路径时：`SMART3W_PROVIDER_CONFIG_FILE` 优先，否则若设置了 `SMART3W_JOB_STATE` 则为同目录的 `provider_config.json`，否则为 `SMART3W_HOME`（默认 `~/.smart3w`）下的 `provider_config.json`。写入采用校验后的原子替换；POSIX 下文件权限为 `0600`。文件包含 WebUI 保存的**明文 API key**，请按密钥保护、备份，切勿提交到 Git 或发给他人。配置写入只在当前进程内加锁，按默认单进程（单 worker）运行；多 worker 或跨进程共享配置不受支持。
 
 ---
@@ -940,6 +940,11 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.25.0
+
+- **统一搜索额度面板**：WebUI 将原先分开的「免费额度本地估算」与「官方用量查询」合并为「搜索剩余额度」。每个来源至多一张卡片：官方接口成功返回数值的来源显示实际值（部分 key 成功时标为「实际 · 部分可查」且不合并数值）；仅本地账本覆盖、没有官方数值的来源显示测算剩余与估算已用进度；无 API、未配置和查询失败分别以灰色/红色说明区分。初始不自动请求官方接口；点击“刷新额度”先读取本地账本，再只读查询官方接口，查询失败时保留上次实际值，本地账本不可读时显示未知而不伪造数值。官方口径与逐 key 明文掩码明细收进默认折叠的详情，不输出密钥明文。
+- **验证**：全量 Python 测试 `1355 passed, 4 skipped`（1 条第三方依赖弃用警告），`ruff check .`、`mypy`（44 个源文件）、`compileall` 与 `git diff --check` 通过。另以真实系统 Chrome 无头浏览器加载隔离的本地服务、用合成数据验证登录、手动刷新、实际/测算/不可用/错误样式、官方查询失败恢复、账本不可读提示，以及桌面与 390×844 移动布局无横向溢出；该浏览器探针为临时验收，不属于仓库自动化测试。
 
 ### 2.24.1
 

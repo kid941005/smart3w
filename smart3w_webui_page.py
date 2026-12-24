@@ -364,15 +364,16 @@ a{color:inherit}
 .result-title{font-weight:700}
 .result-meta{margin-top:1px;font-size:11px;opacity:.8;overflow-wrap:anywhere}
 .result-message{margin-top:3px;font-size:11.5px;opacity:.9;overflow-wrap:anywhere}
-.runtime-section,.usage-section,.quota-section{margin-top:30px}
+.runtime-section,.quota-section{margin-top:30px}
 .cache-metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:11px;margin:0 0 13px}
 .cache-metric{padding:13px 14px;border:1px solid rgba(190,184,171,.68);border-radius:12px;background:rgba(255,255,255,.64)}
 .cache-metric-label{font-size:11px;letter-spacing:.04em;color:#847f74;font-weight:700}
 .cache-metric-value{margin-top:4px;font-family:Georgia,"Noto Serif SC",serif;font-size:24px;line-height:1.25;color:var(--ink);font-weight:600}
 .cache-metric-detail{margin-top:4px;font-size:11px;line-height:1.65;color:#777267;overflow-wrap:anywhere}
 .cache-metrics-events{margin:0;font-size:11px;line-height:1.75;color:#777267;overflow-wrap:anywhere}
-.runtime-panel,.usage-panel,.quota-panel{padding:20px 22px;border:1px solid rgba(190,184,171,.75);border-radius:18px;background:rgba(255,253,248,.88);box-shadow:0 14px 36px -28px rgba(35,43,36,.4)}
+.runtime-panel,.quota-panel{padding:20px 22px;border:1px solid rgba(190,184,171,.75);border-radius:18px;background:rgba(255,253,248,.88);box-shadow:0 14px 36px -28px rgba(35,43,36,.4)}
 .runtime-intro{margin:0 0 14px;font-size:12.5px;line-height:1.75;color:var(--muted)}
+.panel-intro{margin:0 0 13px;font-size:12.5px;line-height:1.75;color:var(--muted)}
 .runtime-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:15px 16px}
 .runtime-group{min-width:0}
 .runtime-group-title{margin:0 0 9px;font-size:12px;font-weight:800;letter-spacing:.08em;color:#38604c;text-transform:uppercase}
@@ -391,34 +392,20 @@ a{color:inherit}
 .runtime-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:9px;margin-top:15px;padding-top:13px;border-top:1px solid var(--line)}
 .runtime-status{margin-right:auto;font-size:11.5px;line-height:1.6;color:#7a756a}
 .runtime-status.has-override{color:#1f6b46;font-weight:700}
-.usage-intro{margin:0 0 13px;font-size:12.5px;line-height:1.75;color:var(--muted)}
-.usage-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px}
-.usage-toolbar-note{font-size:11.3px;line-height:1.6;color:#847f74}
-.usage-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:11px}
-.usage-card{padding:12px 13px;border:1px solid var(--line);border-radius:12px;background:#fffdf8;min-width:0}
-.usage-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
-.usage-card-title{font-size:12.5px;font-weight:800;color:#27362f}
-.usage-state{flex:0 0 auto;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700;background:var(--surface-2);color:#716b5e}
-.usage-state.ok{background:#e2f4e9;color:#1f6b46}
-.usage-state.unsupported,.usage-state.missing_key{background:#f3efe2;color:#776a44}
-.usage-state.error{background:#fbe8e4;color:#8a342a}
-.usage-summary{margin:0;font-size:12px;line-height:1.65;color:#3a4841;overflow-wrap:anywhere}
-.usage-detail{margin:4px 0 0;font-size:11.2px;line-height:1.6;color:#807b70;overflow-wrap:anywhere}
-.usage-note{margin:7px 0 0;font-size:11px;line-height:1.6;color:#8a8579}
-.usage-links{margin-top:7px;font-size:11px}
-.usage-keys{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:11px;line-height:1.65;color:#68645a;overflow-wrap:anywhere}
-.usage-query-btn{min-width:150px}
 .quota-banner{margin:0 0 13px;padding:11px 13px;border:1px solid #efd6a3;border-radius:11px;background:#fff6e2;font-size:12px;line-height:1.75;color:#694d20;overflow-wrap:anywhere}
 .quota-banner.is-error{border-color:#ecbfb8;background:var(--danger-soft);color:#7f2a22}
 .quota-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px 13px;margin-bottom:12px}
 .quota-toolbar-note{font-size:11.3px;line-height:1.6;color:#847f74}
-.quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.quota-grid{display:grid;align-items:start;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
 .quota-card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:15px 16px;border:1px solid var(--line);border-radius:14px;background:#fffdf8}
 .quota-card.is-unknown{border-color:#e6b8af;background:#fff8f5}
+.quota-card.is-unavailable{background:#faf8f2}
 .quota-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .quota-card-title{margin:0;font-size:14px;font-weight:800;line-height:1.45;color:#25342d}
 .quota-badge{flex:0 0 auto;padding:2px 7px;border:1px solid #efd6a3;border-radius:999px;background:#fdf0d5;font-size:10px;font-weight:700;line-height:1.6;color:#85530a;white-space:nowrap}
 .quota-badge.is-error{border-color:#ecbfb8;background:#fbe8e4;color:#8a342a}
+.quota-badge.is-actual{border-color:#b8dcc9;background:#e4f4ea;color:#176445}
+.quota-badge.is-muted{border-color:#ddd8cc;background:#f1eee5;color:#6f6a5f}
 .quota-numbers{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
 .quota-remain{display:flex;align-items:baseline;gap:6px;color:#162923}
 .quota-remain strong{font-family:var(--font-mono);font-size:29px;line-height:1.15;letter-spacing:-.04em}
@@ -436,8 +423,17 @@ a{color:inherit}
 .quota-reset strong{font-weight:700;color:#27362f}
 .quota-copy{margin:0;font-size:11.2px;line-height:1.7;color:#807b70;overflow-wrap:anywhere}
 .quota-copy.is-rule{color:#5d5a51}
+.quota-more{margin-top:2px;padding-top:8px;border-top:1px dashed var(--line);font-size:11.2px;line-height:1.65;color:#777267}
+.quota-more summary{cursor:pointer;font-size:11.3px;font-weight:700;color:#5b6b61}
+.quota-more summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:4px}
+.quota-more-body{display:flex;flex-direction:column;gap:5px;margin-top:7px}
+.quota-more-body p{margin:0;overflow-wrap:anywhere}
+.quota-links{font-size:11px}
+.quota-keys{padding-top:6px;border-top:1px dashed var(--line);line-height:1.65;color:#68645a;overflow-wrap:anywhere}
+.quota-footnote{margin:14px 0 0;font-size:11.3px;line-height:1.7;color:#7d786d}
+.quota-empty{margin:0;font-size:12px;color:var(--muted)}
 .quota-toolbar .btn[disabled]{opacity:.55;cursor:not-allowed}
-@media (max-width:700px){.runtime-panel,.usage-panel,.quota-panel{padding:16px}.runtime-actions{align-items:stretch}.runtime-actions .btn{width:100%}.runtime-status{width:100%}.quota-toolbar .btn{width:100%}.quota-toolbar-note{width:100%}}
+@media (max-width:700px){.runtime-panel,.quota-panel{padding:16px}.runtime-actions{align-items:stretch}.runtime-actions .btn{width:100%}.runtime-status{width:100%}.quota-toolbar .btn{width:100%}.quota-toolbar-note{width:100%}}
 .page-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;margin-top:28px;padding-top:16px;border-top:1px solid rgba(199,192,178,.6);font-size:11px;line-height:1.7;color:#8a867b}
 /* Toasts */
 .toast-region{position:fixed;right:22px;bottom:22px;z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(360px,calc(100vw - 32px));pointer-events:none}
@@ -603,21 +599,22 @@ a{color:inherit}
         </div>
       </form>
     </section>
-    <section class="quota-section" aria-labelledby="local-quota-title">
+    <section class="quota-section" aria-labelledby="quota-title">
       <div class="section-head">
         <div>
-          <p class="eyebrow dark">LOCAL QUOTA ESTIMATE</p>
-          <h2 id="local-quota-title">免费额度本地估算</h2>
-          <p class="section-sub">官方 API 不提供实时用量时，Smart3W 记录自己确认成功的搜索调用并推算本期剩余。这里是本地估算，不是服务商官方余额；多账号、其他客户端或计费差异都可能让实际剩余不同。</p>
+          <p class="eyebrow dark">SEARCH QUOTA</p>
+          <h2 id="quota-title">搜索剩余额度</h2>
+          <p class="section-sub">统一查看各来源的剩余额度：「实际」是服务商官方只读接口当前返回的余额、剩余额度或用量上限，以服务商实时返回和控制台为准；「测算」由 Smart3W 根据公开免费规则和本地确认成功的调用估算，不是服务商官方余额，多账号、其他客户端或计费差异都可能让实际剩余不同。</p>
         </div>
       </div>
       <div class="quota-panel">
-        <div id="local-quota-banner" class="quota-banner" role="status">正在读取本地用量估算…</div>
+        <div id="quota-banner" class="quota-banner" role="alert" hidden></div>
         <div class="quota-toolbar">
-          <span id="local-quota-updated" class="quota-toolbar-note" aria-live="polite"></span>
-          <button id="local-quota-refresh-btn" type="button" class="btn btn-outline btn-small">刷新本地估算</button>
+          <span id="quota-status" class="quota-toolbar-note" role="status" aria-live="polite">正在读取搜索额度…</span>
+          <button id="quota-refresh-btn" type="button" class="btn btn-outline btn-small" title="只读刷新本地测算与官方额度，不发起搜索、不消耗搜索额度">刷新额度</button>
         </div>
-        <div id="local-quota-list" class="quota-grid" aria-live="polite"></div>
+        <div id="quota-list" class="quota-grid" aria-live="polite"></div>
+        <p class="quota-footnote">刷新只会读取本地账本并只读查询官方额度接口，不会发起搜索或消耗搜索额度。官方实际值以服务商实时返回为准；测算只统计 Smart3W 确认成功的调用。</p>
       </div>
     </section>
     <section class="quota-section" aria-labelledby="cache-metrics-title">
@@ -629,27 +626,10 @@ a{color:inherit}
         </div>
       </div>
       <div class="quota-panel">
-        <p id="cache-metrics-summary" class="usage-intro">正在读取抓取指标…</p>
+        <p id="cache-metrics-summary" class="panel-intro">正在读取抓取指标…</p>
         <div id="cache-metrics-grid" class="cache-metrics-grid" aria-live="polite"></div>
         <p id="cache-metrics-events" class="cache-metrics-events"></p>
         <p class="quota-toolbar-note">进程内比例由当前服务进程累计；启用持久共享缓存（SMART3W_FETCH_CACHE_FILE）后，磁盘查找/淘汰/损坏等计数由共享指标文件跨进程累计。刷新页面或当前离线状态不会自动重置。</p>
-      </div>
-    </section>
-    <section class="usage-section" aria-labelledby="usage-title">
-      <div class="section-head">
-        <div>
-          <p class="eyebrow dark">API USAGE &amp; QUOTA</p>
-          <h2 id="usage-title">搜索 API 额度与用量</h2>
-          <p class="section-sub">按需只读查询官方用量/余额接口，不会发起搜索、不消耗搜索额度。能查到的真实数据才展示；需要控制台或额外管理员权限的来源会明确标注，不会用本地计数冒充官方剩余额度。</p>
-        </div>
-      </div>
-      <div class="usage-panel">
-        <p class="usage-intro">余额与套餐上限以服务商实时返回为准；每个搜索方式逐密钥查询，密钥仅以掩码与来源展示。</p>
-        <div class="usage-toolbar">
-          <span id="usage-status" class="usage-toolbar-note" role="status">尚未查询。额度接口只读，可能需要数秒。</span>
-          <button id="usage-query-btn" type="button" class="btn btn-outline btn-small usage-query-btn">查询所有可用额度</button>
-        </div>
-        <div id="usage-list" class="usage-list"></div>
       </div>
     </section>
     <footer class="page-foot">
@@ -664,7 +644,7 @@ a{color:inherit}
   'use strict';
 
   var BASE = window.location.pathname.replace(/\/+$/, '') || '/ui';
-  var App = { data: null, busy: false, testing: {}, results: {}, drafts: {}, runtimeDrafts: {}, usage: null, usageLoading: false, usageRequest: 0, quotaRefreshing: false, dragName: null };
+  var App = { data: null, busy: false, testing: {}, results: {}, drafts: {}, runtimeDrafts: {}, usage: null, quotaRequest: 0, quotaRefreshing: false, quotaError: "", dragName: null };
 
   var bootView = document.getElementById('boot-view');
   var bootSpinner = bootView.querySelector('.spinner');
@@ -687,13 +667,10 @@ a{color:inherit}
   var runtimeStatus = document.getElementById('runtime-status');
   var runtimeChip = document.getElementById('runtime-chip');
   var runtimeResetBtn = document.getElementById('runtime-reset-btn');
-  var usageList = document.getElementById('usage-list');
-  var usageQueryBtn = document.getElementById('usage-query-btn');
-  var usageStatus = document.getElementById('usage-status');
-  var localQuotaList = document.getElementById('local-quota-list');
-  var localQuotaBanner = document.getElementById('local-quota-banner');
-  var localQuotaUpdated = document.getElementById('local-quota-updated');
-  var localQuotaRefreshBtn = document.getElementById('local-quota-refresh-btn');
+  var quotaList = document.getElementById('quota-list');
+  var quotaRefreshBtn = document.getElementById('quota-refresh-btn');
+  var quotaStatus = document.getElementById('quota-status');
+  var quotaBanner = document.getElementById('quota-banner');
   var cacheMetricsGrid = document.getElementById('cache-metrics-grid');
   var cacheMetricsSummary = document.getElementById('cache-metrics-summary');
   var cacheMetricsEvents = document.getElementById('cache-metrics-events');
@@ -774,7 +751,7 @@ a{color:inherit}
   }
 
   function showLogin(message) {
-    clearUsage();
+    clearQuota();
     bootView.hidden = true;
     appView.hidden = true;
     loginView.hidden = false;
@@ -1009,37 +986,34 @@ a{color:inherit}
     '</article>';
   }
 
-  function clearUsage() {
-    // 配置、密钥或登录身份变化后，旧的额度结果立即失效；同时作废仍在途的旧查询。
-    App.usageRequest += 1;
+  function clearQuota() {
+    // 配置、密钥或登录身份变化后，旧的额度结果立即失效；同时作废仍在途的旧刷新。
+    App.quotaRequest += 1;
     App.usage = null;
-    App.usageLoading = false;
-    if (usageList) usageList.innerHTML = "";
-    if (usageStatus) usageStatus.textContent = "尚未查询。额度接口只读，可能需要数秒。";
-    if (usageQueryBtn) {
-      usageQueryBtn.disabled = false;
-      usageQueryBtn.textContent = "查询所有可用额度";
+    App.quotaRefreshing = false;
+    App.quotaError = "";
+    if (quotaList) quotaList.innerHTML = "";
+    if (quotaBanner) {
+      quotaBanner.hidden = true;
+      quotaBanner.classList.remove('is-error');
+      quotaBanner.textContent = '';
     }
-    clearLocalQuota();
+    if (quotaStatus) quotaStatus.textContent = '登录后显示搜索额度。';
+    if (quotaRefreshBtn) {
+      quotaRefreshBtn.disabled = false;
+      quotaRefreshBtn.textContent = '刷新额度';
+    }
   }
 
-  function clearLocalQuota() {
-    App.quotaRefreshing = false;
-    if (localQuotaList) localQuotaList.innerHTML = '';
-    if (localQuotaBanner) {
-      localQuotaBanner.classList.remove('is-error');
-      localQuotaBanner.textContent = '正在等待登录后读取本地用量估算…';
-    }
-    if (localQuotaUpdated) localQuotaUpdated.textContent = '';
-    if (localQuotaRefreshBtn) {
-      localQuotaRefreshBtn.disabled = false;
-      localQuotaRefreshBtn.textContent = '刷新本地估算';
-    }
+  function quotaNumber(value) {
+    if (value === null || value === undefined || value === '') return null;
+    var number = Number(value);
+    return Number.isFinite(number) ? number : null;
   }
 
   function formatQuotaCount(value) {
-    var number = Number(value);
-    return Number.isFinite(number) ? number.toLocaleString('en-US') : '—';
+    var number = quotaNumber(value);
+    return number === null ? '—' : number.toLocaleString('en-US', { maximumFractionDigits: 6 });
   }
 
   function formatQuotaTime(value) {
@@ -1047,70 +1021,6 @@ a{color:inherit}
     var date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
     return date.toLocaleString('zh-CN', { hour12: false });
-  }
-
-  function renderLocalQuota(quota) {
-    if (!localQuotaList || !localQuotaBanner) return;
-    if (!quota) {
-      clearLocalQuota();
-      return;
-    }
-    var items = Array.isArray(quota.items) ? quota.items : [];
-    var readable = quota.readable !== false;
-    localQuotaBanner.textContent = (readable ? '' : '本地用量账本无法读取，已用与剩余次数暂时未知。' + (quota.error ? '（' + quota.error + '）' : '') + ' ') + String(quota.notice || '');
-    localQuotaBanner.classList.toggle('is-error', !readable);
-    localQuotaUpdated.textContent = '读取于 ' + formatQuotaTime(quota.generated_at) + '（浏览器本地时间）· 只记录 Smart3W 成功调用';
-    localQuotaList.innerHTML = items.map(function (item) {
-      var known = typeof item.used === 'number' && Number.isFinite(item.used) && item.remaining !== null && item.remaining !== undefined;
-      var limit = Number(item.limit) || 0;
-      var used = known ? Number(item.used) : 0;
-      var remaining = known ? Number(item.remaining) : 0;
-      var over = known ? Math.max(0, Number(item.over_limit) || 0) : 0;
-      var pct = known && limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : 0;
-      var fillClass = pct >= 100 ? ' is-exhausted' : (pct >= 80 ? ' is-low' : '');
-      var badgeClass = known ? '' : ' is-error';
-      var badgeText = known ? '本地估算 · 非官方余额' : '本地账本不可读';
-      var numbersHtml = known
-        ? '<div class="quota-remain"><strong>' + esc(formatQuotaCount(remaining)) + '</strong><span>次估算剩余 / 上限 ' + esc(formatQuotaCount(limit)) + ' 次</span></div>'
-        : '<div class="quota-remain"><strong>—</strong><span>已用次数未知</span></div>';
-      var usedText = known
-        ? '已用 ' + formatQuotaCount(used) + ' 次' + (over > 0 ? ' · 超出估算上限 ' + formatQuotaCount(over) + ' 次' : '')
-        : '无法读取本地记录';
-      var barValue = Math.min(used, limit);
-      var barHtml = known
-        ? '<progress class="quota-bar' + fillClass + '" max="' + esc(limit) + '" value="' + esc(barValue) + '" aria-label="' + esc(item.label + ' 估算已用比例') + '" aria-valuetext="已用 ' + esc(used) + ' 次，上限 ' + esc(limit) + ' 次"></progress>'
-        : '<progress class="quota-bar" max="1" value="0" aria-hidden="true"></progress>';
-      return '<article class="quota-card' + (known ? '' : ' is-unknown') + '" data-quota-key="' + esc(item.key || '') + '">' +
-        '<div class="quota-card-head"><h3 class="quota-card-title">' + esc(item.label || item.key || '') + '</h3>' +
-        '<span class="quota-badge' + badgeClass + '">' + esc(badgeText) + '</span></div>' +
-        '<div class="quota-numbers">' + numbersHtml + '<div class="quota-used">' + esc(usedText) + '</div></div>' +
-        barHtml +
-        '<div class="quota-reset"><strong>' + esc(item.reset_basis || '') + '</strong><br>下次重置：' + esc(item.next_reset_local || item.next_reset || '—') + '</div>' +
-        '<p class="quota-copy is-rule">' + esc(item.rule_note || '') + '</p>' +
-        '<p class="quota-copy">' + esc(item.estimate_note || '') + '</p>' +
-        '</article>';
-    }).join('');
-  }
-
-  async function refreshLocalQuota() {
-    if (!App.data || App.quotaRefreshing) return;
-    App.quotaRefreshing = true;
-    localQuotaRefreshBtn.disabled = true;
-    localQuotaRefreshBtn.textContent = '刷新中…';
-    try {
-      var data = await api('/api/state');
-      if (App.data) {
-        App.data.local_quota = data.local_quota;
-        renderLocalQuota(App.data.local_quota);
-        showToast('本地用量估算已刷新');
-      }
-    } catch (error) {
-      handleError(error);
-    } finally {
-      App.quotaRefreshing = false;
-      localQuotaRefreshBtn.disabled = false;
-      localQuotaRefreshBtn.textContent = '刷新本地估算';
-    }
   }
 
   function renderCacheMetrics(metrics) {
@@ -1141,91 +1051,251 @@ a{color:inherit}
     if (cacheMetricsSummary) cacheMetricsSummary.textContent = m.persistent_cache_enabled ? "持久共享缓存已启用：存储计数跨进程持久化；进程内请求指标在重启后归零。" : "当前使用进程内 TTLCache；启用 SMART3W_FETCH_CACHE_FILE 后可跨重启并在多 worker 间共享磁盘缓存。";
   }
 
-  function usageStatusLabel(status) {
+  function quotaOfficialStateLabel(status) {
     return {
       ok: "已查询",
       partial: "部分可查",
       error: "查询失败",
-      missing_key: "未配置密钥",
-      unsupported: "无实时额度接口"
+      missing_key: "未配置",
+      unsupported: "无实时值"
     }[status] || String(status || "未知状态");
   }
 
   function safeHttpUrl(value) {
-    return (typeof value === "string" && /^https?:\/\//i.test(value.trim())) ? value.trim() : "";
+    return (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) ? value.trim() : "";
   }
 
-  function renderUsage(usage) {
-    if (!usage) {
-      usageList.innerHTML = "";
-      usageStatus.textContent = "尚未查询。额度接口只读，可能需要数秒。";
-      return;
-    }
-    var providers = Array.isArray(usage.providers) ? usage.providers : [];
-    if (!providers.length) {
-      usageList.innerHTML = '<p class="usage-intro">本次查询没有返回任何来源结果。</p>';
-      usageStatus.textContent = "未返回来源结果";
-      return;
-    }
-    usageList.innerHTML = providers.map(function (item) {
-      var status = String(item.status || "error");
-      var statusClass = safeClass(status);
-      var html = '<article class="usage-card" data-provider="' + esc(item.provider || "") + '">' +
-        '<div class="usage-card-head"><div class="usage-card-title">' + esc(item.label || item.provider || "") + '</div>' +
-        '<span class="usage-state ' + statusClass + '">' + esc(usageStatusLabel(status)) + '</span></div>' +
-        '<p class="usage-summary">' + esc(item.summary || "暂无结果") + '</p>';
-      if (item.quota_note) html += '<p class="usage-note">额度说明：' + esc(item.quota_note) + '</p>';
-      if (item.note) html += '<p class="usage-note">' + esc(item.note) + '</p>';
-      var links = [];
-      var docsUrl = safeHttpUrl(item.docs_url);
-      var consoleUrl = safeHttpUrl(item.console_url);
-      if (docsUrl) links.push('<a class="docs-link" href="' + esc(docsUrl) + '" target="_blank" rel="noopener noreferrer">官方文档 ↗</a>');
-      if (consoleUrl) links.push('<a class="docs-link" href="' + esc(consoleUrl) + '" target="_blank" rel="noopener noreferrer">服务商控制台 ↗</a>');
-      if (links.length) html += '<div class="usage-links">' + links.join(' · ') + '</div>';
-      var keys = Array.isArray(item.keys) ? item.keys : [];
-      if (keys.length) {
-        html += '<div class="usage-keys">' + keys.map(function (key) {
-          var bits = [key.source_label || key.source || "密钥", key.masked || "", usageStatusLabel(key.status), key.summary || ""];
-          return '<div>' + esc(bits.filter(function (part) { return !!part; }).join(" · ")) + '</div>';
-        }).join("") + '</div>';
+  function buildQuotaRows(quota, usage) {
+    // 同一 provider 只保留一行：官方实际结果优先，本地测算作为官方不可查时的数值来源。
+    var localItems = quota && Array.isArray(quota.items) ? quota.items : [];
+    var providers = usage && Array.isArray(usage.providers) ? usage.providers : [];
+    var rows = [];
+    var byKey = {};
+    providers.forEach(function (official) {
+      var key = String((official && official.provider) || '');
+      if (!key || byKey[key]) return;
+      var row = { key: key, label: official.label || key, official: official, local: null, order: rows.length };
+      byKey[key] = row;
+      rows.push(row);
+    });
+    localItems.forEach(function (local) {
+      if (!local) return;
+      var aliases = [local.key].concat(Array.isArray(local.providers) ? local.providers : []);
+      var found = null;
+      aliases.forEach(function (key) {
+        if (!found && key && byKey[String(key)]) found = byKey[String(key)];
+      });
+      if (found) {
+        if (!found.local) found.local = local;
+        return;
       }
-      return html + '</article>';
-    }).join("");
-    var counts = usage.counts || {};
-    var summaryParts = ["已查询 " + providers.length + " 个来源"];
-    if (usage.checked_at) summaryParts.push(String(usage.checked_at));
-    if (counts.ok != null) summaryParts.push("成功 " + counts.ok);
-    if (counts.partial) summaryParts.push("部分 " + counts.partial);
-    if (counts.error) summaryParts.push("失败 " + counts.error);
-    if (counts.missing_key) summaryParts.push("缺少密钥 " + counts.missing_key);
-    if (counts.unsupported) summaryParts.push("无实时接口 " + counts.unsupported);
-    usageStatus.textContent = summaryParts.join(" · ");
+      var localKey = String(local.key || local.provider || ('local-' + rows.length));
+      if (byKey[localKey]) return;
+      var row = { key: localKey, label: local.label || localKey, official: null, local: local, order: rows.length };
+      byKey[localKey] = row;
+      rows.push(row);
+    });
+    function rowRank(row) {
+      var official = row.official;
+      if (official && (official.status === 'ok' || official.status === 'partial')) {
+        return official.status === 'ok' && quotaNumber(official.remaining) !== null ? 0 : 1;
+      }
+      return row.local ? 2 : 3;
+    }
+    return rows.sort(function (a, b) { return rowRank(a) - rowRank(b) || a.order - b.order; });
   }
 
-  async function queryUsage() {
-    if (!App.data || App.usageLoading) return;
-    App.usageLoading = true;
-    var requestId = ++App.usageRequest;
-    usageQueryBtn.disabled = true;
-    usageQueryBtn.textContent = "查询中…";
-    usageStatus.textContent = "正在只读查询各来源的官方额度接口…";
+  function quotaOfficialDetails(official) {
+    if (!official) return '';
+    var body = '';
+    if (official.quota_note) body += '<p><strong>官方额度口径：</strong>' + esc(official.quota_note) + '</p>';
+    if (official.note) body += '<p>' + esc(official.note) + '</p>';
+    var links = [];
+    var docsUrl = safeHttpUrl(official.docs_url);
+    var consoleUrl = safeHttpUrl(official.console_url);
+    if (docsUrl) links.push('<a class="docs-link" href="' + esc(docsUrl) + '" target="_blank" rel="noopener noreferrer">官方文档 ↗</a>');
+    if (consoleUrl) links.push('<a class="docs-link" href="' + esc(consoleUrl) + '" target="_blank" rel="noopener noreferrer">服务商控制台 ↗</a>');
+    if (links.length) body += '<div class="quota-links">' + links.join(' · ') + '</div>';
+    var keys = Array.isArray(official.keys) ? official.keys : [];
+    if (keys.length) {
+      body += '<div class="quota-keys">' + keys.map(function (key) {
+        var bits = [key.source_label || key.source || '密钥', key.masked || '', quotaOfficialStateLabel(key.status), key.summary || ''];
+        return '<div>' + esc(bits.filter(function (part) { return !!part; }).join(' · ')) + '</div>';
+      }).join('') + '</div>';
+    }
+    if (!body) return '';
+    return '<details class="quota-more"><summary>官方接口详情</summary><div class="quota-more-body">' + body + '</div></details>';
+  }
+
+  function renderActualQuotaCard(row) {
+    var official = row.official;
+    var status = String(official.status || 'error');
+    var remaining = quotaNumber(official.remaining);
+    var limit = quotaNumber(official.limit);
+    var used = quotaNumber(official.used);
+    var unit = official.unit ? String(official.unit) : '';
+    var kind = String(official.kind || '');
+    var label = row.label || official.label || row.key || '';
+    var badge = '实际 · 官方查询';
+    var suffix = '';
+    var usedText = '';
+    var progressHtml = '';
+    var summaryHtml = '';
+    if (status === 'partial') {
+      badge = '实际 · 部分可查';
+      suffix = '部分 Key 查询失败，未合并数值';
+      usedText = '查看 Key 明细';
+      if (official.summary) summaryHtml = '<p class="quota-copy">' + esc(official.summary) + '</p>';
+    } else if (remaining !== null) {
+      if (kind === 'account_balance') {
+        suffix = (unit ? unit + ' ' : '') + '账户余额';
+      } else {
+        suffix = (unit ? unit + ' ' : '') + '剩余';
+        if (limit !== null) suffix += ' / 上限 ' + formatQuotaCount(limit) + (unit ? ' ' + unit : '');
+      }
+      if (limit !== null && limit > 0) {
+        var effectiveUsed = used !== null ? used : Math.max(0, limit - remaining);
+        var pct = quotaNumber(official.percent_used);
+        if (pct === null) pct = (effectiveUsed / limit) * 100;
+        pct = Math.min(100, Math.max(0, pct));
+        var fillClass = pct >= 100 ? ' is-exhausted' : (pct >= 80 ? ' is-low' : '');
+        var barValue = Math.min(effectiveUsed, limit);
+        progressHtml = '<progress class="quota-bar' + fillClass + '" max="' + esc(limit) + '" value="' + esc(barValue) + '" aria-label="' + esc(label + ' 官方已用比例') + '" aria-valuetext="' + esc('已用 ' + formatQuotaCount(effectiveUsed) + (unit ? ' ' + unit : '') + '，上限 ' + formatQuotaCount(limit) + (unit ? ' ' + unit : '')) + '"></progress>';
+        usedText = '已用 ' + formatQuotaCount(effectiveUsed) + (unit ? ' ' + unit : '');
+      } else if (used !== null) {
+        usedText = '已用 ' + formatQuotaCount(used) + (unit ? ' ' + unit : '');
+      }
+    } else {
+      suffix = '官方未返回可合并的单一数值';
+      usedText = '请查看 Key 明细';
+      if (official.summary) summaryHtml = '<p class="quota-copy">' + esc(official.summary) + '</p>';
+    }
+    var value = remaining !== null ? formatQuotaCount(remaining) : '—';
+    var numbersHtml = '<div class="quota-numbers"><div class="quota-remain"><strong>' + esc(value) + '</strong><span>' + esc(suffix) + '</span></div>' + (usedText ? '<div class="quota-used">' + esc(usedText) + '</div>' : '') + '</div>';
+    return '<article class="quota-card is-actual" data-quota-key="' + esc(row.key || '') + '" data-quota-source="actual">' +
+      '<div class="quota-card-head"><h3 class="quota-card-title">' + esc(label) + '</h3><span class="quota-badge is-actual">' + esc(badge) + '</span></div>' +
+      numbersHtml + progressHtml + summaryHtml + quotaOfficialDetails(official) + '</article>';
+  }
+
+  function renderEstimatedQuotaCard(row) {
+    var local = row.local;
+    var official = row.official;
+    var usedNumber = quotaNumber(local.used);
+    var remainingNumber = quotaNumber(local.remaining);
+    var known = usedNumber !== null && remainingNumber !== null;
+    var limit = quotaNumber(local.limit) || 0;
+    var used = known ? usedNumber : 0;
+    var remaining = known ? remainingNumber : 0;
+    var over = known ? Math.max(0, quotaNumber(local.over_limit) || 0) : 0;
+    var unit = String(local.unit || '次');
+    var label = local.label || row.label || row.key || '';
+    var pct = known && limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : 0;
+    var fillClass = pct >= 100 ? ' is-exhausted' : (pct >= 80 ? ' is-low' : '');
+    var badgeText = known ? '测算 · 本地估算' : '测算 · 本地不可读';
+    var badgeClass = known ? '' : ' is-muted';
+    var numbersHtml = known
+      ? '<div class="quota-numbers"><div class="quota-remain"><strong>' + esc(formatQuotaCount(remaining)) + '</strong><span>' + esc(unit + '估算剩余 / 上限 ' + formatQuotaCount(limit) + ' ' + unit) + '</span></div><div class="quota-used">' + esc('已用 ' + formatQuotaCount(used) + ' ' + unit + (over > 0 ? ' · 超出估算上限 ' + formatQuotaCount(over) + ' ' + unit : '')) + '</div></div>'
+      : '<div class="quota-numbers"><div class="quota-remain"><strong>—</strong><span>本地用量未知</span></div><div class="quota-used">无法读取本地记录</div></div>';
+    var barHtml = '';
+    if (known && limit > 0) {
+      barHtml = '<progress class="quota-bar' + fillClass + '" max="' + esc(limit) + '" value="' + esc(Math.min(used, limit)) + '" aria-label="' + esc(label + ' 估算已用比例') + '" aria-valuetext="' + esc('已用 ' + formatQuotaCount(used) + ' ' + unit + '，上限 ' + formatQuotaCount(limit) + ' ' + unit) + '"></progress>';
+    }
+    var resetHtml = '<div class="quota-reset"><strong>' + esc(local.reset_basis || '') + '</strong><br>下次重置：' + esc(local.next_reset_local || local.next_reset || '—') + '</div>';
+    var notes = '';
+    if (!known) notes += '<p class="quota-copy">本地账本不可读，无法计算已用与剩余次数。</p>';
+    if (local.rule_note) notes += '<p class="quota-copy is-rule">' + esc(local.rule_note) + '</p>';
+    if (local.estimate_note) notes += '<p class="quota-copy">' + esc(local.estimate_note) + '</p>';
+    if (official && official.summary) notes += '<p class="quota-copy">官方接口：' + esc(official.summary) + '</p>';
+    return '<article class="quota-card' + (known ? ' is-estimate' : ' is-estimate is-unknown') + '" data-quota-key="' + esc(local.key || row.key || '') + '" data-quota-source="estimate">' +
+      '<div class="quota-card-head"><h3 class="quota-card-title">' + esc(label) + '</h3><span class="quota-badge' + badgeClass + '">' + esc(badgeText) + '</span></div>' +
+      numbersHtml + barHtml + resetHtml + notes + quotaOfficialDetails(official) + '</article>';
+  }
+
+  function renderUnavailableQuotaCard(row) {
+    var official = row.official || {};
+    var status = String(official.status || 'error');
+    var badgeClass = status === 'error' ? ' is-error' : ' is-muted';
+    var badge = quotaOfficialStateLabel(status);
+    var label = official.label || row.label || row.key || '';
+    var summaryHtml = official.summary ? '<p class="quota-copy">' + esc(official.summary) + '</p>' : '';
+    var usedText = status === 'missing_key' ? '未配置 API Key' : (status === 'error' ? '官方查询失败' : '无官方实时值');
+    return '<article class="quota-card ' + (status === 'error' ? 'is-unknown' : 'is-unavailable') + '" data-quota-key="' + esc(row.key || '') + '" data-quota-source="unavailable">' +
+      '<div class="quota-card-head"><h3 class="quota-card-title">' + esc(label) + '</h3><span class="quota-badge' + badgeClass + '">' + esc(badge) + '</span></div>' +
+      '<div class="quota-numbers"><div class="quota-remain"><strong>—</strong><span>剩余额度未知</span></div><div class="quota-used">' + esc(usedText) + '</div></div>' +
+      summaryHtml + quotaOfficialDetails(official) + '</article>';
+  }
+
+  function renderQuotaCard(row) {
+    var official = row.official;
+    if (official && (official.status === 'ok' || official.status === 'partial')) return renderActualQuotaCard(row);
+    if (row.local) return renderEstimatedQuotaCard(row);
+    return renderUnavailableQuotaCard(row);
+  }
+
+  function renderQuota() {
+    if (!quotaList || !quotaStatus || !quotaBanner || !App.data) return;
+    var quota = App.data.local_quota;
+    var usage = App.usage;
+    if (quota && quota.readable === false) {
+      quotaBanner.hidden = false;
+      quotaBanner.classList.add('is-error');
+      quotaBanner.textContent = '本地用量账本无法读取，本地测算的已用与剩余次数暂时未知。' + (quota.error ? '（' + quota.error + '）' : '');
+    } else {
+      quotaBanner.hidden = true;
+      quotaBanner.classList.remove('is-error');
+      quotaBanner.textContent = '';
+    }
+    if (App.quotaRefreshing) {
+      quotaStatus.textContent = '正在刷新额度：读取本地测算并只读查询官方实际剩余…';
+    } else if (App.quotaError) {
+      quotaStatus.textContent = App.quotaError;
+    } else {
+      var statusParts = [];
+      if (usage) {
+        statusParts.push('官方实际查询于 ' + formatQuotaTime(usage.checked_at));
+        if (!Array.isArray(usage.providers) || !usage.providers.length) statusParts.push('未返回来源结果');
+      }
+      if (quota) statusParts.push('本地测算更新于 ' + formatQuotaTime(quota.generated_at));
+      if (!usage) statusParts.push('官方实际尚未查询');
+      if (!statusParts.length) statusParts.push('尚未读取搜索额度');
+      quotaStatus.textContent = statusParts.join(' · ') + '（浏览器本地时间）';
+    }
+    var rows = buildQuotaRows(quota, usage);
+    quotaList.innerHTML = rows.length ? rows.map(renderQuotaCard).join('') : '<p class="quota-empty">暂无额度数据。</p>';
+  }
+
+  async function refreshQuota() {
+    if (!App.data || App.quotaRefreshing) return;
+    App.quotaRefreshing = true;
+    App.quotaError = '';
+    var requestId = ++App.quotaRequest;
+    if (quotaRefreshBtn) {
+      quotaRefreshBtn.disabled = true;
+      quotaRefreshBtn.textContent = '刷新中…';
+    }
+    if (quotaStatus) quotaStatus.textContent = '正在刷新额度：读取本地测算并只读查询官方实际剩余…';
     try {
-      var res = await api("/api/provider-usage/query", { method: "POST", body: {} });
-      if (requestId !== App.usageRequest) return;
+      var state = await api('/api/state');
+      if (requestId !== App.quotaRequest || !App.data) return;
+      App.data.local_quota = state.local_quota;
+      renderQuota();
+      var res = await api('/api/provider-usage/query', { method: 'POST', body: {} });
+      if (requestId !== App.quotaRequest || !App.data) return;
       App.usage = res.usage;
-      renderUsage(App.usage);
+      showToast('搜索额度已刷新（只读查询）');
     } catch (error) {
-      if (requestId !== App.usageRequest) return;
-      var redirected = handleError(error);
-      if (!redirected) {
-        usageStatus.textContent = "查询失败：" + (error.message || "请稍后重试");
-        if (usageList && !usageList.innerHTML) usageList.innerHTML = '<p class="usage-intro">暂时无法取得额度结果，请稍后重试。</p>';
+      if (requestId !== App.quotaRequest) return;
+      if (!handleError(error)) {
+        App.quotaError = '额度刷新失败：' + ((error && error.message) || '请稍后重试');
       }
     } finally {
-      if (requestId === App.usageRequest) {
-        App.usageLoading = false;
-        usageQueryBtn.disabled = false;
-        usageQueryBtn.textContent = "查询所有可用额度";
+      if (requestId === App.quotaRequest) {
+        App.quotaRefreshing = false;
+        if (quotaRefreshBtn) {
+          quotaRefreshBtn.disabled = false;
+          quotaRefreshBtn.textContent = '刷新额度';
+        }
+        renderQuota();
       }
     }
   }
@@ -1354,7 +1424,7 @@ a{color:inherit}
     document.getElementById('order-chip').textContent = data.order_source === 'webui' ? '调用顺序：已在 WebUI 自定义' : '调用顺序：默认顺序';
     renderStrategy(data);
     renderRuntime(data);
-    renderLocalQuota(data.local_quota);
+    renderQuota();
     renderCacheMetrics(data.cache_metrics);
     providerList.innerHTML = providers.map(function (p, index) { return renderProvider(p, index, data); }).join('');
     bindDrag();
@@ -1434,7 +1504,7 @@ a{color:inherit}
       var res = await api(path, { method: opts.method || 'POST', body: body });
       App.busy = false;
       App.data = res.state;
-      clearUsage();
+      clearQuota();
       if (opts.clearDraft) delete App.drafts[opts.clearDraft];
       if (opts.deleteResult) delete App.results[opts.deleteResult];
       render();
@@ -1459,7 +1529,7 @@ a{color:inherit}
     try {
       var data = await api('/api/state');
       App.data = data;
-      clearUsage();
+      clearQuota();
       render();
       if (notify) showToast('配置已刷新');
     } catch (error) {
@@ -1641,8 +1711,7 @@ a{color:inherit}
     App.runtimeDrafts[input.dataset.runtimeKey || ""] = input.value;
   });
   runtimeResetBtn.addEventListener("click", resetRuntimeSettings);
-  usageQueryBtn.addEventListener("click", queryUsage);
-  localQuotaRefreshBtn.addEventListener("click", refreshLocalQuota);
+  quotaRefreshBtn.addEventListener("click", refreshQuota);
 
   refreshBtn.addEventListener('click', function () { refreshState(true); });
 
@@ -1664,7 +1733,7 @@ a{color:inherit}
     App.results = {};
     App.testing = {};
     App.drafts = {};
-    clearUsage();
+    clearQuota();
     logoutBtn.disabled = false;
     logoutBtn.textContent = '退出登录';
     showLogin();
@@ -1690,7 +1759,7 @@ a{color:inherit}
       App.results = {};
       App.testing = {};
       App.drafts = {};
-      clearUsage();
+      clearQuota();
       await loadInitial(true);
     } catch (error) {
       loginToken.disabled = false;
