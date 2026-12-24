@@ -47,6 +47,32 @@ def test_html_empty_returns_none():
     assert smart3w_rust.html_to_markdown("   ") is None
 
 
+def test_html_to_markdown_omits_nonvisible_nodes():
+    html = (
+        "<html><head><title>Visibility Notes</title><script>window.SCRIPTLEAK = 1;</script></head><body>"
+        "<main><article><h1>Visible heading</h1><p>Visible body copy.</p>"
+        '<p style="display: none">HIDDENINLINELEAK</p>'
+        '<div style="visibility: hidden"><p>NESTEDHIDDENLEAK</p></div>'
+        "<p hidden>HIDDENATTRIBUTELEAK</p><p inert>INERTLEAK</p>"
+        '<div aria-hidden="true"><p>ARIAHIDDENLEAK</p></div>'
+        "<p>Second visible paragraph.</p></article></main></body></html>"
+    )
+    md = smart3w_rust.html_to_markdown(html)
+    assert md
+    # html2md 会转义下划线；先还原再检查，避免漏掉被反斜杠掩盖的隐藏文字
+    unescaped = md.replace("\\_", "_")
+    assert "Visible heading" in md and "Second visible paragraph." in md
+    for marker in (
+        "HIDDENINLINELEAK",
+        "NESTEDHIDDENLEAK",
+        "HIDDENATTRIBUTELEAK",
+        "INERTLEAK",
+        "ARIAHIDDENLEAK",
+        "SCRIPTLEAK",
+    ):
+        assert marker not in unescaped, f"{marker} leaked: {unescaped}"
+
+
 def test_pdf_to_markdown_fixture():
     result = smart3w_rust.pdf_to_markdown(FIXTURE_PDF.read_bytes())
     assert result is not None

@@ -492,6 +492,27 @@ def _leaks_hidden_script(text, html, min_identifiers=3):
     return leaked >= min_identifiers and leaked / len(identifiers) >= 0.4
 
 
+def _prune_nonvisible_tags(root):
+    """原地移除不参与可见正文的节点：脚本样式、导航侧栏、hidden/inert/aria-hidden 与内联隐藏样式。"""
+    for tag in list(root.find_all(True)):
+        attrs = getattr(tag, "attrs", None)
+        if attrs is None:  # 已随父节点一起移除
+            continue
+        name = (tag.name or "").lower()
+        if name in _APP_HIDDEN_TAGS or name in ("nav", "aside"):
+            tag.decompose()
+            continue
+        if tag.has_attr("hidden") or tag.has_attr("inert"):
+            tag.decompose()
+            continue
+        if (attrs.get("aria-hidden") or "").strip().lower() == "true":
+            tag.decompose()
+            continue
+        style = attrs.get("style") or ""
+        if isinstance(style, str) and _APP_HIDDEN_STYLE_RE.search(style):
+            tag.decompose()
+
+
 def _visible_app_markdown(html, fallback_title=""):
     """构造仅含可见 DOM 的兜底 Markdown，并返回可见词集合用于覆盖度审计。
 
@@ -510,23 +531,7 @@ def _visible_app_markdown(html, fallback_title=""):
     head = soup.find("head")
     if head is not None:
         head.decompose()
-    for tag in list(soup.find_all(True)):
-        attrs = getattr(tag, "attrs", None)
-        if attrs is None:  # 已随父节点一起移除
-            continue
-        name = (tag.name or "").lower()
-        if name in _APP_HIDDEN_TAGS or name in ("nav", "aside"):
-            tag.decompose()
-            continue
-        if tag.has_attr("hidden") or tag.has_attr("inert"):
-            tag.decompose()
-            continue
-        if (attrs.get("aria-hidden") or "").strip().lower() == "true":
-            tag.decompose()
-            continue
-        style = attrs.get("style") or ""
-        if isinstance(style, str) and _APP_HIDDEN_STYLE_RE.search(style):
-            tag.decompose()
+    _prune_nonvisible_tags(soup)
     # 文章模式会跳过 header/footer；在兜底模式下展开二者以保留可见标题与提示，
     # 菜单/侧栏等 nav/aside 仍作为模板噪声排除。
     for tag in list(soup.find_all(["header", "footer"])):
@@ -585,7 +590,11 @@ def compress_html(input_path, output_path):
         with warnings.catch_warnings():
             # readability-lxml 内部对 Tag 做真值判断，会向 CLI stderr 泄漏警告
             warnings.simplefilter("ignore", FutureWarning)
-            doc = Document(html)
+            # readability 去掉 class/style 后无法再分辨可见性，必须在解析前剔除隐藏节点，
+            # 否则 display:none/aria-hidden 的占位符会混入 python_text。
+            readability_soup = BeautifulSoup(html, "html.parser")
+            _prune_nonvisible_tags(readability_soup)
+            doc = Document(str(readability_soup))
         title = (doc.title() or "").strip()
 
         # 仅在抽取结果过短时做覆盖度审计，正常长文不承担额外解析成本

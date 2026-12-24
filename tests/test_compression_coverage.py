@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import smart3w_core as core  # noqa: E402
+import smart3w_rust  # noqa: E402
 
 TODO_RENDERED = """<!doctype html><html lang="en"><head><title>TodoMVC: React</title>
 <script>window.__SCRIPT_ONLY_MARKER__ = "All Active Completed Loading...";</script></head>
@@ -51,6 +52,8 @@ def test_short_article_does_not_pull_navigation_or_hidden_boilerplate(monkeypatc
     source.write_text(html, encoding="utf-8")
     # 强制走稀疏审计分支，确认普通文章不会因导航很多而改用全页兜底
     monkeypatch.setattr(core, "_SPARSE_EXTRACTION_CHARS", 100000)
+    # 显式禁用 Rust 候选，锁定纯 Python readability 路径的隐藏正文回归
+    monkeypatch.setattr(smart3w_rust, "html_to_markdown", lambda _html: None)
     assert core.compress_html(str(source), str(output)) is True
     text = output.read_text(encoding="utf-8")
     assert "Search Pipeline Notes" in text

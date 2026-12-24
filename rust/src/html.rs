@@ -10,6 +10,60 @@ fn text_len(el: &ElementRef) -> usize {
     el.text().collect::<String>().chars().count()
 }
 
+/// 判断内联样式是否显式隐藏元素（display:none / visibility:hidden）。
+fn style_hides(style: &str) -> bool {
+    let compact: String = style
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    compact.contains("display:none") || compact.contains("visibility:hidden")
+}
+
+/// 不进入 Markdown 的节点：脚本样式等非正文标签，以及 hidden/inert/aria-hidden/内联样式隐藏的子树。
+fn is_nonrendered(el: &scraper::node::Element) -> bool {
+    if matches!(
+        el.name(),
+        "script" | "style" | "noscript" | "template" | "svg" | "canvas" | "iframe" | "object" | "embed"
+    ) {
+        return true;
+    }
+    el.attrs.iter().any(|(key, value)| match &*key.local {
+        "hidden" | "inert" => true,
+        "aria-hidden" => value.trim().eq_ignore_ascii_case("true"),
+        "style" => style_hides(value),
+        _ => false,
+    })
+}
+
+/// 在选正文根之前剪掉隐藏/非正文子树，避免 html2md 把 display:none 等文字当成正文输出。
+fn strip_nonrendered(doc: &mut Html) {
+    let hidden_ids: Vec<_> = doc
+        .tree
+        .nodes()
+        .filter_map(|node| {
+            let el = node.value().as_element()?;
+            if !is_nonrendered(el) {
+                return None;
+            }
+            // 只摘除最外层隐藏节点；嵌套隐藏节点随父节点一起移除。
+            let mut ancestor = node.parent();
+            while let Some(parent) = ancestor {
+                if matches!(parent.value().as_element(), Some(el) if is_nonrendered(el)) {
+                    return None;
+                }
+                ancestor = parent.parent();
+            }
+            Some(node.id())
+        })
+        .collect();
+    for id in hidden_ids {
+        if let Some(mut node) = doc.tree.get_mut(id) {
+            node.detach();
+        }
+    }
+}
+
 fn first_of<'a>(doc: &'a Html, selectors: &[&str]) -> Option<ElementRef<'a>> {
     for sel in selectors {
         if let Ok(s) = Selector::parse(sel) {
@@ -101,11 +155,33 @@ fn collapse_blank(text: &str) -> String {
     out.join("\n").trim().to_string()
 }
 
+/// html2md 对 h1/h2 输出 Setext 下划线；统一转成 ATX #/##，与 Python 候选及既有回归契约一致。
+fn normalize_setext_headings(md: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in md.lines() {
+        let prefix = match line.trim() {
+            "==========" => Some("# "),
+            "----------" => Some("## "),
+            _ => None,
+        };
+        if let (Some(prefix), Some(prev)) = (prefix, out.last_mut()) {
+            if !prev.trim().is_empty() {
+                let heading = prev.trim().to_string();
+                *prev = format!("{prefix}{heading}");
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    out.join("\n")
+}
+
 pub fn to_markdown(html: &str, extract: Extract) -> Result<(String, String), String> {
     if html.trim().is_empty() {
         return Err("empty html".to_string());
     }
-    let doc = Html::parse_document(html);
+    let mut doc = Html::parse_document(html);
+    strip_nonrendered(&mut doc);
     let title = Selector::parse("title")
         .ok()
         .and_then(|s| doc.select(&s).next())
@@ -114,12 +190,13 @@ pub fn to_markdown(html: &str, extract: Extract) -> Result<(String, String), Str
 
     let inner_html = match pick_root(&doc, extract) {
         Some(el) => el.html(),
-        None => html.to_string(),
+        // 即使正文根不可用（例如 body 本身被标为 hidden），也只渲染剪枝后的文档。
+        None => doc.html(),
     };
 
     let inner_html = promote_lazy_images(&inner_html);
     let mut md = html2md::parse_html(&inner_html);
-    md = collapse_blank(&md);
+    md = normalize_setext_headings(&collapse_blank(&md));
     if md.is_empty() {
         return Err("empty markdown".to_string());
     }
@@ -137,4 +214,69 @@ pub fn to_markdown(html: &str, extract: Extract) -> Result<(String, String), Str
         }
     }
     Ok((md, title))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_hidden_styles_attributes_scripts_and_styles() {
+        let html = concat!(
+            "<html><head><title>Visibility Notes</title>",
+            "<style>.leak{color:red}</style><script>window.SCRIPTLEAK = 'x';</script></head><body>",
+            "<main><article><h1>Visible heading</h1><p>Visible body copy.</p>",
+            "<p style=\"display: none\">HIDDENINLINELEAK</p>",
+            "<div style=\"color:red; VISIBILITY : hidden !important\"><p>NESTEDHIDDENLEAK</p></div>",
+            "<p hidden>HIDDENATTRIBUTELEAK</p><p inert>INERTLEAK</p>",
+            "<div aria-hidden=\"TRUE\"><p>ARIAHIDDENLEAK</p></div>",
+            "<template><p>TEMPLATELEAK</p></template><noscript>NOSCRIPTLEAK</noscript>",
+            "<svg><text>SVGLEAK</text></svg>",
+            "<p>Second visible paragraph with <a href=\"https://example.com\">a link</a>.</p>",
+            "</article></main></body></html>"
+        );
+        let (md, title) = to_markdown(html, Extract::Readability).expect("markdown output");
+        assert_eq!(title, "Visibility Notes");
+        assert!(md.contains("# Visible heading"), "{md}");
+        assert!(md.contains("Visible body copy."), "{md}");
+        assert!(md.contains("Second visible paragraph"), "{md}");
+        for marker in [
+            "HIDDENINLINELEAK",
+            "NESTEDHIDDENLEAK",
+            "HIDDENATTRIBUTELEAK",
+            "INERTLEAK",
+            "ARIAHIDDENLEAK",
+            "TEMPLATELEAK",
+            "NOSCRIPTLEAK",
+            "SVGLEAK",
+            "SCRIPTLEAK",
+            "color:red",
+        ] {
+            assert!(!md.contains(marker), "{marker} leaked: {md}");
+        }
+    }
+
+    #[test]
+    fn style_hides_only_explicit_hidden_declarations() {
+        assert!(style_hides("display: none"));
+        assert!(style_hides("VISIBILITY:hidden !important"));
+        assert!(!style_hides("display: block; color: red"));
+        assert!(!style_hides("visibility: visible"));
+    }
+
+    #[test]
+    fn normalizes_setext_headings_without_touching_horizontal_rules() {
+        let md = "Title\n==========\n\nSection\n----------\n\nBefore\n\n---\n\nAfter";
+        let normalized = normalize_setext_headings(md);
+        assert_eq!(normalized, "# Title\n\n## Section\n\nBefore\n\n---\n\nAfter");
+    }
+
+    #[test]
+    fn hidden_body_never_falls_back_to_raw_html() {
+        let html = "<html><head><title>Hidden</title></head><body hidden><p>BODYHIDDENLEAK</p></body></html>";
+        let rendered = to_markdown(html, Extract::Readability);
+        if let Ok((md, _)) = rendered {
+            assert!(!md.contains("BODYHIDDENLEAK"), "{md}");
+        }
+    }
 }
