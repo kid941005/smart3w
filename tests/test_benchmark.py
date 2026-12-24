@@ -583,8 +583,12 @@ def test_shipped_search_fixture_separates_runs_and_providers(full_report: dict) 
         assert 0.0 <= overall["ndcg_at_k"] <= 1.0
         assert 0.0 <= overall["mrr"] <= 1.0
         assert 0.0 <= overall["hit_at_k"] <= 1.0
-    assert baseline["ndcg_at_k"] < optimized["ndcg_at_k"] < fusion["ndcg_at_k"]
+    # v2.23 质量校准后 optimized 与 fusion 在人工夹具上都排到最优次序，nDCG 同为 0.979；
+    # 融合可以并列但不应低于优化后的单轮排序，MRR 仍严格高于 baseline。
+    assert baseline["ndcg_at_k"] < optimized["ndcg_at_k"] <= fusion["ndcg_at_k"]
+    assert optimized["ndcg_at_k"] >= 0.97
     assert baseline["mrr"] < optimized["mrr"] <= fusion["mrr"]
+    assert optimized["mrr"] >= 0.99
     assert optimized["hit_at_k"] == 1.0
     assert fusion["hit_at_k"] == 1.0
     for provider in report["providers"]:

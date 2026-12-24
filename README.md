@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.22.0-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.24.0-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -15,12 +15,13 @@
 | 🔍 **网页搜索** | SearXNG、DeepSeek、Tavily、Brave、Exa、Firecrawl、元宝、豆包、AnySearch 九个搜索来源；支持免费优先、匿名免 Key 档、多 key 轮换与多源融合；WebUI 可将默认搜索设为单源或显式多源 |
 | 🕒 **时间能力矩阵** | `day` / `week` / `month` / `year` 与自定义 `<数字><h\|d\|w\|mo\|y>` 相对范围；按 provider 与访问档映射上游过滤，并在 `time_filter` 中如实标注 `exact` / `approximate` / `unsupported` 与 `degraded` |
 | 🧬 **多源结果融合** | `provider=multi`（或 `balanced` / `deep` 简写）并发查询多个来源，共享预算、按规范 URL 合并、标注跨源共识与置信度；低置信度结果不写入搜索缓存 |
+| 🎯 **搜索质量重排** | 确定性分析查询意图、短语/位置/邻近度与轻量词干/概念词表，识别推广模板、重复堆砌与空摘要，并按去重来源数衡量共识；结果透出 `search_quality` / `quality_factor` / `rank_breakdown` |
 | 🛡️ **提示注入缓解** | MCP 输出把不可信网页正文包裹在带来源的 `<untrusted-web-content>` 边界内，并中和正文里伪造的同名边界标签；只是输出层缓解，不是访问控制 |
 | 🎓 **学术检索** | OpenAlex / Crossref：论文搜索、作品、引用、参考文献与开放获取全文 |
 | 🩺 **Provider 健康管理** | 外部 provider 故障分类、按 key/服务冷却、多 key 轮换与可选持久化 |
 | 📄 **网页抓取** | 分层策略（Python HTTP → curl → scrapling → stealthy）；压缩启用的 smart 质量门控自动升级浏览器；同 URL 并发单飞、ETag / Last-Modified 条件请求与 304 复用、抖动重试 |
-| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui/` 管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，只读查询各来源的官方用量或不可查说明，并展示免费额度的本地用量与估算剩余 |
-| 📚 **文档解析** | PDF / Word / Excel / PowerPoint / CSV 自动转 Markdown；PDF 低文字/扫描页可选 tesseract OCR；DOCX 保留超链接、列表、代码块、页眉页脚、批注脚注与合并单元格 |
+| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui/` 管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，只读查询各来源的官方用量或不可查说明，并展示免费额度的本地用量与估算剩余，以及只计数的抓取缓存/回源指标 |
+| 📚 **文档解析** | PDF / Word / Excel / PowerPoint / CSV 自动转 Markdown；PDF 低文字/扫描页可选 tesseract OCR（OCR 文本重建段落、多栏与表格）；DOCX 保留超链接、列表、代码块、页眉页脚、批注脚注、合并与嵌套表格，修订删除用删除线保留 |
 | ⚡ **Rust 加速** | 可选 sidecar 二进制加速 HTML→Markdown / PDF / XLSX / CSV，缺失或失败自动回退纯 Python |
 | 🧾 **搜索即读** | 可选直接读取前 N 条搜索结果的正文 |
 | 🚀 **批量/递归抓取** | `smart3w_crawl` 并发抓取显式 URL，或从 seed_url 按深度 BFS 递归抓取 |
@@ -29,8 +30,8 @@
 | 🧵 **后台任务** | `smart3w_crawl(run_async=true)` + `smart3w_job` 查询/取消长任务 |
 | 🖱️ **浏览器交互** | `smart3w_interact` 在真实 Chrome 中点击、填写、登录、翻页并保存/复用登录状态 |
 | ✂️ **正文筛选** | `smart3w_fetch(query=..., max_tokens=...)` 只保留相关段落并控制上下文长度 |
-| 🕒 **缓存新鲜度** | `smart3w_fetch(max_age_seconds=...)` 控制缓存年龄；ETag / Last-Modified 条件刷新，304 复用正文并标记 `revalidated`；支持可选持久化抓取缓存 |
-| 📈 **离线基准** | `python -m smart3w_benchmark` 用受控夹具评估搜索排序（nDCG@k / MRR / Hit@k）、正文抽取保真与页面质量门控，输出 JSON / Markdown 报告 |
+| 🕒 **缓存新鲜度** | `smart3w_fetch(max_age_seconds=...)` 控制缓存年龄；ETag / Last-Modified 条件刷新，304 复用正文并标记 `revalidated`；支持可选跨进程共享的持久化抓取缓存、文件锁与持久指标 |
+| 📈 **离线与真实基准** | `python -m smart3w_benchmark` 用受控夹具评估搜索排序（nDCG@k / MRR / Hit@k）、正文抽取保真与页面质量门控；显式 `--live` 可对公开网页运行匿名免费档真实评测，输出脱敏 JSON / Markdown 报告 |
 | 🗓️ **发布时间** | 搜索结果与抓取结果在页面显式声明时附带 `published_at` / `published_at_source`（JSON-LD、meta、time），无声明不猜测 |
 | 🔁 **多实例容灾** | 搜索主实例失败自动切换备用 SearXNG 实例 |
 | 🧠 **去重缓存** | URL 规范化 + TTL 缓存，重复请求秒回 |
@@ -144,7 +145,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.22.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.24.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -466,22 +467,25 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 - 普通网页会尽量保留正文图片为 **Markdown 图片语法（保留 alt 与 title，转义后按 URL 去重）**
 - 微信文章会按正文段落输出，并保留正文插图
 
-### 文档保真与 OCR（v2.22.0）
+### 文档保真与 OCR（v2.23.0）
 
-- **DOCX 保真**：除段落和表格外，标准 OOXML 文档会保留外部/内部超链接为 Markdown 链接（链接文字只输出一次）、样式/编号列表（`-` / `1.` 与嵌套缩进）和代码样式段落的独立围栏代码块；读取多节页眉/页脚并按内容去重，批注、脚注和尾注以引用标记输出并附定义；水平合并单元格文本只保留一次，垂直合并续行以 `↑` 标记。`document` 元数据记录 `headings` / `hyperlinks` / `lists` / `code_blocks` / `headers` / `footers` / `comments` / `footnotes` / `endnotes` / `merged_cells` / `sections`。只覆盖标准 OOXML 部件，不解析修订删除内容或嵌套表格。
-- **PDF OCR（可选，失败安全）**：默认启用 OCR 调度（`SMART3W_OCR_ENABLED=1`），只对去空白后可见字符数低于 `SMART3W_OCR_MIN_TEXT_CHARS`（默认 20）的页渲染并识别；把 OCR 文本按原页序补回，已有提取文本优先保留。逐页限制 `SMART3W_OCR_MAX_PAGES`（默认 20 页，范围 1-500）、`SMART3W_OCR_PAGE_TIMEOUT`（默认 30 秒）和 `SMART3W_OCR_RENDER_DPI`（默认 200，范围 72-400）；单页识别失败或超时不阻断其他页，临时图片会清理，子进程不经过 shell。
-- **引擎要求**：需要环境中存在 `tesseract` 可执行文件及对应语言包，或用 `SMART3W_TESSERACT_CMD` 指定路径；`SMART3W_OCR_LANG` 默认 `eng`，如 `chi_sim+eng`。仓库与镜像不自动安装 tesseract；未提供时 PDF 保持原有文本提取行为，混合文档返回已有文字并标记 `ocr_available=false` / `ocr_skipped`，纯扫描件仍返回需要 OCR 的明确错误。`document` 元数据在适用时包含 `ocr_available` / `ocr_attempted` / `ocr_pages` / `ocr_failed` / `ocr_skipped` / `ocr_empty` / `ocr_errors`（其中 `ocr_empty`、`ocr_errors` 仅在计数大于 0 时出现）。
+- **DOCX 保真**：除段落和表格外，标准 OOXML 文档会保留外部/内部超链接为 Markdown 链接（链接文字只输出一次）、样式/编号列表（`-` / `1.` 与嵌套缩进）和代码样式段落的独立围栏代码块；读取多节页眉/页脚并按内容去重，批注、脚注和尾注以引用标记输出并附定义；水平合并单元格文本只保留一次，垂直合并续行以 `↑` 标记。`document` 元数据记录 `headings` / `hyperlinks` / `lists` / `code_blocks` / `headers` / `footers` / `comments` / `footnotes` / `endnotes` / `merged_cells` / `sections`。修订内容按可见性保留：`w:del` / `w:moveFrom` 的 `w:delText` 输出为 `~~删除~~`，插入/移入文本正常显示，元数据记录 `revisions` / `deleted_chars`。表格单元格递归展开嵌套表格，`<br>` 转行、管道符转义，元数据记录 `nested_tables`。批注、脚注和尾注按 `word/_rels/document.xml.rels` 中的关系类型与目标定位（支持包内相对路径与非标准部件名），拒绝外部关系或逃出包根的路径。仍是标准 OOXML 的尽力保真，不保证 Word 全部版式、域代码、批注回复线程或任意嵌套结构完全等价。
+- **PDF OCR（可选，失败安全）**：默认启用 OCR 调度（`SMART3W_OCR_ENABLED=1`），只对去空白后可见字符数低于 `SMART3W_OCR_MIN_TEXT_CHARS`（默认 20）的页渲染并识别；把 OCR 文本按原页序补回，已有提取文本优先保留。逐页限制 `SMART3W_OCR_MAX_PAGES`（默认 20 页，范围 1-500）、`SMART3W_OCR_PAGE_TIMEOUT`（默认 30 秒）和 `SMART3W_OCR_RENDER_DPI`（默认 300，范围 72-400）；单页识别失败或超时不阻断其他页，临时图片会清理，子进程不经过 shell。
+- **OCR 版面重建**：在普通文本 OCR 后，对多词页再以 tesseract TSV 词框做一次版面分析，按行与词间几何恢复段落、多栏（XY-cut）及简单网格表格为 Markdown；中英文混排与小数被拆词时按语言/数字转场粘合。TSV 不可用、为空或格式异常时保留普通 OCR 文本并标记 `ocr_layout_failed`。`ocr_layout_lines` / `ocr_layout_paragraphs` / `ocr_layout_columns` / `ocr_layout_tables` / `ocr_layout_table_rows` / `ocr_layout_table_columns` 记录重建统计；纯单行文本不重复调用 OCR。它是启发式版面，不等价于原 PDF 的字体、公式、跨页复杂合并表格或精确坐标。
+- **引擎要求**：需要环境中存在 `tesseract` 可执行文件及对应语言包，或用 `SMART3W_TESSERACT_CMD` 指定路径；`SMART3W_OCR_LANG` 默认 `eng`，如 `chi_sim+eng`。仓库源码不附带二进制；Docker 运行镜像（v2.23.0 起）通过 apt 安装 `tesseract-ocr`、`tesseract-ocr-eng`、`tesseract-ocr-chi-sim`。本机直接运行（非容器）仍需自行安装 tesseract 与语言包，或用 `SMART3W_TESSERACT_CMD` 指定。未提供时 PDF 保持原有文本提取行为，混合文档返回已有文字并标记 `ocr_available=false` / `ocr_skipped`，纯扫描件仍返回需要 OCR 的明确错误。`document` 元数据在适用时包含 `ocr_available` / `ocr_attempted` / `ocr_pages` / `ocr_failed` / `ocr_skipped` / `ocr_empty` / `ocr_errors`（其中 `ocr_empty`、`ocr_errors` 仅在计数大于 0 时出现）。
 
-### 抓取缓存、条件请求与重试弹性（v2.22.0）
+### 抓取缓存、条件请求与重试弹性（v2.23.0）
 
 - **两层抓取缓存**：内存 `FETCH_CACHE` 保存成功抓取结果，最多按 `SMART3W_CACHE_TTL` / 运行设置 `cache_ttl` 的新鲜期复用（出厂 300 秒；底层条目最多保留 7 天以支持显式 `max_age_seconds`）。可选持久化缓存由 `SMART3W_FETCH_CACHE_FILE` 指定 JSON 路径，**默认关闭，Compose 不预设**；Docker 中若确需启用，可自行在私有环境配置里指向 `/data/jobs/fetch_cache.json` 并使用已挂载目录。只缓存成功且正文不超过 2,000,000 字符的结果；带缓存 `cached` / `cache_age` / `cache_source` 指标，不重复写入内存与磁盘的瞬态标记。
-- **持久缓存边界**：文件使用临时文件 + `fsync` + 原子重命名，POSIX 下尽量设为 `0600`，最多保留 7 天、条目数沿用运行设置 `cache_max_entries`（`SMART3W_CACHE_SIZE`，出厂 64），清理最旧条目。文件损坏、无写权限或内容超限时按缓存未命中/不写入处理，不影响抓取。缓存包含正文与 URL，均为明文，不存 API Key；仅在单 worker 下协调，不适用于多进程共享写入，请保护文件权限。
+- **持久缓存边界**：文件使用临时文件 + `fsync` + 原子重命名，POSIX 下尽量设为 `0600`，最多保留 7 天、条目数沿用运行设置 `cache_max_entries`（`SMART3W_CACHE_SIZE`，出厂 64），清理最旧条目。文件损坏、无写权限或内容超限时按缓存未命中/不写入处理，不影响抓取。缓存包含正文与 URL，均为明文，不存 API Key，请保护文件权限。
+- **多进程共享与锁（v2.23.0）**：同一持久缓存路径可由多个 worker/进程共同读写；读写与指标更新通过固定 0 字节旁车文件 `<缓存文件>.lock` 串行化（POSIX `fcntl.flock` / Windows `msvcrt.locking`，进程内再加线程锁），锁内重读最新文件、合并条目、裁剪后原子替换，避免互相覆盖；锁超时由 `SMART3W_FETCH_CACHE_LOCK_TIMEOUT`（默认 5 秒）控制并按 fail-open 处理，不无限等待。持久缓存总量由 `SMART3W_FETCH_CACHE_MAX_BYTES`（默认 64 MiB）限制，单条仍最多 8 MiB、正文最多 2,000,000 字符，淘汰最旧条目。共享的是磁盘结果与指标，**不是**跨进程的 single-flight 或分布式锁：多个 worker 仍可能同时未命中并各回源一次，随后共享写入与磁盘命中。内存 TTL 缓存、ETag 过期正文与同 URL 合并等待仍只在各自进程内生效。
+- **缓存观测（v2.23.0）**：WebUI「抓取缓存与回源指标」和 `smart3w_doctor` 的 `cache` 字段展示进程累计计数（抓取请求、内存/磁盘/304 再验证/单飞共享命中、条件请求、实际回源、304）及派生比率，并显示持久缓存文件中的跨进程累计指标（查找命中/未命中/过期、写入、拒绝、淘汰、损坏、锁超时）。计数不含 URL、查询词、正文或凭据，仅诊断用非计费/账单口径；WebUI 刷新不会重置计数。
 - **ETag / Last-Modified 条件刷新**：成功响应记录校验器；当缓存过期，或 `max_age_seconds=0` 强制跳过新鲜命中时，如果本地仍有可复用的旧成功正文且包含 `ETag` 或 `Last-Modified`，会向首跳发送 `If-None-Match` / `If-Modified-Since`。收到 `304 Not Modified` 时复用旧正文、更新抓取元数据并返回 `revalidated=true`（`cache_source=revalidated`，`cached=true`、`cache_age=0`）；没有可复用旧正文时返回 `FETCH_FAILED` 明确错误，不把空的 304 响应当正文。条件头拒绝 CR/LF，304 不参与重试。
-- **同 URL 单飞（single-flight）**：同一 worker 内相同缓存键（规范化 URL、抓取方式、压缩、Accept 类型）的并发 `smart3w_fetch` 只发起一次上游抓取；等待者共享成功或失败结果，受各自剩余预算/取消约束。成功共享结果带 `coalesced=true`；若 leader 被取消，等待者会重新竞选 leader 而不是无限等待。上限按 worker 生效，不是跨进程分布式锁。
+- **同 URL 单飞（single-flight）**：同一 worker 内相同缓存键（规范化 URL、抓取方式、压缩、Accept 类型）的并发 `smart3w_fetch` 只发起一次上游抓取；等待者共享成功或失败结果，受各自剩余预算/取消约束。成功共享结果带 `coalesced=true`；若 leader 被取消，等待者会重新竞选 leader 而不是无限等待。上限按 worker 生效，不是跨进程分布式锁；v2.23.0 的共享磁盘缓存只复用结果，不合并不同进程同时发起的上游请求。
 - **抖动退避与 Retry-After**：HTTP 策略失败后默认最多尝试 2 次（CLI `--attempts N` / `--retry N` 可指定正整数次数），重试间隔采用指数退避与半区间抖动（HTTP 基础 `SMART3W_RETRY_BASE_MS` 默认 500ms，浏览器策略自带 1000ms 基础；上限 `SMART3W_RETRY_MAX_MS` 默认 8000ms）。HTTP 响应提供合法 `Retry-After`（秒数或 HTTP 日期）时提高等待，最高按 `SMART3W_RETRY_AFTER_MAX_MS`（默认 30000ms）封顶。安全策略拒绝、304 和最终 URL 复检失败不重试、不降级绕过；总耗时仍受请求预算/抓取超时约束。
-- **页面质量门控（v2.21.0）**：压缩启用的 `smart` 抓取遇到挑战页或 JS 空壳时会尝试浏览器渲染升级，只有质量更好的结果才替换原响应；相关说明与离线基准见下文。
+- **页面质量门控与正文洁净（v2.21.0 起，v2.24.0 扩展）**：压缩启用的 `smart` 抓取遇到挑战页或 JS 空壳时会尝试浏览器渲染升级，只有质量更好的结果才替换原响应。除挑战短语/重脚本与 v2.23.0 的 SPA 空挂载点/短页内嵌 Loading 规则外，v2.24.0 在抽取结果疑似泄漏隐藏脚本标识符时改用仅可见 DOM 的 Markdown，并在脚本扫描前剥离字符串字面量与注释，避免合法内联 JSON 数据页被误判；相关说明与离线/真实基准见下文。
 
-### 离线基准（v2.22.0）
+### 离线与真实基准（v2.24.0）
 
 运行 `python -m smart3w_benchmark --suite all --json report.json --markdown report.md`（或 `--suite search|extraction|pages`、`--k 5`、重复 `--runs file.json` 比较命名运行）即可用受控夹具评测三类能力：
 
@@ -491,7 +495,24 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | 正文抽取 `extraction` | `eval/benchmark_extraction.json`（3 个 HTML 样本与预期事实/噪声/结构） | 必现事实召回、噪声清洁度、结构保持、综合分；压缩比仅作描述不计分 |
 | 页面门控 `pages` | `eval/benchmark_pages.json`（5 个正常页 + 3 个挑战/JS 壳） | 检出率、误报率、精确率、准确率与 TP/FP/TN/FN；对照朴素 `script` 启发式 |
 
-离线参考夹具上的对比：搜索 baseline 的 nDCG@5/MRR@5/Hit@5 为 `0.4952 / 0.3666 / 1.0000`，optimized 为 `0.7231 / 0.8667 / 1.0000`，fusion 为 `0.7584 / 0.9000 / 1.0000`；正文抽取 baseline 综合分 `0.5121`（召回 1.0000、清洁度 0、结构 0.0486），optimized 四项均为 `1.0000`（输入 3809 字节，压缩比约 0.52–0.57，随 Rust/Python 抽取后端与平台换行略有差异，仅作描述不计分）；页面门控 baseline 检出率 `0.6667` / 误报率 `0.8000`，真实质量模块全部 `1.0000` / 误报率 `0.0000`。这些是离线受控样本（质量分确定，不依赖外部网络），不代表实时公网检索或任意站点；没有 `--live` 模式，也不调用第三方搜索 API。
+**离线受控夹具（默认，不联网）**：搜索 baseline 的 nDCG@5/MRR@5/Hit@5 为 `0.4952 / 0.3666 / 1.0000`，optimized 与 fusion 均为 `0.9790 / 1.0000 / 1.0000`。v2.23.0 的确定性查询相关性、质量因子与来源加权共识使两者在该小样本上排名一致并饱和；optimized 与 fusion 使用同一重排，不代表融合在真实网络更优或退化，逐 provider 原始结果不重排。正文抽取 baseline 综合分 `0.5121`（召回 1.0000、清洁度 0、结构 0.0486），optimized 召回/清洁度/结构保持均为 `1.0000`（输入 3809 字节，压缩比约 0.52–0.57，随 Rust/Python 抽取后端与平台换行变化，仅作描述不计分）；页面门控离线夹具 baseline 检出率 `0.6667` / 误报率 `0.8000`，真实质量模块检出率/准确率/精确率均 `1.0000`、误报率 `0.0000`。离线样本为手工标注、质量分确定，只适合回归与消融，**不能**当作公网检索质量或任意真实站点成功率；出厂 CLI 不访问网络、不调用任何搜索 API。
+
+**真实匿名评测（显式开启，会产生外部请求并可能消耗匿名免费额度）**：
+
+```powershell
+$env:PATH='C:\Program Files\Git\bin;'+$env:PATH
+$env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
+.venv\Scripts\python.exe -m smart3w_benchmark --live --write-report eval/live_benchmark_report.json
+```
+
+`--live` 需要显式开关；仓库内 `eval/live_benchmark_manifest.json` 固定公开查询、公开页面与匿名免费档（不使用仓库里的 Key，不调用付费档），`--allow-live` 等价于显式允许；`--live-manifest 文件` 可指定清单。`--record-fixtures 目录` 仅对标记为公开夹具的页面录制脱敏摘要（默认在忽略目录 `.venv/livebench_probe/fixtures`），不会录制 Key、Cookie、请求头或账号数据。`--write-report eval/live_benchmark_report.json` 同时写出同名 `.md`；`--json` / `--markdown` 输出到 `-` 时二者不能同时使用。真实评测需要联网，单次约 2–3 分钟，限额、站点反爬和排名会随时间波动。
+
+**2026-12-24 最终实跑快照（v2.24.0）**（脱敏报告 `eval/live_benchmark_report.json` / `.md`，`generated_at=2026-12-24T03:27:35+00:00`，报告记录运行时 `2.24.0`；逐项对比与局限见 `eval/live_vs_offline.md`）：
+
+- **搜索**：4 条公开查询、k=10、匿名免 Key 档。Tavily 0/4 成功（全部 HTTP 429，nDCG/MRR/Hit 均为 0，平均 539 ms、P95 765 ms）；Exa 4/4，nDCG@10 0.7232 / MRR 0.75 / Hit@10 0.75，平均 824 ms、P95 859 ms；Firecrawl 4/4，0.1863 / 0.25 / 0.25，平均 996 ms、P95 1359 ms；AnySearch 0/4（全部 HTTP 402，平均 465 ms、P95 625 ms）。融合 `balanced`（Exa+Firecrawl+AnySearch）4/4，nDCG 0.6919 / MRR 0.75 / Hit 0.75、低置信 2 条、共 12 次上游尝试，平均 1062 ms、P95 1375 ms。相对最佳单源 Exa，融合 nDCG 低 0.0313、平均延迟高 238 ms（约 +28.9%）、调用数为 3 倍。清单显式匿名费率为 0，所以估算成本为 $0，只是按尝试口径的估算，**不是账单或官方剩余额度**。同会话早先匿名运行曾出现 Tavily 全 429、AnySearch 从 2/4 成功变为 0/4（402）、融合 nDCG 0.4553 至 0.6919 的波动；这是单轮小样本时点观测，不是置信区间。**结论**：当前证据不支持把多源融合改为默认；保留单源/免费优先为稳妥默认，按实测选择可选融合。
+- **真实抓取**：8 个公开 URL（7 个预期成功 = 4 静态 + 3 JS，另 1 个 403 对照），超时 15s、重试 1 次、通过阈值三项质量分均 ≥0.8。`get` 5/7 成功（71.43%），平均 Recall 0.8214 / Accuracy 0.9524 / Structure 1.0，平均 2545 ms、P95 3156 ms、浏览器尝试 0。`smart` 7/7 成功（100%），三项质量均 1.0，平均 4937 ms、P95 18219 ms，按质量门控升级浏览器 2 次、失败 0、回退 0；显式 `fetch` 2/2，三项质量均 1.0，平均 6664 ms、P95 8812 ms，浏览器 2 次无失败。静态 4 页 `get`/`smart` 均 4/4、三项质量 1.0，平均 2203/1758 ms（smart 未用浏览器）。JS 类 3 页：`get` 仅 1/3（Recall 0.5833 / Accuracy 0.8889，平均 3000 ms），`smart` 3/3（平均 9177 ms，浏览器 2 次无失败），显式 `fetch` 2/2（平均 6664 ms）。逐样本：`quotes-js-data` 内联 JSON 由 `python-http` 恢复（get 3156 ms / smart 2141 ms）；`quotes-scroll-js-shell` 的 get 因只拿到含 `Loading...` 的 HTTP 200 外壳失败（Recall 0），smart 门控升级 `scrapling-http` 18219 ms 后成功、显式 fetch 8812 ms 成功；`todomvc-react-spa` 的 get 缺少渲染后的主标题失败，smart 升级 `scrapling-http` 7171 ms、显式 fetch 4516 ms 均成功；403 对照 get 按预期失败且不产出正文，不计质量均值。
+- **如何解读与修复验证**：v2.24.0 修复了同步 Playwright 路由/WebSocket 回调（原异步回调在同步 API 中不会被 await，曾使显式 `fetch` 0/2 在导航等待阶段超时），并让智能抓取的隐藏脚本过滤与可见 DOM 兜底在实际 JS 外壳上生效且不误拒合法内联 JSON；浏览器诊断及建议按本轮门控升级/失败情况动态生成。现在静态 HTTP 路径仍快且稳定，JS 渲染收益伴随最高约 18 秒延迟，因此保留 HTTP-only 优先、按门控升级，默认不启用 stealthy/验证码绕过，不为绕过站点防护换出口。上述是单轮小样本匿名结果，不能外推到任意站点或付费档；延迟、匿名限流与站点结构均可能变化。
+- **离线与真实对照**：离线 optimized 搜索 nDCG@5 0.9790 只证明固定夹具上规则有效，真实最佳单源 Exa nDCG@10 0.7232，融合 0.6919；离线页面门控与抽取高分也不代表任意真实页面。
 
 ---
 
@@ -554,14 +575,16 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 | `SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES` | `4194304` | 单次抓取保留的子进程 stdout/stderr 上限（字节），超出截断 |
 | `SMART3W_MAX_DOCUMENT_BYTES` | `52428800` | PDF/Office/CSV 文档解析输入上限（字节，默认 50MB） |
 | `SMART3W_MAX_UNCOMPRESSED_DOCUMENT_BYTES` | `209715200` | Office ZIP 文档解压后总大小上限（字节，默认 200MB），用于防止 ZIP 炸弹 |
-| `SMART3W_OCR_ENABLED` | `1` | PDF 低文字/扫描页 OCR 调度开关；`0`/`false`/`no`/`off` 关闭。仍需环境提供 tesseract 才实际识别，未安装时安全跳过 |
+| `SMART3W_OCR_ENABLED` | `1` | PDF 低文字/扫描页 OCR 及 TSV 版面/表格重建开关；`0`/`false`/`no`/`off` 关闭。仍需环境提供 tesseract（镜像内置基础中英文包，裸机需自装或指定路径），缺失时安全跳过 |
 | `SMART3W_TESSERACT_CMD` | 空（在 PATH 查找 `tesseract`） | 可选 tesseract 可执行路径或命令名，支持带空格路径；OCR 子进程以参数列表调用，不经过 shell |
 | `SMART3W_OCR_LANG` | `eng` | tesseract 语言参数，如 `chi_sim+eng`；只允许字母、数字、`_ + . -` |
 | `SMART3W_OCR_MAX_PAGES` | `20` | 单次 PDF 解析最多 OCR 的页数，范围 1-500 |
 | `SMART3W_OCR_PAGE_TIMEOUT` | `30` | 单页 OCR 超时（秒，正整数）；单页超时或失败不阻断其他页 |
-| `SMART3W_OCR_RENDER_DPI` | `200` | 低文字 PDF 页渲染为临时图片的 DPI，范围 72-400 |
+| `SMART3W_OCR_RENDER_DPI` | `300` | 低文字 PDF 页渲染为临时图片的 DPI，范围 72-400；低于默认值时小字识别可能变差 |
 | `SMART3W_OCR_MIN_TEXT_CHARS` | `20` | 提取的可见字符数低于该值才尝试 OCR；设为 `0` 时仅对完全空白的页 OCR |
-| `SMART3W_FETCH_CACHE_FILE` | 空（关闭） | 可选持久化抓取缓存 JSON 文件路径。默认关闭，Compose 不设置；启用后跨重启复用成功结果，文件含明文正文/URL，不含 API Key；原子写入并尽量设 `0600`，最多保留 7 天，条目数跟随缓存容量设置，损坏或不可写时不影响抓取，仅适用于单 worker |
+| `SMART3W_FETCH_CACHE_FILE` | 空（关闭） | 可选持久化抓取缓存 JSON 文件路径。默认关闭，Compose 不设置；启用后跨重启与同路径多 worker 复用成功结果。文件含明文正文/URL，不含 API Key；旁车 `<缓存>.lock` 协调跨进程读写、旁车 `<缓存>.metrics.json` 保存持久计数；原子写入并尽量设 `0600`，最多保留 7 天，损坏或不可写时不影响抓取。共享磁盘结果不等于跨进程单飞 |
+| `SMART3W_FETCH_CACHE_LOCK_TIMEOUT` | `5.0` | 持久缓存与指标文件等锁超时（秒，正数）；超时按未命中/不写入或延后合并计数处理，不无限阻塞抓取 |
+| `SMART3W_FETCH_CACHE_MAX_BYTES` | `67108864`（64 MiB） | 持久缓存总字节上限；锁内合并后优先保留较新条目并淘汰最旧，单条仍受 8 MiB 上限约束；内存缓存条目数由运行设置 `cache_max_entries` 控制 |
 | `SMART3W_RETRY_BASE_MS` | `500` | HTTP/Python HTTP/curl 抓取重试的基础退避毫秒数；指数退避加半区间抖动，浏览器策略使用自带 1000ms 基础 |
 | `SMART3W_RETRY_MAX_MS` | `8000` | 重试指数退避间隔上限（毫秒） |
 | `SMART3W_RETRY_AFTER_MAX_MS` | `30000` | HTTP 响应带 `Retry-After` 时对额外等待的上限（毫秒）；只影响 HTTP 重试，不突破总请求预算/抓取超时 |
@@ -814,7 +837,8 @@ smart3w/
 ├── mcp_server.py           # MCP 服务入口（MCPServer + Streamable HTTP）
 ├── smart3w_core.py         # 搜索 / Sitemap / 正文渲染核心（MCP 与 CLI 共用）
 ├── smart3w_query.py        # 搜索操作符解析：site/lang/after/before/短语/排除词
-├── smart3w_rank.py         # 搜索重排：相关性/权威/时效/共识 + 去重 + 来源多样性
+├── smart3w_rank.py         # 搜索重排：查询相关性/权威/时效/去重来源共识 × 内容质量因子 + 多样性
+├── smart3w_search_quality.py # 确定性搜索质量分析：查询/词干/停用词/邻近度、内容质量、去重来源共识、策略推荐
 ├── smart3w_search_providers.py # 搜索 provider 抽象（9 来源，含匿名免 Key/认证双档、健康冷却与多 key）
 ├── smart3w_time_capabilities.py # 搜索时间窗口解析与各 provider 时间过滤能力矩阵/排序
 ├── smart3w_fusion.py        # 多源搜索并发融合：URL 合并、共识置信度、超时与预算
@@ -829,13 +853,15 @@ smart3w/
 ├── smart3w_webui_page.py    # 控制台自包含页面（HTML/CSS/JS，CSP nonce；排序、运行设置与额度面板）
 ├── smart3w_scholar.py       # 学术元数据检索（OpenAlex/Crossref）与开放全文候选抓取
 ├── smart3w_eval.py         # 搜索评估集加载、分级 nDCG/MRR/Hit 评分与多运行汇总
-├── smart3w_benchmark.py    # 离线基准：排序、正文抽取保真、页面质量门控 + JSON/Markdown 报告
+├── smart3w_benchmark.py    # 离线基准（严格不联网）：排序、正文抽取保真、页面质量门控 + 显式 --live 入口
+├── smart3w_live_benchmark.py # 真实匿名测评：公开查询/页面、脱敏观测、延迟/成功率/质量与成本估算
+├── smart3w_cache_metrics.py # 进程内缓存/回源事件计数、派生比率与持久指标汇总
 ├── smart3w_discovery.py    # 站点链接发现 / 路径过滤 / CSS-XPath 结构化抽取
 ├── smart3w_content.py      # 正文相关性筛选：按查询词选段、控制上下文预算
 ├── smart3w_document.py     # PDF / DOCX / XLSX / PPTX → Markdown；DOCX 保真与可选 PDF OCR
 ├── smart3w_dates.py        # 页面发布时间元数据提取与 ISO 8601 归一化
-├── smart3w_fetch_cache.py  # 可选持久化抓取缓存：成功结果、原子写、7 天/容量清理
-├── smart3w_page_quality.py # 标准库页面质量启发式：挑战页/JS 空壳识别（供抓取门控）
+├── smart3w_fetch_cache.py  # 可选共享持久缓存：跨进程文件锁、原子合并写、字节/条数/7 天清理、持久指标
+├── smart3w_page_quality.py # 标准库页面质量启发式：挑战页、空挂载点、内嵌 Loading 占位识别（供抓取门控）
 ├── smart3w_interact.py     # 真实浏览器交互：动作白名单 / Cookie / profile / SSRF 请求拦截
 ├── smart3w_fetch_utils.py  # 抓取治理：TTL 缓存 / robots / 限速
 ├── smart3w_url_utils.py    # 公共 URL 工具：规范化 / 追踪参数 / SSRF 检查
@@ -846,7 +872,11 @@ smart3w/
 ├── eval/benchmark_search.json     # 搜索排序离线夹具（查询、分级 qrels、模拟运行）
 ├── eval/benchmark_extraction.json # 正文抽取保真离线夹具
 ├── eval/benchmark_pages.json      # 页面质量门控离线夹具
-├── tests/                  # 单元测试（pytest，1212 例通过 + 2 例环境跳过）
+├── eval/live_benchmark_manifest.json # 真实匿名评测配置（公开查询/URL、免费档费率口径）
+├── eval/live_benchmark_report.json   # 2026-12-24 真实评测脱敏原始报告（v2.24.0 最终复测）
+├── eval/live_benchmark_report.md     # 同一真实报告的可读版
+├── eval/live_vs_offline.md           # 离线夹具与真实匿名结果对比及限制说明
+├── tests/                  # 单元测试（pytest，1354 例通过 + 4 例环境跳过）
 └── scripts/
     ├── fetch.sh            # 统一入口脚本（搜索 / 抓取 / Sitemap）；质量门控、条件请求与退避
     ├── document_extract.py # 文档解析 CLI（PDF / Office → Markdown，含 OCR 参数）
@@ -899,17 +929,32 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 架构上，MCP 工具层集中在 `smart3w_mcp_tools/` 包（search/fetch/map/crawl/extract/jobs/interact/sitemap/doctor/scholar），共 10 个 MCP 工具；
 `mcp_server.py` 保留运行时常量、抓取管线、任务管理与启动入口，并重新导出工具供注册与测试；
 `smart3w_search` 经 `smart3w_core.search_web` 调用 provider 链（`smart3w_search_providers.py`），外部 provider 的故障分类、按 key/服务冷却、多 key 轮换与可选持久化由 `smart3w_provider_health.py` 负责；由
-`smart3w_query.py` 解析查询操作符、`smart3w_rank.py` 完成重排/去重/多样性；`smart3w_sitemap` 也调用
+`smart3w_query.py` 解析查询操作符、`smart3w_search_quality.py` 做确定性查询相关性、内容质量与来源共识分析、`smart3w_rank.py` 完成重排/去重/多样性并透出质量因子与分解字段（纯本地规则，不调用在线模型）；`smart3w_sitemap` 也调用
 `smart3w_core.py`，`smart3w_map` / `smart3w_crawl`（链接发现）与 `smart3w_extract`（字段抽取）复用
 `smart3w_discovery.py`；页面抓取的 SSRF/robots/重定向/代理逻辑统一由
 `scripts/smart3w_http.py` 实现（`fetch.sh` 仅做策略编排与薄封装），`smart3w_interact` 使用 Playwright
 驱动系统 Chrome 执行声明式动作，`smart3w_doctor` 仍需要 shell 环境检查。
-`smart3w_runtime_settings.py` 负责运行期参数校验与持久化，`mcp_server.py` 与工具模块通过动态 getter 读取并在保存后清空搜索/抓取缓存；`smart3w_provider_usage.py` 只对固定官方 HTTPS 只读端点发 GET，不访问用户输入 URL、不回显 key；`smart3w_quota_ledger.py` 在本地账本记录元宝、豆包、AnySearch 固定免费桶的成功调用，并按自然月/UTC 日汇总估算，结果不是官方余额。`smart3w_time_capabilities.py` 负责时间范围解析、能力矩阵、候选排序与 `time_filter` 元数据；`smart3w_fusion.py` 负责多源并发融合、URL 合并与置信度；`smart3w_page_quality.py` 用标准库启发式识别挑战页/JS 外壳，供 `fetch.sh` 在压缩后的 `smart` 抓取中决定是否升级浏览器，搜索外部 provider 的 HTTP 客户端则通过 ContextVar 截止时间共享融合/搜索总预算；`smart3w_fetch_cache.py` 提供可选持久化抓取缓存（成功结果、原子写、7 天/容量清理，默认关闭），`mcp_server.py` 将两层缓存、ETag/Last-Modified 条件刷新与同 URL 单飞接入 `smart3w_fetch`；`smart3w_document.py` 负责 DOCX 结构保真与可选 PDF OCR（tesseract 未随镜像安装，缺失/失败安全降级）；`smart3w_benchmark.py` 与 `smart3w_eval.py` 提供搜索分级排序、抽取保真与页面门控三套离线基准及 JSON/Markdown 报告。`smart3w_untrusted.py` 与 `smart3w_mcp_boundary.py` 负责不可信网页文本的边界包裹与工具输出适配；`smart3w_url_utils.url_policy_result` 与 `scripts/smart3w_http.py` 的 pinned transport 负责直连 DNS 固定。`smart3w_scholar` 独立于通用搜索 provider 链：OpenAlex/Crossref 元数据与故障脱敏在 `smart3w_scholar.py`，
+`smart3w_runtime_settings.py` 负责运行期参数校验与持久化，`mcp_server.py` 与工具模块通过动态 getter 读取并在保存后清空搜索/抓取缓存；`smart3w_provider_usage.py` 只对固定官方 HTTPS 只读端点发 GET，不访问用户输入 URL、不回显 key；`smart3w_quota_ledger.py` 在本地账本记录元宝、豆包、AnySearch 固定免费桶的成功调用，并按自然月/UTC 日汇总估算，结果不是官方余额。`smart3w_time_capabilities.py` 负责时间范围解析、能力矩阵、候选排序与 `time_filter` 元数据；`smart3w_fusion.py` 负责多源并发融合、URL 合并与置信度；`smart3w_page_quality.py` 用标准库启发式识别挑战页/JS 外壳，供 `fetch.sh` 在压缩后的 `smart` 抓取中决定是否升级浏览器，搜索外部 provider 的 HTTP 客户端则通过 ContextVar 截止时间共享融合/搜索总预算；`smart3w_fetch_cache.py` 提供可选跨进程共享的持久抓取缓存（文件锁、锁内合并原子写、字节/容量/7 天清理与持久指标，默认关闭），`smart3w_cache_metrics.py` 汇总进程内回源计数及持久指标，`mcp_server.py` 将两层缓存、ETag/Last-Modified 条件刷新、进程内同 URL 单飞与计数接入 `smart3w_fetch`，WebUI 与 doctor 只读展示；`smart3w_document.py` 负责 DOCX 保真（修订/嵌套表格/关系定位批注）与可选 PDF OCR/TSV 版面重建，Docker 运行镜像安装 tesseract 基础中英文包，包外/裸机缺失或单页失败安全降级；`smart3w_benchmark.py` 与 `smart3w_eval.py` 提供严格离线的搜索分级排序、抽取保真、页面门控基准及 JSON/Markdown 报告，`smart3w_live_benchmark.py` 仅在显式 `--live` 时对公开查询/页面做匿名真实评测并输出脱敏报告与成本估算。`smart3w_untrusted.py` 与 `smart3w_mcp_boundary.py` 负责不可信网页文本的边界包裹与工具输出适配；`smart3w_url_utils.url_policy_result` 与 `scripts/smart3w_http.py` 的 pinned transport 负责直连 DNS 固定。`smart3w_scholar` 独立于通用搜索 provider 链：OpenAlex/Crossref 元数据与故障脱敏在 `smart3w_scholar.py`，
 开放全文候选按开放获取位置筛选后交给 `smart3w_fetch` 抓取（逐候选复用 SSRF/robots/限速/缓存策略）。
 
 ---
 
 ## 📝 更新日志
+
+### 2.24.0
+
+- **真实浏览器抓取修复**：`scripts/scrapling_extract.py` 将 Playwright 同步 API 的请求路由与 WebSocket 守卫回调改为同步函数（原 `async def` 回调在同步 Playwright 中不会被 await，导致请求挂起与导航超时），同步关闭被阻止的 WebSocket；策略检查与 DNS 固定仍逐 URL 生效。真实匿名评测显式 `fetch` 由修复前 0/2（约 49 秒导航超时）提升到 2/2 成功，`smart` 对 3 个 JS 类页面由 `get` 的 1/3 提升到 3/3，静态页不触发浏览器。
+- **正文洁净与合法数据页保真**：`smart3w_core.py` 的隐藏脚本泄漏检测先剥离 JS 引号字符串与注释再抽取可执行标识符，避免把合法内联 JSON 的字符串值误判为脚本泄漏；发现真实隐藏脚本标识符时保留可见 DOM 兜底。真实 `quotes-scroll-js-shell` 输出去掉隐藏 Loading/脚本，三项质量 1.0；`quotes-js-data` 不再被误拒。另为 `test_hidden_script_leak.py`、`test_live_benchmark.py` 补充回归，真实报告动态 diagnostics 按门控升级次数/浏览器失败情况输出结论。
+- **真实基准刷新**：最终 `eval/live_benchmark_report.json`/`.md` 为 2026-12-24 运行时 `2.24.0` 的匿名单轮小样本观测；`eval/live_vs_offline.md` 与上文记录搜索/抓取完整数据、修复前后对比与限制。搜索保持单源稳妥、多源可选，不因单轮观测改默认；不启用 stealthy/验证码绕过。
+- **验证与边界**：全量 1354 例通过、4 例环境跳过（opt-in 真实 OCR 与本机环境依赖测试）；`ruff check .`、`mypy` 44 个源文件通过。真实报告仅 4 查询/7 预期成功页+1 对照，匿名 429/402 与排名波动明显，成本估算 `$0` 非账单或余额。
+
+### 2.23.0
+
+- **文档保真与 OCR 生产化**：DOCX 保留修订删除（`w:del` / `w:moveFrom` 的删除内容输出为删除线 Markdown）与可见插入，元数据记录 `revisions` / `deleted_chars`；递归展开嵌套表格（`nested_tables`），处理单元格换行与管道符转义；批注、脚注、尾注按 `document.xml.rels` 关系定位标准与非标准部件，拒绝外部关系与路径逃逸。PDF OCR 在普通识别后增加安全 TSV 第二遍，按词框几何重建段落、多栏与简单表格，默认 DPI 提至 300，失败保留 plain 文本并记 `ocr_layout_failed`；镜像安装 `tesseract-ocr`、`tesseract-ocr-eng`、`tesseract-ocr-chi-sim`。本机临时 tesseract 5.4 对 300 DPI 合成清晰单页做真实测试：英文 Arial 正文 CER 0.0000（0/433）、中文 SimHei 0.0000（0/169），表格输出 4.50 元与 $4.50；仅合成单页，不能外推到倾斜、低质量、手写或复杂版式，Docker 镜像构建未在本机实测。
+- **抓取缓存工程化**：可选持久缓存新增跨进程共享：固定 lock 旁车上的文件锁（POSIX flock / Windows msvcrt）+ 进程内线程锁，锁内重读合并、裁剪、临时文件 + fsync + 原子替换；新增 `SMART3W_FETCH_CACHE_LOCK_TIMEOUT`（默认 5 秒）与 `SMART3W_FETCH_CACHE_MAX_BYTES`（默认 64 MiB）以及旁车持久指标。WebUI「抓取缓存与回源指标」及 `smart3w_doctor().cache` 展示命中/再验证/单飞共享/上游回源/304 计数与无损持久统计。内存缓存、304 过期正文与 single-flight 仍是进程内；多 worker 共享磁盘结果但不合并同时回源，默认关闭、Compose 仍仅 4 个基础设施变量。
+- **搜索质量深化**：新增 `smart3w_search_quality.py` 的确定性查询/意图/短语/邻近度/轻量词干与概念词表、内容质量（空/模板/强推广/堆砌）与去重来源加权共识；`smart3w_rank.py` 在相关性 .45 / 权威 .25 / 时效 .15 / 共识 .15 的基础上乘内容质量因子 `0.55 + 0.45 × quality`，细化文档路径权威、修正重复来源合并，结果附带 `search_quality` / `quality_factor` / `rank_breakdown` / `rank_reason`。可选库函数 `recommend_search_strategy` 给出 free/multi/单源建议，未自动接入运行策略；离线夹具 optimized 与 fusion 均达 nDCG@5 `0.9790`、MRR@5 `1.0000`、Hit@5 `1.0000`（baseline `0.4952 / 0.3666 / 1.0000`），二者同分饱和不代表真实网络融合更优。
+- **真实基准与页面门控**：新增 `smart3w_live_benchmark.py` 与显式 `--live` / `--allow-live` 入口、脱敏观测及 `eval/live_benchmark_*` 报告，默认离线严格不联网；真实匿名免费档表现见上文（例如 Exa nDCG@10 0.7232，Tavily 全 429，AnySearch 2/4 成功，融合未优于最佳单源且延迟更高），样本小且会波动，不改变出厂默认策略。`smart3w_page_quality.py` 扩展 SPA 空挂载点与短页面内嵌 Loading 占位识别，用 TodoMVC React 与 Quotes Scroll 真实外壳快照做回归，这两个页面在此前真实抓取中被旧规则放行；报告保留修复前观测，修复后尚未重新联网量化。本机显式 fetch 浏览器仍在导航阶段等待失败，未绕过反爬或使用 stealthy。
+- **验证与边界**：全量 1340 例通过、4 例环境跳过（跳过项为未设置 opt-in 的真实 OCR 与本机环境依赖测试）；`ruff check .` 通过，`mypy` 44 个源文件通过；离线基准、真实匿名评测、脱敏扫描、共享缓存、缓存指标、WebUI 及隔离进程冒烟均有回归；未使用任何真实 API Key 或付费搜索档位，真实 OCR 仅在临时便携 tesseract 上验证合成样张，未构建 Docker 镜像，未执行远端部署核验。
 
 ### 2.22.0
 

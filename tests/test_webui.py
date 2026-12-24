@@ -1197,3 +1197,79 @@ def test_local_quota_state_is_not_exposed_without_login(make_ui):
     assert "renderLocalQuota" in page  # 前端函数存在，但真实数据只由受保护的 /api/state 返回。
     assert '"local_quota"' not in page
     assert not quota_ledger.quota_ledger_path().exists()
+
+
+def test_cache_metrics_panel_markup_and_page_hooks(make_ui):
+    page = make_ui().client.get('/ui/').text
+    for element_id in ('cache-metrics-title', 'cache-metrics-summary', 'cache-metrics-grid', 'cache-metrics-events'):
+        assert f'id="{element_id}"' in page
+    for hook in ('renderCacheMetrics', 'cacheMetricsGrid', 'cacheMetricsSummary', 'cacheMetricsEvents'):
+        assert hook in page
+    assert '抓取缓存与回源指标' in page
+    assert 'renderCacheMetrics(data.cache_metrics)' in page
+
+
+def test_cache_metrics_state_reports_shared_stats_without_cached_content_or_keys(make_ui, ui_env, monkeypatch):
+    import smart3w_cache_metrics as metrics
+    from smart3w_fetch_cache import PersistentFetchCache
+
+    cache_file = ui_env.parent / 'shared_cache.json'
+    monkeypatch.setenv('SMART3W_FETCH_CACHE_FILE', str(cache_file))
+    secret_body = 'CACHED_BODY_SHOULD_NEVER_APPEAR_IN_STATE'
+    secret_key = 'provider-key-should-never-appear-0123456789'
+    monkeypatch.setenv('EXA_API_KEY', secret_key)
+    from smart3w_runtime_settings import set_runtime_settings
+
+    metrics.reset_metrics()
+    try:
+        set_runtime_settings({'cache_max_entries': 3})
+        store = PersistentFetchCache(cache_file, max_entries=3)
+        assert store.put('unit-key', {'success': True, 'url': 'https://example.test/private', 'content': secret_body})
+        assert store.lookup('unit-key') is not None
+        assert store.record_event('revalidated', 2)
+        metrics.record_event(metrics.EVENT_FETCH_REQUEST)
+        metrics.record_event(metrics.EVENT_MEMORY_HIT)
+        response = _logged_in(make_ui).client.get('/ui/api/state')
+        assert response.status_code == 200
+        snap = response.json()['cache_metrics']
+        assert snap['persistent_cache_enabled'] is True
+        runtime_fields = {f['key']: f for f in response.json()['runtime']['fields']}
+        assert runtime_fields['cache_max_entries']['value'] == 3
+        assert snap['events']['fetch_request'] == 1
+        assert snap['events']['memory_hit'] == 1
+        assert snap['rates']['cache_hit_rate'] == 1.0
+        assert snap['rates']['fresh_hit_rate'] == 1.0
+        assert snap['rates']['memory_hit_rate'] == 1.0
+        assert snap['rates']['disk_hit_rate'] == 0.0
+        assert snap['rates']['upstream_request_rate'] == 0.0
+        shared = snap['store']
+        assert shared['entries'] == 1 and shared['max_entries'] == 3
+        assert shared['lookup_hits'] == 1 and shared['stores'] == 1
+        assert shared['events']['revalidated'] == 2
+        assert secret_body not in response.text and secret_key not in response.text
+        assert 'example.test/private' not in response.text
+    finally:
+        metrics.reset_metrics()
+
+
+def test_cache_metrics_state_is_auth_protected_and_defaults_disabled(make_ui, monkeypatch):
+    import smart3w_cache_metrics as metrics
+
+    monkeypatch.delenv('SMART3W_FETCH_CACHE_FILE', raising=False)
+    metrics.reset_metrics()
+    try:
+        metrics.record_event(metrics.EVENT_FETCH_REQUEST)
+        response = _logged_in(make_ui).client.get('/ui/api/state')
+        snap = response.json()['cache_metrics']
+        assert snap['persistent_cache_enabled'] is False
+        assert 'store' not in snap
+        assert snap['events']['fetch_request'] == 1
+        assert snap['rates']['upstream_request_rate'] == 0.0
+        assert snap['rates']['cache_hit_rate'] == 0.0
+        for key in ('memory_hit_rate', 'disk_hit_rate', 'revalidated_rate', 'coalesced_rate', 'fresh_hit_rate', 'origin_body_rate'):
+            assert snap['rates'][key] == 0.0
+        assert snap['rates']['not_modified_rate'] is None
+        anonymous = make_ui().client.get('/ui/api/state')
+        assert anonymous.status_code == 401 and 'cache_metrics' not in anonymous.text
+    finally:
+        metrics.reset_metrics()

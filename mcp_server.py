@@ -31,6 +31,18 @@ from smart3w_auth import (
     validate_tokens,
 )
 from smart3w_budget import ByteBudget, request_deadline  # noqa: F401 - ByteBudget 供 smart3w_mcp_tools 经 srv 使用
+from smart3w_cache_metrics import (
+    EVENT_CACHE_LOOKUP,
+    EVENT_COALESCED,
+    EVENT_CONDITIONAL_REQUEST,
+    EVENT_DISK_HIT,
+    EVENT_FETCH_REQUEST,
+    EVENT_MEMORY_HIT,
+    EVENT_NOT_MODIFIED_304,
+    EVENT_REVALIDATED,
+    EVENT_UPSTREAM_FETCH,
+    record_event,
+)
 from smart3w_content import filter_content
 from smart3w_core import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
     FETCH_MODES,
@@ -772,9 +784,22 @@ def _run_fetch_file(
     store = PersistentFetchCache.from_env(
         max_entries=int(get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE))
     )
+
+    def _record_cache_event(name: str) -> None:
+        """进程内指标始终计数；启用共享缓存时同步累计持久事件，写失败不影响抓取。"""
+        record_event(name)
+        if store is None:
+            return
+        try:
+            store.record_event(name)
+        except Exception as exc:  # noqa: BLE001 - 观测故障不能影响抓取主流程
+            logging.getLogger("smart3w").warning("持久缓存事件写入失败，已忽略: %s", type(exc).__name__)
+
+    _record_cache_event(EVENT_FETCH_REQUEST)
     result: dict[str, Any] | None = None
     stale_result: dict[str, Any] | None = None
     if use_cache:
+        _record_cache_event(EVENT_CACHE_LOOKUP)
         cached_entry = FETCH_CACHE.get_with_age(cache_key)
         if cached_entry is not None:
             cached, age = cached_entry
@@ -787,6 +812,7 @@ def _run_fetch_file(
                     "cache_age": round(age, 3),
                     "cache_source": "memory",
                 }
+                _record_cache_event(EVENT_MEMORY_HIT)
             else:
                 stale_result = dict(cached)
         if store is not None:
@@ -801,6 +827,7 @@ def _run_fetch_file(
                         "cache_age": round(disk_age, 3),
                         "cache_source": "disk",
                     }
+                    _record_cache_event(EVENT_DISK_HIT)
                 elif result is None and stale_result is None:
                     stale_result = dict(disk_raw)
 
@@ -817,6 +844,8 @@ def _run_fetch_file(
                 conditional["if_none_match"] = etag
             if last_modified:
                 conditional["if_modified_since"] = last_modified
+            if conditional:
+                _record_cache_event(EVENT_CONDITIONAL_REQUEST)
 
         def _execute_fetch_once() -> dict[str, Any]:
             RATE_LIMITER.wait(url)
@@ -829,6 +858,7 @@ def _run_fetch_file(
                 raise FetchTimeoutError("抓取并发已满，请稍后重试")
             try:
                 try:
+                    _record_cache_event(EVENT_UPSTREAM_FETCH)
                     raw = _do_fetch_file(
                         url, mode, compress, timeout,
                         respect_robots=respect_robots,
@@ -851,6 +881,7 @@ def _run_fetch_file(
                 FETCH_SEMAPHORE.release()
             if not raw.get("not_modified"):
                 return raw
+            _record_cache_event(EVENT_NOT_MODIFIED_304)
             if stale_result is None or not isinstance(stale_result.get("content"), str):
                 return {
                     "success": False,
@@ -875,6 +906,7 @@ def _run_fetch_file(
             merged["revalidated"] = True
             merged["cache_age"] = 0.0
             merged["cache_source"] = "revalidated"
+            _record_cache_event(EVENT_REVALIDATED)
             return merged
 
         # 同一 URL + 模式 + 压缩/协商方式的实际抓取合并为一次：
@@ -906,6 +938,7 @@ def _run_fetch_file(
                     continue
                 result = dict(flight.result)
                 result["coalesced"] = True
+                _record_cache_event(EVENT_COALESCED)
                 break
             try:
                 fetched = _execute_fetch_once()

@@ -365,6 +365,12 @@ a{color:inherit}
 .result-meta{margin-top:1px;font-size:11px;opacity:.8;overflow-wrap:anywhere}
 .result-message{margin-top:3px;font-size:11.5px;opacity:.9;overflow-wrap:anywhere}
 .runtime-section,.usage-section,.quota-section{margin-top:30px}
+.cache-metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:11px;margin:0 0 13px}
+.cache-metric{padding:13px 14px;border:1px solid rgba(190,184,171,.68);border-radius:12px;background:rgba(255,255,255,.64)}
+.cache-metric-label{font-size:11px;letter-spacing:.04em;color:#847f74;font-weight:700}
+.cache-metric-value{margin-top:4px;font-family:Georgia,"Noto Serif SC",serif;font-size:24px;line-height:1.25;color:var(--ink);font-weight:600}
+.cache-metric-detail{margin-top:4px;font-size:11px;line-height:1.65;color:#777267;overflow-wrap:anywhere}
+.cache-metrics-events{margin:0;font-size:11px;line-height:1.75;color:#777267;overflow-wrap:anywhere}
 .runtime-panel,.usage-panel,.quota-panel{padding:20px 22px;border:1px solid rgba(190,184,171,.75);border-radius:18px;background:rgba(255,253,248,.88);box-shadow:0 14px 36px -28px rgba(35,43,36,.4)}
 .runtime-intro{margin:0 0 14px;font-size:12.5px;line-height:1.75;color:var(--muted)}
 .runtime-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:15px 16px}
@@ -614,6 +620,21 @@ a{color:inherit}
         <div id="local-quota-list" class="quota-grid" aria-live="polite"></div>
       </div>
     </section>
+    <section class="quota-section" aria-labelledby="cache-metrics-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow dark">CACHE &amp; ORIGIN OBSERVABILITY</p>
+          <h2 id="cache-metrics-title">抓取缓存与回源指标</h2>
+          <p class="section-sub">统计抓取请求的缓存命中、单飞共享、上游回源与 304 再验证比例，用于判断缓存收益和回源成本；仅包含计数，不记录 URL、正文或凭据。</p>
+        </div>
+      </div>
+      <div class="quota-panel">
+        <p id="cache-metrics-summary" class="usage-intro">正在读取抓取指标…</p>
+        <div id="cache-metrics-grid" class="cache-metrics-grid" aria-live="polite"></div>
+        <p id="cache-metrics-events" class="cache-metrics-events"></p>
+        <p class="quota-toolbar-note">进程内比例由当前服务进程累计；启用持久共享缓存（SMART3W_FETCH_CACHE_FILE）后，磁盘查找/淘汰/损坏等计数由共享指标文件跨进程累计。刷新页面或当前离线状态不会自动重置。</p>
+      </div>
+    </section>
     <section class="usage-section" aria-labelledby="usage-title">
       <div class="section-head">
         <div>
@@ -673,6 +694,9 @@ a{color:inherit}
   var localQuotaBanner = document.getElementById('local-quota-banner');
   var localQuotaUpdated = document.getElementById('local-quota-updated');
   var localQuotaRefreshBtn = document.getElementById('local-quota-refresh-btn');
+  var cacheMetricsGrid = document.getElementById('cache-metrics-grid');
+  var cacheMetricsSummary = document.getElementById('cache-metrics-summary');
+  var cacheMetricsEvents = document.getElementById('cache-metrics-events');
 
   var ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -1089,6 +1113,34 @@ a{color:inherit}
     }
   }
 
+  function renderCacheMetrics(metrics) {
+    if (!cacheMetricsGrid) return;
+    var m = metrics || {};
+    var rates = m.rates || {};
+    var events = m.events || {};
+    var store = m.store || null;
+    function count(value) { return typeof value === "number" && isFinite(value) ? value.toLocaleString("en-US") : "—"; }
+    function rate(value) { return typeof value === "number" && isFinite(value) ? (value * 100).toFixed(1) + "%" : "—"; }
+    var cards = [
+      ["缓存总命中率", rate(rates.cache_hit_rate), "新鲜命中 " + rate(rates.fresh_hit_rate) + " · 304 再验证 " + rate(rates.revalidated_rate) + " · 单飞共享 " + rate(rates.coalesced_rate)],
+      ["上游回源率", rate(rates.upstream_request_rate), "回源正文 " + rate(rates.origin_body_rate) + " · 上游请求 " + count(events.upstream_fetch)],
+      ["304 再验证率", rate(rates.not_modified_rate), "304 " + count(events.not_modified_304) + " / 条件请求 " + count(events.conditional_request)],
+      ["抓取请求", count(events.fetch_request), "内存命中 " + count(events.memory_hit) + " · 磁盘命中 " + count(events.disk_hit) + " · 单飞 " + count(events.coalesced)]
+    ];
+    if (store) {
+      cards.push(["持久共享缓存", count(store.entries) + " 条", "上限 " + count(store.max_entries) + " 条 · 写入 " + count(store.stores) + " · 淘汰 " + count(store.evictions) + " · 锁超时 " + count(store.lock_timeouts)]);
+      cards.push(["磁盘查找（7 天内可用）", count(store.lookup_hits) + " 次命中", "命中 " + count(store.lookup_hits) + " · 未命中 " + count(store.lookup_misses) + " · 过期查找 " + count(store.stale_lookups) + " · 损坏 " + count(store.corrupt_entries)]);
+    } else {
+      cards.push(["持久共享缓存", "未启用", m.store_error ? ("读取失败：" + String(m.store_error)) : "设置 SMART3W_FETCH_CACHE_FILE 后启用跨进程共享"]);
+    }
+    cacheMetricsGrid.innerHTML = cards.map(function (c) {
+      return '<div class="cache-metric"><div class="cache-metric-label">' + esc(c[0]) + '</div><div class="cache-metric-value">' + esc(c[1]) + '</div><div class="cache-metric-detail">' + esc(c[2]) + '</div></div>';
+    }).join("");
+    var eventLine = Object.keys(events).sort().map(function (k) { return k + "=" + count(events[k]); }).join(" · ");
+    if (cacheMetricsEvents) cacheMetricsEvents.textContent = eventLine ? ("进程事件：" + eventLine) : "";
+    if (cacheMetricsSummary) cacheMetricsSummary.textContent = m.persistent_cache_enabled ? "持久共享缓存已启用：存储计数跨进程持久化；进程内请求指标在重启后归零。" : "当前使用进程内 TTLCache；启用 SMART3W_FETCH_CACHE_FILE 后可跨重启并在多 worker 间共享磁盘缓存。";
+  }
+
   function usageStatusLabel(status) {
     return {
       ok: "已查询",
@@ -1303,6 +1355,7 @@ a{color:inherit}
     renderStrategy(data);
     renderRuntime(data);
     renderLocalQuota(data.local_quota);
+    renderCacheMetrics(data.cache_metrics);
     providerList.innerHTML = providers.map(function (p, index) { return renderProvider(p, index, data); }).join('');
     bindDrag();
   }

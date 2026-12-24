@@ -22,6 +22,9 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
 from smart3w_auth import OWNER_LOCAL, AuthRateLimiter, TokenRegistry, reset_owner, set_owner
+from smart3w_cache_metrics import snapshot as cache_metrics_snapshot
+from smart3w_fetch_cache import PersistentFetchCache
+from smart3w_fetch_utils import DEFAULT_CACHE_SIZE
 from smart3w_provider_config import (
     DEFAULT_SEARXNG_INSTANCE,
     PROVIDER_NAMES,
@@ -44,6 +47,7 @@ from smart3w_provider_usage import query_all_usage
 from smart3w_quota_ledger import local_quota_state
 from smart3w_runtime_settings import (
     RuntimeSettingsError,
+    get_runtime_setting,
     runtime_settings_state,
     set_runtime_settings,
 )
@@ -323,6 +327,18 @@ def _require_provider_name(value: object) -> str:
     return name
 
 
+def _cache_metrics_state() -> dict[str, Any]:
+    """返回进程内抓取指标与（启用时）持久共享缓存的跨进程累计指标。"""
+    store = None
+    try:
+        store = PersistentFetchCache.from_env(
+            max_entries=int(get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE))
+        )
+    except Exception:  # noqa: BLE001 - 观测面板不能阻断管理台
+        store = None
+    return cache_metrics_snapshot(store)
+
+
 def build_ui_state(version: str = "") -> dict[str, Any]:
     """组装管理台状态；只包含密钥掩码、来源与健康摘要，绝不包含密钥明文。"""
     config_error = ""
@@ -412,6 +428,7 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
         },
         "runtime": runtime_settings_state(),
         "local_quota": local_quota_state(),
+        "cache_metrics": _cache_metrics_state(),
         "providers": providers,
     }
 

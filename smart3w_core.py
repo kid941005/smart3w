@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import warnings
 import xml.etree.ElementTree as ET
 
 from smart3w_dates import normalize_published_at
@@ -444,14 +445,119 @@ def _decode_html_bytes(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+_APP_HIDDEN_TAGS = frozenset(
+    {"script", "style", "noscript", "template", "svg", "canvas", "iframe", "object", "embed"}
+)
+_SPARSE_EXTRACTION_CHARS = 400
+_SPARSE_COVERAGE_THRESHOLD = 0.5
+_COVERAGE_TOKEN_RE = re.compile(r"[a-z0-9_]+|[\u3400-\u9fff]")
+_APP_HIDDEN_STYLE_RE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+_SCRIPT_BODY_RE = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.I | re.S)
+_SCRIPT_IDENTIFIER_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{9,}")
+_SCRIPT_LITERAL_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
+    re.S,
+)
+
+
+def _coverage_tokens(text):
+    return set(_COVERAGE_TOKEN_RE.findall((text or "").casefold()))
+
+
+def _coverage_ratio(candidate, visible_tokens):
+    if not visible_tokens:
+        return 1.0
+    return len(_coverage_tokens(candidate) & visible_tokens) / len(visible_tokens)
+
+
+def _leaks_hidden_script(text, html, min_identifiers=3):
+    """判断候选正文是否把原始 <script> 代码当成可见正文输出。
+
+    Rust/Readability 偶尔会把渲染后 DOM 中残留的内联脚本一并转成 Markdown；
+    脚本内容既不可见也不属于正文。先去掉引号字符串与注释中的字面量，
+    只统计剩余可执行代码里长度至少 10 的标识符，要求至少 3 个且覆盖集合的 40%，
+    避免文章偶然提及一个函数名，或把内联 JSON 数据页误判为代码泄漏。
+    可见的示例代码位于 pre/code 而非 script 中，不受此检测影响。
+    """
+    if not text or not html:
+        return False
+    script_text = "\n".join(_SCRIPT_BODY_RE.findall(html))
+    if not script_text:
+        return False
+    code_text = _SCRIPT_LITERAL_RE.sub(" ", script_text)
+    identifiers = set(_SCRIPT_IDENTIFIER_RE.findall(code_text))
+    if len(identifiers) < min_identifiers:
+        return False
+    leaked = sum(1 for identifier in identifiers if identifier in text)
+    return leaked >= min_identifiers and leaked / len(identifiers) >= 0.4
+
+
+def _visible_app_markdown(html, fallback_title=""):
+    """构造仅含可见 DOM 的兜底 Markdown，并返回可见词集合用于覆盖度审计。
+
+    Rust/Readability 面向文章正文，会整段丢弃 header/footer 和 hidden 子树；
+    对浏览器渲染后的 SPA 初始界面，可见标题和页脚提示可能正是主要内容。
+    这里只用于稀疏抽取的质量兜底：忽略 hidden/aria-hidden/display:none，
+    不保留脚本样式，也不输出隐藏的表单控件、菜单或弹窗。
+    """
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    title_tag = soup.find("title")
+    title = " ".join(title_tag.get_text(" ", strip=True).split()) if title_tag else ""
+    if not title:
+        title = fallback_title
+    head = soup.find("head")
+    if head is not None:
+        head.decompose()
+    for tag in list(soup.find_all(True)):
+        attrs = getattr(tag, "attrs", None)
+        if attrs is None:  # 已随父节点一起移除
+            continue
+        name = (tag.name or "").lower()
+        if name in _APP_HIDDEN_TAGS or name in ("nav", "aside"):
+            tag.decompose()
+            continue
+        if tag.has_attr("hidden") or tag.has_attr("inert"):
+            tag.decompose()
+            continue
+        if (attrs.get("aria-hidden") or "").strip().lower() == "true":
+            tag.decompose()
+            continue
+        style = attrs.get("style") or ""
+        if isinstance(style, str) and _APP_HIDDEN_STYLE_RE.search(style):
+            tag.decompose()
+    # 文章模式会跳过 header/footer；在兜底模式下展开二者以保留可见标题与提示，
+    # 菜单/侧栏等 nav/aside 仍作为模板噪声排除。
+    for tag in list(soup.find_all(["header", "footer"])):
+        if getattr(tag, "attrs", None) is not None:
+            tag.unwrap()
+    root = soup.body or soup
+    visible_tokens = _coverage_tokens(root.get_text(" ", strip=True))
+    blocks = _extract_blocks(root, wechat=False)
+    if title and blocks and blocks[0].startswith("# ") and blocks[0][2:].strip() == title:
+        blocks = blocks[1:]
+    parts = []
+    if title:
+        parts.append("# " + title)
+    parts.extend(blocks)
+    return _dedupe_parts(parts), visible_tokens
+
+
 def compress_html(input_path, output_path):
-    """使用 readability-lxml 提取正文并转为 Markdown（保留链接/列表/表格/代码块）；成功返回 True。"""
+    """提取正文并转为 Markdown；文章抽取过稀时用可见 DOM 兜底，成功返回 True。"""
     try:
         with open(input_path, "rb") as f:
             html = _decode_html_bytes(f.read())
         if not html.strip():
             return False
 
+        def _write(text):
+            with open(output_path, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+            return True
+
+        rust_text = None
         try:
             from smart3w_rust import html_to_markdown as _rust_html_to_markdown
 
@@ -468,38 +574,81 @@ def compress_html(input_path, output_path):
                 for part in rust_markdown.split("\n\n")
                 if part.strip()
             ]
-            text = _dedupe_parts(parts)
-            if text:
-                with open(output_path, "w", encoding="utf-8") as f:
-                    f.write(text + "\n")
-                return True
+            rust_text = _dedupe_parts(parts) or None
+        rust_leaks = bool(rust_text and _leaks_hidden_script(rust_text, html))
+        if rust_text and len(rust_text) >= _SPARSE_EXTRACTION_CHARS and not rust_leaks:
+            return _write(rust_text)
 
         from bs4 import BeautifulSoup
         from readability import Document
 
-        doc = Document(html)
+        with warnings.catch_warnings():
+            # readability-lxml 内部对 Tag 做真值判断，会向 CLI stderr 泄漏警告
+            warnings.simplefilter("ignore", FutureWarning)
+            doc = Document(html)
         title = (doc.title() or "").strip()
-        # content() 比 summary() 保留更多结构（列表/表格/代码块），更利于 Markdown 保真
-        soup = BeautifulSoup(doc.content(), "html.parser")
-        for tag in soup.find_all(SKIP_TAGS):
-            tag.decompose()
 
-        body = _extract_blocks(soup, wechat=False)
-        # 页面标题与正文首个标题重复时只保留正文标题，避免重复输出
-        if title and body and body[0].startswith("# ") and body[0][2:].strip() == title:
-            body = body[1:]
+        # 仅在抽取结果过短时做覆盖度审计，正常长文不承担额外解析成本
+        app_markdown = ""
+        app_tokens = None
+        if rust_text:
+            try:
+                app_markdown, app_tokens = _visible_app_markdown(html, title)
+            except Exception:
+                return _write(rust_text)
+            if rust_leaks:
+                # Rust 输出混入 <script> 代码说明该页面是渲染后的整页 DOM；
+                # 直接用可见 DOM 兜底，避免再选入同样保留隐藏占位符的候选。
+                if app_markdown:
+                    return _write(app_markdown)
+            elif _coverage_ratio(rust_text, app_tokens) >= _SPARSE_COVERAGE_THRESHOLD:
+                return _write(rust_text)
 
-        parts = []
-        if title:
-            parts.append("# " + title)
-        parts.extend(body)
+        python_text = None
+        try:
+            # content() 比 summary() 保留更多结构（列表/表格/代码块），更利于 Markdown 保真
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FutureWarning)
+                rendered = doc.content()
+            soup = BeautifulSoup(rendered, "html.parser")
+            for tag in soup.find_all(SKIP_TAGS):
+                tag.decompose()
+            body = _extract_blocks(soup, wechat=False)
+            # 页面标题与正文首个标题重复时只保留正文标题，避免重复输出
+            if title and body and body[0].startswith("# ") and body[0][2:].strip() == title:
+                body = body[1:]
+            parts = []
+            if title:
+                parts.append("# " + title)
+            parts.extend(body)
+            python_text = _dedupe_parts(parts) or None
+        except Exception:
+            python_text = None
 
-        text = _dedupe_parts(parts)
-        if not text:
-            return False
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(text + "\n")
-        return True
+        python_leaks = bool(python_text and _leaks_hidden_script(python_text, html))
+        if app_tokens is None and (python_text is None or len(python_text) < _SPARSE_EXTRACTION_CHARS):
+            try:
+                app_markdown, app_tokens = _visible_app_markdown(html, title)
+            except Exception:
+                app_tokens = None
+        if app_tokens is not None:
+            if python_text and not python_leaks and _coverage_ratio(python_text, app_tokens) >= _SPARSE_COVERAGE_THRESHOLD:
+                return _write(python_text)
+            # 文章抽取器遗漏了可见 SPA 界面；优先保留覆盖可见 DOM 的兜底结果
+            if app_markdown and _coverage_ratio(app_markdown, app_tokens) > 0:
+                return _write(app_markdown)
+        if python_text and not python_leaks:
+            return _write(python_text)
+        if rust_text and not rust_leaks:
+            return _write(rust_text)
+        if app_markdown:
+            return _write(app_markdown)
+        # 所有候选都疑似泄漏时仍不丢失正文；调用方以此作为最后兜底。
+        if python_text:
+            return _write(python_text)
+        if rust_text:
+            return _write(rust_text)
+        return False
     except Exception as exc:  # 压缩失败不中断抓取，调用方会回退为原始 HTML
         print(f"compress 失败: {exc}", file=sys.stderr)
         return False

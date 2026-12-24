@@ -1,0 +1,433 @@
+{
+  "schema_version": 1,
+  "name": "smart3w-live-benchmark-v1",
+  "description": "Small reproducible public-web benchmark for Smart3W search, anonymous fusion and fetch. No credentials, headers, cookies or page bodies are stored in reports.",
+  "search": {
+    "enabled": true,
+    "k": 10,
+    "language": "en",
+    "providers": [
+      "tavily",
+      "exa",
+      "firecrawl",
+      "anysearch"
+    ],
+    "fusion_providers": [
+      "exa",
+      "firecrawl",
+      "anysearch"
+    ],
+    "fusion_mode": "balanced",
+    "fusion_budget_seconds": 35,
+    "pricing": {
+      "currency": "USD",
+      "tier": "anonymous_free",
+      "per_call": {
+        "tavily": 0,
+        "exa": 0,
+        "firecrawl": 0,
+        "anysearch": 0
+      },
+      "note": "Keyless/anonymous public tiers declared here have 0 direct API charge; each attempted call still consumes free quota. This is a configurable estimate, not a bill or remaining-quota claim."
+    },
+    "queries": [
+      {
+        "id": "python-asyncio-docs",
+        "query": "python asyncio documentation",
+        "intent": "Official Python asyncio library documentation",
+        "expected_domains": [
+          "docs.python.org"
+        ],
+        "qrels": {
+          "https://docs.python.org/3/library/asyncio.html": 3,
+          "https://docs.python.org/3/library/asyncio-task.html": 2,
+          "https://docs.python.org/3/library/asyncio-eventloop.html": 1
+        }
+      },
+      {
+        "id": "mdn-http-caching",
+        "query": "MDN HTTP caching Cache-Control ETag",
+        "intent": "MDN guide and reference for HTTP caching validators",
+        "expected_domains": [
+          "developer.mozilla.org"
+        ],
+        "qrels": {
+          "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching": 3,
+          "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control": 2,
+          "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/ETag": 1
+        }
+      },
+      {
+        "id": "wikipedia-web-scraping",
+        "query": "Wikipedia web scraping data extraction",
+        "intent": "Encyclopedic overview of web scraping",
+        "expected_domains": [
+          "en.wikipedia.org"
+        ],
+        "qrels": {
+          "https://en.wikipedia.org/wiki/Web_scraping": 3,
+          "https://en.wikipedia.org/wiki/Data_scraping": 2,
+          "https://en.wikipedia.org/wiki/Web_crawler": 1
+        }
+      },
+      {
+        "id": "react-useeffect-docs",
+        "query": "React useEffect documentation",
+        "intent": "Official React reference for useEffect",
+        "expected_domains": [
+          "react.dev"
+        ],
+        "qrels": {
+          "https://react.dev/reference/react/useEffect": 3,
+          "https://react.dev/learn/synchronizing-with-effects": 2,
+          "https://react.dev/reference/react/useLayoutEffect": 1
+        }
+      }
+    ]
+  },
+  "fetch": {
+    "enabled": true,
+    "timeout_seconds": 15,
+    "retries": 1,
+    "success_recall_threshold": 0.8,
+    "success_accuracy_threshold": 0.8,
+    "success_structure_threshold": 0.8,
+    "samples": [
+      {
+        "id": "example-static",
+        "url": "https://example.com/",
+        "kind": "static",
+        "modes": [
+          "get",
+          "smart"
+        ],
+        "expect_success": true,
+        "expected_terms": [
+          {
+            "name": "page title",
+            "any": [
+              "Example Domain"
+            ]
+          },
+          {
+            "name": "purpose statement",
+            "any": [
+              "documentation examples"
+            ]
+          }
+        ],
+        "forbidden_terms": [
+          "Access Denied",
+          "Just a moment"
+        ],
+        "structure_expectations": {
+          "headings": 1
+        },
+        "public_fixture": true
+      },
+      {
+        "id": "python-json-docs",
+        "url": "https://docs.python.org/3/library/json.html",
+        "kind": "static",
+        "modes": [
+          "get",
+          "smart"
+        ],
+        "expect_success": true,
+        "expected_terms": [
+          {
+            "name": "main API names",
+            "any": [
+              "JSONEncoder",
+              "JSONDecoder"
+            ]
+          },
+          {
+            "name": "encoder class",
+            "any": [
+              "JSONEncoder"
+            ]
+          },
+          {
+            "name": "decoder class",
+            "any": [
+              "JSONDecoder"
+            ]
+          },
+          {
+            "name": "sensitive default hook",
+            "any": [
+              "object_hook"
+            ]
+          }
+        ],
+        "forbidden_terms": [
+          "Access Denied",
+          "Just a moment",
+          "Enable JavaScript"
+        ],
+        "structure_expectations": {
+          "headings": 1,
+          "links": 5,
+          "code_fences": 3,
+          "table_rows": 1
+        },
+        "public_fixture": true
+      },
+      {
+        "id": "wikipedia-web-scraping",
+        "url": "https://en.wikipedia.org/wiki/Web_scraping",
+        "kind": "static",
+        "modes": [
+          "get",
+          "smart"
+        ],
+        "expect_success": true,
+        "expected_terms": [
+          {
+            "name": "topic",
+            "any": [
+              "web scraping"
+            ]
+          },
+          {
+            "name": "synonym",
+            "any": [
+              "data scraping"
+            ]
+          },
+          {
+            "name": "markup",
+            "any": [
+              "HTML"
+            ]
+          },
+          {
+            "name": "automation",
+            "any": [
+              "automated",
+              "automatically"
+            ]
+          }
+        ],
+        "forbidden_terms": [
+          "Access Denied",
+          "Just a moment",
+          "Enable JavaScript"
+        ],
+        "structure_expectations": {
+          "headings": 1,
+          "links": 5,
+          "table_rows": 1
+        },
+        "public_fixture": false
+      },
+      {
+        "id": "mdn-http-caching",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching",
+        "kind": "static",
+        "modes": [
+          "get",
+          "smart"
+        ],
+        "expect_success": true,
+        "expected_terms": [
+          {
+            "name": "caching guide",
+            "any": [
+              "HTTP cache",
+              "HTTP caching"
+            ]
+          },
+          {
+            "name": "Cache-Control directive",
+            "any": [
+              "Cache-Control"
+            ]
+          },
+          {
+            "name": "validator",
+            "any": [
+              "ETag"
+            ]
+          },
+          {
+            "name": "secondary key",
+            "any": [
+              "Vary"
+            ]
+          }
+        ],
+        "forbidden_terms": [
+          "Access Denied",
+          "Just a moment",
+          "Enable JavaScript"
+        ],
+        "structure_expectations": {
+          "headings": 1,
+          "links": 5,
+          "code_fences": 3,
+          "table_rows": 1
+        },
+        "public_fixture": false
+      },
+      {
+        "id": "quotes-js-data",
+        "url": "https://quotes.toscrape.com/js/",
+        "kind": "js",
+        "modes": [
+          "get",
+          "smart"
+        ],
+        "expect_success": true,
+        "expected_terms": [
+          {
+            "name": "first author",
+            "any": [
+              "Albert Einstein"
+            ]
+          },
+          {
+            "name": "first quote",
+            "any": [
+              "The world as we have created it"
+            ]
+          },
+          {
+            "name": "second author",
+            "any": [
+              "J.K. Rowling"
+            ]
+          },
+          {
+            "name": "third author",
+            "any": [
+              "Jane Austen"
+            ]
+          }
+        ],
+        "forbidden_terms": [
+          "Access Denied",
+          "Just a moment"
+        ],
+        "structure_expectations": {
+          "headings": 1,
+          "links": 1
+        },
+        "public_fixture": false,
+        "note": "Quotes are embedded as inline JavaScript data; HTTP-only may recover text without executing JS. This is a content-recovery sample, not proof of DOM rendering."
+      },
+      {
+        "id": "quotes-scroll-js-shell",
+        "url": "https://quotes.toscrape.com/scroll",
+        "kind": "js",
+        "modes": [
+          "get",
+          "smart",
+          "fetch"
+        ],
+        "expect_success": true,
+        "expected_terms": [
+          {
+            "name": "first author",
+            "any": [
+              "Albert Einstein"
+            ]
+          },
+          {
+            "name": "first quote",
+            "any": [
+              "The world as we have created it"
+            ]
+          },
+          {
+            "name": "second author",
+            "any": [
+              "J.K. Rowling"
+            ]
+          },
+          {
+            "name": "third author",
+            "any": [
+              "Jane Austen"
+            ]
+          }
+        ],
+        "forbidden_terms": [
+          "appendQuotes",
+          "updatePage",
+          "Loading..."
+        ],
+        "structure_expectations": {
+          "headings": 1,
+          "links": 1
+        },
+        "public_fixture": false,
+        "note": "Quotes are loaded by XHR after page load; raw HTML exposes script code and a loading placeholder."
+      },
+      {
+        "id": "todomvc-react-spa",
+        "url": "https://todomvc.com/examples/react/dist/",
+        "kind": "js",
+        "modes": [
+          "get",
+          "smart",
+          "fetch"
+        ],
+        "expect_success": true,
+        "expected_terms": [
+          {
+            "name": "rendered main heading",
+            "any": [
+              "todos"
+            ]
+          },
+          {
+            "name": "edit hint",
+            "any": [
+              "Double-click to edit a todo"
+            ]
+          },
+          {
+            "name": "attribution",
+            "any": [
+              "TodoMVC Team"
+            ]
+          },
+          {
+            "name": "footer context",
+            "any": [
+              "Part of"
+            ]
+          }
+        ],
+        "forbidden_terms": [
+          "Access Denied",
+          "Just a moment",
+          "Toggle All Input"
+        ],
+        "structure_expectations": {
+          "headings": 1,
+          "links": 1
+        },
+        "public_fixture": false,
+        "note": "Client-side React TodoMVC. With no todos, filter labels are visually hidden; evaluated terms target the rendered, visible shell (todos heading, edit hint, attribution, footer) and reject the hidden desktop-only main controls."
+      },
+      {
+        "id": "http-403-failure-control",
+        "url": "https://httpbin.org/status/403",
+        "kind": "failure_control",
+        "modes": [
+          "get"
+        ],
+        "expect_success": false,
+        "expected_status": 403,
+        "expected_terms": [],
+        "forbidden_terms": [],
+        "structure_expectations": {},
+        "public_fixture": false,
+        "note": "Controlled failure sample: pipeline must report failure rather than fabricate content."
+      }
+    ]
+  }
+}

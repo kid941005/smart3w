@@ -43,6 +43,15 @@ def smart3w_doctor(check_search: bool = False) -> dict[str, object]:
     result: dict[str, object] = {"success": True, "output": output.strip()}
     # 只读健康快照：API key 数量、按 key 的冷却分类与剩余时间；不发起额外请求。
     result["providers"] = srv.provider_health_status()
+    try:
+        from smart3w_cache_metrics import snapshot as cache_metrics_snapshot
+
+        store = srv.PersistentFetchCache.from_env(
+            max_entries=int(srv.get_runtime_setting("cache_max_entries", srv.DEFAULT_CACHE_SIZE))
+        )
+        result["cache"] = cache_metrics_snapshot(store)
+    except Exception as exc:  # pragma: no cover - 观测诊断不能拖垮 doctor
+        result["cache"] = {"error": type(exc).__name__}
     if check_search:
         result["search"] = _check_search_health()
     try:

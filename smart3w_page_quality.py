@@ -55,6 +55,11 @@ _JS_REQUIRED_PATTERNS = (
     re.compile(r"浏览器(?:不支持|未启用).{0,16}javascript", re.I),
 )
 _LOADING_PATTERN = re.compile(r"^(?:loading|loading\.{0,3}|加载中|正在加载|请稍候)[.…\s]*$", re.I)
+# 短页正文中嵌入的加载占位（例如导航/页脚之间的 Loading...），不要求整页只有这一句。
+_EMBEDDED_LOADING_PATTERN = re.compile(
+    r"(?:^|\s)(?:loading(?:\.{1,3}|…)?|加载中|正在加载|正在载入|请稍候)(?=\s|$)",
+    re.I,
+)
 _HTML_SNIFF = re.compile(rb"<(?:!doctype\s+html|html\b|head\b|body\b|title\b|meta\b|div\b|script\b)", re.I)
 
 
@@ -80,6 +85,8 @@ class _QualityParser(HTMLParser):
         self.external_script_count = 0
         self.link_count = 0
         self.mount_nodes: list[str] = []
+        self.mount_parts: list[str] = []
+        self._open_mount_tags: list[str] = []
         self._title_depth = 0
         self._in_head = False
         self._head_seen = False
@@ -118,10 +125,12 @@ class _QualityParser(HTMLParser):
                 self.external_script_count += 1
         elif tag == "a" and attr_map.get("href", "").strip():
             self.link_count += 1
-        if len(self.mount_nodes) < 8:
-            node_id = attr_map.get("id", "").strip().lower()
-            classes = {c.lower() for c in attr_map.get("class", "").split() if c}
-            if node_id in _MOUNT_IDS or classes & _MOUNT_CLASSES:
+        node_id = attr_map.get("id", "").strip().lower()
+        classes = {c.lower() for c in attr_map.get("class", "").split() if c}
+        if node_id in _MOUNT_IDS or classes & _MOUNT_CLASSES:
+            # 记录挂载容器内的可见正文，用于区分「空挂载壳」与正常 SSR/长文页面。
+            self._open_mount_tags.append(tag)
+            if len(self.mount_nodes) < 8:
                 label = node_id or next(iter(sorted(classes & _MOUNT_CLASSES)))
                 if label and label not in self.mount_nodes:
                     self.mount_nodes.append(label)
@@ -142,6 +151,8 @@ class _QualityParser(HTMLParser):
             self._hidden_counts[tag] -= 1
         if tag == "script" and self._in_script > 0:
             self._in_script -= 1
+        if self._open_mount_tags and self._open_mount_tags[-1] == tag:
+            self._open_mount_tags.pop()
 
     def handle_data(self, data: str) -> None:
         if not data:
@@ -154,6 +165,8 @@ class _QualityParser(HTMLParser):
             return
         if self._visible_allowed():
             self.visible_parts.append(data)
+            if self._open_mount_tags:
+                self.mount_parts.append(data)
 
     def handle_comment(self, data: str) -> None:
         return
@@ -193,6 +206,7 @@ def assess_page_quality(content: bytes | str, content_type: str = "") -> dict[st
     visible = " ".join(" ".join(parser.visible_parts).split())
     visible_chars = len(visible)
     visible_lower = visible.lower()
+    mount_visible_chars = len(" ".join(" ".join(parser.mount_parts).split()))
     title_lower = title.lower()
     combined = f"{title_lower}\n{visible_lower}"
     reasons: list[str] = []
@@ -229,6 +243,13 @@ def assess_page_quality(content: bytes | str, content_type: str = "") -> dict[st
             and len(text) >= 500
         ):
             reasons.append("low_visible_text_with_heavy_scripts")
+        # 挂载点自身为空/近乎为空，但页面仍有少量页眉、导航或页脚静态文本：
+        # 这是 JS 应用的常见初始外壳，不能要求整页可见文本都接近零。
+        if parser.mount_nodes and mount_visible_chars <= 20 and visible_chars <= 200:
+            reasons.append("spa_mount_empty_with_scripts")
+        # 加载占位可能是正文的一部分（例如标题 + Loading... + 页脚），而非整页文本。
+        if visible_chars <= 200 and _EMBEDDED_LOADING_PATTERN.search(visible_lower):
+            reasons.append("loading_placeholder_with_scripts")
 
     # 去重并保持顺序
     reasons = list(dict.fromkeys(reasons))
@@ -244,6 +265,7 @@ def assess_page_quality(content: bytes | str, content_type: str = "") -> dict[st
             "inline_script_chars": parser.inline_script_chars,
             "external_script_count": parser.external_script_count,
             "mount_nodes": parser.mount_nodes,
+            "mount_visible_chars": mount_visible_chars,
             "link_count": parser.link_count,
             "truncated": truncated,
         }

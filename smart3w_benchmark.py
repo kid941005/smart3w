@@ -936,8 +936,37 @@ def run_benchmark(
     extraction_data: str | Path | None = None,
     pages_data: str | Path | None = None,
     extra_runs: Sequence[str | Path] = (),
+    live: bool | None = None,
+    allow_live: bool | None = None,
+    live_manifest: str | Path | None = None,
+    record_fixtures: str | Path | None = None,
 ) -> dict[str, Any]:
-    """运行一个或全部离线基准套件并返回结构化报告。"""
+    """运行一个或全部离线基准套件并返回结构化报告。
+
+    默认严格离线。只有显式传入 live=True 或 allow_live=True 时才委托给
+    smart3w_live_benchmark 访问公网；live_manifest/record_fixtures 仅用于 live 模式。
+    保留既有位置/关键字参数与离线报告结构，旧调用方无需修改。
+    """
+    if live is True and allow_live is False:
+        raise ValueError("live=True 与 allow_live=False 冲突")
+    live_requested = live is True or allow_live is True
+    if not live_requested:
+        if live_manifest is not None or record_fixtures is not None:
+            raise ValueError("--live-manifest/--record-fixtures 仅在显式 --live/--allow-live 时可用")
+        if live is not None and not isinstance(live, bool):
+            raise ValueError("live 必须是布尔值")
+        if allow_live is not None and not isinstance(allow_live, bool):
+            raise ValueError("allow_live 必须是布尔值")
+    else:
+        if suite != "all" or k is not None or search_data is not None or extraction_data is not None or pages_data is not None or extra_runs:
+            raise ValueError("live 模式由 manifest 配置驱动，不支持同时使用 --suite/--k/--*-data/--runs")
+        from smart3w_live_benchmark import run_live_benchmark
+
+        return run_live_benchmark(
+            allow_live=True,
+            manifest_path=live_manifest,
+            record_fixtures=record_fixtures,
+        )
     if suite not in ("all", *SUITE_NAMES):
         raise ValueError(f"未知套件: {suite!r}（可选 all/search/extraction/pages）")
     if k is not None:
@@ -1254,6 +1283,10 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     """把结构化基准报告渲染为可直接阅读的 Markdown 中文摘要。"""
     if not isinstance(report, Mapping):
         raise ValueError("report 必须是对象")
+    if report.get("benchmark") == "smart3w-live-benchmark" or report.get("mode") == "live":
+        from smart3w_live_benchmark import render_live_markdown
+
+        return render_live_markdown(report)
     lines = ["# Smart3W 离线质量基准报告", ""]
     disclaimer = report.get("disclaimer") or DISCLAIMER
     lines.append(f"> {disclaimer}")
@@ -1318,6 +1351,32 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="写入 Markdown 报告的路径；'-' 表示标准输出",
     )
+    parser.add_argument(
+        "--live",
+        "--allow-live",
+        dest="live",
+        action="store_true",
+        default=False,
+        help="显式启用真实公网基准（默认离线；只有此开关才联网）",
+    )
+    parser.add_argument(
+        "--live-manifest",
+        metavar="FILE",
+        default=None,
+        help="live 基准 manifest（默认 eval/live_benchmark_manifest.json，仅 --live 时可用）",
+    )
+    parser.add_argument(
+        "--record-fixtures",
+        metavar="DIR",
+        default=None,
+        help="录制公开页面脱敏截断 fixture 的目录（仅 --live 且 manifest 标记 public_fixture 时写入）",
+    )
+    parser.add_argument(
+        "--write-report",
+        metavar="PATH",
+        default=None,
+        help="便捷写报告：PATH 以 .md 结尾时写 Markdown；否则 JSON 写 PATH、Markdown 写同目录同名 .md；显式 --json/--markdown 优先",
+    )
     return parser
 
 
@@ -1332,10 +1391,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             extraction_data=args.extraction_data,
             pages_data=args.pages_data,
             extra_runs=args.runs or (),
+            live=args.live,
+            allow_live=args.live,
+            live_manifest=args.live_manifest,
+            record_fixtures=args.record_fixtures,
         )
         markdown = render_markdown(report)
         json_path = args.json_path
         markdown_path = args.markdown_path
+        if args.write_report is not None:
+            if args.write_report == "-":
+                raise ValueError("--write-report 需要文件路径；标准输出请用 --json - 或 --markdown -")
+            write_target = Path(args.write_report)
+            if write_target.suffix.lower() in (".md", ".markdown"):
+                if markdown_path is None:
+                    markdown_path = str(write_target)
+            else:
+                if json_path is None:
+                    json_path = str(write_target)
+                if markdown_path is None:
+                    markdown_path = str(write_target.with_suffix(".md"))
         if json_path == "-" and markdown_path == "-":
             raise ValueError("--json 与 --markdown 不能同时输出到标准输出 '-'")
         wrote_stdout = False

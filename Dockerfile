@@ -33,10 +33,13 @@ LABEL org.opencontainers.image.licenses="MIT"
 LABEL org.opencontainers.image.source="https://github.com/kid941005/smart3w"
 
 # --------------------------------------------------------------------------
-# Install system dependencies: curl + Chrome for scrapling
+# Install system dependencies: OCR engine + curl + Chrome for scrapling
 # Python HTTP 抓取器使用容器内 Python 的 httpx；curl 作为回退
 # --------------------------------------------------------------------------
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    tesseract-ocr \
+    tesseract-ocr-eng \
+    tesseract-ocr-chi-sim \
     curl \
     ca-certificates \
     gnupg \

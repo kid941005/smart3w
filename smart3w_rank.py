@@ -1,8 +1,9 @@
-"""搜索结果统一契约与轻量重排。
+"""搜索结果统一契约与确定性重排。
 
-这里不访问网络，只使用结果自身的 url/title/snippet/content/published_at/
-engines 字段计算 relevance、authority、freshness、engine consensus，并做
-近重复合并与来源多样性选择。评分口径对齐 DeepSeek Search 的 0-3 分。
+这里不访问网络，也不调用在线模型：只使用结果自身的 url/title/snippet/
+summary/content/published_at/engines/providers 字段计算多语言相关性、
+权威、时效、来源共识与内容质量，并做近重复合并与来源多样性选择。
+评分口径对齐 DeepSeek Search 的 0-3 分；所有规则与 breakdown 可解释、可复现。
 """
 
 from __future__ import annotations
@@ -13,12 +14,21 @@ from datetime import datetime, timezone
 from difflib import SequenceMatcher
 
 from smart3w_query import ParsedQuery, matches_result
+from smart3w_search_quality import (
+    analyze_consensus,
+    analyze_relevance,
+    assess_content_quality,
+    tokenize_latin,
+)
 
-# 0.45 相关性 + 0.25 权威性 + 0.15 时效性 + 0.15 引擎共识，最终映射到 0-3。
+# 0.45 相关性 + 0.25 权威性 + 0.15 时效性 + 0.15 来源共识，先映射到 0-3，
+# 再乘内容质量系数（0.55 + 0.45 × 质量分），低质/堆砌/推广结果被稳健降权。
 WEIGHT_RELEVANCE = 0.45
 WEIGHT_AUTHORITY = 0.25
 WEIGHT_FRESHNESS = 0.15
 WEIGHT_CONSENSUS = 0.15
+QUALITY_FACTOR_FLOOR = 0.55
+QUALITY_FACTOR_SPAN = 0.45
 
 _AUTHORITY_4_DOMAINS = {
     "w3.org", "ietf.org", "rfc-editor.org", "who.int", "un.org", "worldbank.org",
@@ -39,9 +49,27 @@ _AUTHORITY_2_DOMAINS = {
 }
 _OFFICIAL_TLDS = (".gov", ".gov.cn", ".edu", ".edu.cn", ".mil", ".int")
 
-_ASCII_WORD_RE = re.compile(r"[a-z0-9][a-z0-9.+#_-]*")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _WS_RE = re.compile(r"\s+")
+
+# 通用文档权威规则（不绑定具体查询）：
+# - 官方文档/开发者子域（docs.* / developer.* 等）视为 3 级；docs.rs 是公共
+#   代码文档聚合器，仅当其 URL 指向具体 API 条目时按参考文档处理，保持旧契约。
+# - 路径含 docs/documentation/reference/specification 等文档段视为 3 级。
+# - tutorial/guide 等教学路径视为 2 级。
+_DOC_HOST_PREFIXES = ("docs.", "doc.", "documentation.", "developer.", "developers.", "learn.")
+_DOC_HOST_EXCEPTIONS = frozenset({"docs.rs"})
+_DOC_PATH_SEGMENTS = frozenset(
+    {
+        "docs", "doc", "documentation", "reference", "references",
+        "specification", "specifications", "spec", "specs", "manual", "manuals",
+        "handbook", "handbooks",
+    }
+)
+_LEARN_PATH_SEGMENTS = frozenset({"tutorial", "tutorials", "guide", "guides", "learn", "howto", "how-to"})
+_API_ITEM_SEGMENT_RE = re.compile(
+    r"^(?:struct|enum|trait|fn|mod|module|class|interface|function|method|type|property|constant|macro)\.[a-z0-9_]"
+)
 
 
 def domain_of(url: str) -> str:
@@ -51,6 +79,14 @@ def domain_of(url: str) -> str:
     except ValueError:
         return ""
     return host[4:] if host.startswith("www.") else host
+
+
+def _path_segments(url: str) -> tuple[str, ...]:
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except ValueError:
+        return ()
+    return tuple(part.casefold() for part in path.split("/") if part)
 
 
 def authority_score(url: str) -> int:
@@ -68,11 +104,22 @@ def authority_score(url: str) -> int:
     for suffix in _AUTHORITY_3_DOMAINS:
         if host.endswith("." + suffix):
             return 3
+    segments = _path_segments(url)
+    if host not in _DOC_HOST_EXCEPTIONS and host.startswith(_DOC_HOST_PREFIXES):
+        return 3
     if host in _AUTHORITY_2_DOMAINS:
         return 2
     for suffix in _AUTHORITY_2_DOMAINS:
         if host.endswith("." + suffix):
             return 2
+    if any(segment in _DOC_PATH_SEGMENTS for segment in segments):
+        return 3
+    if host.startswith(("docs.", "doc.", "developer.", "developers.", "api.")) and any(
+        _API_ITEM_SEGMENT_RE.match(segment) for segment in segments
+    ):
+        return 3
+    if any(segment in _LEARN_PATH_SEGMENTS for segment in segments):
+        return 2
     return 1
 
 
@@ -102,9 +149,9 @@ def freshness_score(published_at: object, now: datetime | None = None) -> float:
 
 
 def _terms(text: str) -> set[str]:
-    value = text.casefold()
-    terms = set(_ASCII_WORD_RE.findall(value))
-    for run in _CJK_RUN_RE.findall(value):
+    """近重复指纹用词项：拉丁词边界（点/下划线/连字符拆分）+ 中文片段。"""
+    terms = set(tokenize_latin(text))
+    for run in _CJK_RUN_RE.findall(str(text or "").casefold()):
         if len(run) <= 2:
             terms.add(run)
         else:
@@ -112,34 +159,20 @@ def _terms(text: str) -> set[str]:
     return {term for term in terms if term}
 
 
-def _coverage(query_terms: set[str], text_terms: set[str]) -> float:
-    if not query_terms:
-        return 0.0
-    if not text_terms:
-        return 0.0
-    return len(query_terms & text_terms) / len(query_terms)
-
-
 def relevance_score(query: str, intent: str, result: dict) -> float:
-    """查询词覆盖度 0-1；intent 单独权重 20%，避免长问题稀释关键词。"""
-    query_terms = _terms(query)
-    intent_terms = _terms(intent)
-    haystack = " ".join(
-        str(result.get(key) or "")
-        for key in ("title", "snippet", "summary", "content")
-    )
-    doc_terms = _terms(haystack)
-    query_part = _coverage(query_terms, doc_terms)
-    if intent_terms:
-        return 0.8 * query_part + 0.2 * _coverage(intent_terms, doc_terms)
-    return query_part
+    """多语言相关性 0-1：词边界/词干/同义概念、字段位置、短语与邻近度。
+
+    intent 只做正向增益（权重 20%），不会降低已命中的查询词得分。
+    """
+    return float(analyze_relevance(query, result, intent)["score"])
 
 
 def consensus_score(result: dict) -> float:
-    """多个引擎同时返回同一 URL 时加分；单引擎封顶 1/3。"""
-    engines = result.get("engines")
-    count = len(engines) if isinstance(engines, list) else 0
-    return min(1.0, count / 3.0)
+    """来源共识 0-1：去重 provider 数为主、引擎数为辅，并计权威/证据/质量因子。
+
+    独立的原始结果若未带权威/相关性/质量元数据，这些因子保持中性。
+    """
+    return float(analyze_consensus(result)["score"])
 
 
 _PROVIDER_SCORE_SCALES = {"deepseek": 3.0, "tavily": 1.0}
@@ -191,35 +224,122 @@ def summarize(result: dict, max_chars: int = 800) -> str:
 
 def rank_result(result: dict, query: str, intent: str = "", now: datetime | None = None) -> dict:
     """原地补齐统一字段并计算 rerank_score（0-3），返回同一对象。"""
+    if not result.get("summary"):
+        result["summary"] = summarize(result)
     authority = result.get("authority")
     if not isinstance(authority, int) or isinstance(authority, bool) or authority < 0 or authority > 4:
         authority = authority_score(str(result.get("url") or ""))
     result["authority"] = authority
     result["freshness"] = round(freshness_score(result.get("published_at"), now), 4)
-    result["relevance"] = round(relevance_score(query, intent, result), 4)
-    consensus = consensus_score(result)
-    result["consensus"] = round(consensus, 4)
+    relevance_info = analyze_relevance(query, result, intent)
+    relevance = round(float(relevance_info["score"]), 4)
+    result["relevance"] = relevance
+    quality_info = assess_content_quality(result, query)
+    quality_score = round(float(quality_info["score"]), 4)
+    quality_factor = round(QUALITY_FACTOR_FLOOR + QUALITY_FACTOR_SPAN * quality_score, 4)
+    result["search_quality"] = quality_info
+    result["quality_factor"] = quality_factor
+    consensus_info = analyze_consensus(
+        result,
+        relevance=relevance,
+        authority=authority,
+        content_quality=quality_score,
+    )
+    consensus = round(float(consensus_info["score"]), 4)
+    result["consensus"] = consensus
     provider_info = _provider_signal(result)
     if provider_info is not None:
         provider, provider_score, provider_signal = provider_info
         result["provider_score"] = round(provider_score, 4)
         result["provider_signal"] = round(provider_signal, 4)
         result["quality"] = _provider_quality(provider, provider_score)
-    result["rerank_score"] = round(
-        3.0
-        * (
-            WEIGHT_RELEVANCE * result["relevance"]
-            + WEIGHT_AUTHORITY * (authority / 4.0)
-            + WEIGHT_FRESHNESS * result["freshness"]
-            + WEIGHT_CONSENSUS * consensus
-        ),
-        3,
+    base = (
+        WEIGHT_RELEVANCE * relevance
+        + WEIGHT_AUTHORITY * (authority / 4.0)
+        + WEIGHT_FRESHNESS * result["freshness"]
+        + WEIGHT_CONSENSUS * consensus
     )
-    if not result.get("summary"):
-        result["summary"] = summarize(result)
+    rerank_score = round(3.0 * base * quality_factor, 3)
+    result["rerank_score"] = rerank_score
+    result["rank_breakdown"] = {
+        "weights": {
+            "relevance": WEIGHT_RELEVANCE,
+            "authority": WEIGHT_AUTHORITY,
+            "freshness": WEIGHT_FRESHNESS,
+            "consensus": WEIGHT_CONSENSUS,
+        },
+        "components": {
+            "relevance": relevance,
+            "authority": authority,
+            "authority_normalized": round(authority / 4.0, 4),
+            "freshness": result["freshness"],
+            "consensus": consensus,
+            "content_quality": quality_score,
+            "quality_factor": quality_factor,
+        },
+        "weighted_base": round(base, 4),
+        "rerank_score": rerank_score,
+        "relevance": relevance_info,
+        "consensus": consensus_info,
+        "content_quality": quality_info,
+    }
+    result["rank_reason"] = _build_rank_reason(
+        relevance_info, quality_info, authority, result["freshness"], consensus_info, quality_factor, rerank_score
+    )
     if not result.get("site_name"):
         result["site_name"] = domain_of(str(result.get("url") or ""))
     return result
+
+
+def _build_rank_reason(
+    relevance_info: dict,
+    quality_info: dict,
+    authority: int,
+    freshness: float,
+    consensus_info: dict,
+    quality_factor: float,
+    rerank_score: float,
+) -> str:
+    """生成稳定的可读理由串；数值口径与 rank_breakdown 一致。"""
+    relevance = float(relevance_info.get("score") or 0.0)
+    title_coverage = float(relevance_info.get("title_coverage") or 0.0)
+    synonyms = len(relevance_info.get("synonym_terms") or []) + len(relevance_info.get("fuzzy_terms") or [])
+    proximity = relevance_info.get("proximity")
+    proximity_text = (
+        f"{float(proximity):.2f}"
+        if isinstance(proximity, (int, float)) and not isinstance(proximity, bool)
+        else "无"
+    )
+    relevance_text = f"相关性 {relevance:.2f}(标题覆盖 {title_coverage:.2f}, 邻近度 {proximity_text}"
+    if synonyms:
+        relevance_text += f", 同义/近似 {synonyms}"
+    relevance_text += ")"
+
+    quality = float(quality_info.get("score") or 0.0)
+    flags = [str(flag) for flag in (quality_info.get("flags") or [])]
+    reasons = [str(reason) for reason in (quality_info.get("reasons") or [])]
+    quality_text = f"内容质量 {quality:.2f}"
+    if flags:
+        quality_text += f"[{','.join(flags[:4])}]"
+    if reasons:
+        quality_text += f":{reasons[0]}"
+
+    consensus = float(consensus_info.get("score") or 0.0)
+    consensus_text = (
+        f"共识 {consensus:.2f}(去重来源 {int(float(consensus_info.get('provider_count') or 0))},"
+        f"引擎 {int(float(consensus_info.get('engine_count') or 0))})"
+    )
+    return "; ".join(
+        (
+            relevance_text,
+            quality_text,
+            f"权威 {authority}/4",
+            f"时效 {float(freshness):.2f}",
+            consensus_text,
+            f"质量系数 {quality_factor:.2f}",
+            f"总分 {rerank_score:.2f}",
+        )
+    )
 
 
 def _fingerprint(result: dict) -> str:
@@ -257,6 +377,8 @@ def _merge_duplicate(target: dict, extra: dict) -> None:
         extra_providers = [extra_providers]
     providers = set(target_providers or [])
     providers.update(extra_providers or [])
+    if target.get("provider"):
+        providers.add(str(target["provider"]))
     if extra.get("provider"):
         providers.add(str(extra["provider"]))
     if providers:

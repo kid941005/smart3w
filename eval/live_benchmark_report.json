@@ -1,0 +1,1793 @@
+{
+  "benchmark": "smart3w-live-benchmark",
+  "schema_version": 1,
+  "smart3w_version": "2.24.0",
+  "generated_at": "2026-12-24T03:27:35+00:00",
+  "mode": "live",
+  "offline": false,
+  "network_used": true,
+  "allow_live": true,
+  "manifest": {
+    "name": "smart3w-live-benchmark-v1",
+    "description": "Small reproducible public-web benchmark for Smart3W search, anonymous fusion and fetch. No credentials, headers, cookies or page bodies are stored in reports.",
+    "schema_version": 1
+  },
+  "disclaimer": "本报告来自显式启用的真实公网小样本实测，结果会随网站、地区、时间、匿名额度与网络环境变化；不构成对任意查询/网站的质量保证。所有指标均为该次样本的观测值，不含任何 API key、Cookie 或请求头。",
+  "limitations": [
+    "小样本：4 条公开查询、8 个抓取样本；qrels 由公开官方/参考 URL 人工指定，未做大规模池化标注，nDCG 只反映本集合。",
+    "匿名免费档受限流、冷却、地区和供应商策略影响；直接费用为 0 不代表无限额度，失败调用也可能消耗免费额度。",
+    "抓取 smart 模式是基准内的安全复现（get + 页面质量门控 + 显式非 stealthy fetch）；未验证生产 smart 的 stealthy 反爬路径。",
+    "显式浏览器 fetch 依赖本机 Chrome、Playwright 与可用代理；浏览器启动/导航失败记为该环境下的真实失败。",
+    "样本不登录、不携带 cookie、不做滚动/点击交互；页面内容和结构可能随时间变化。"
+  ],
+  "privacy": "隐私：报告不包含页面正文、Cookie、请求头或 token；仅含公开 URL、内容 SHA256、UTF-8 字节数、指标、方法、延迟与脱敏错误摘要。fixture 仅保存公开页面脱敏截断摘录。",
+  "suites_run": [
+    "search",
+    "fetch"
+  ],
+  "search": {
+    "enabled": true,
+    "k": 10,
+    "language": "en",
+    "providers": [
+      "tavily",
+      "exa",
+      "firecrawl",
+      "anysearch"
+    ],
+    "fusion_providers": [
+      "exa",
+      "firecrawl",
+      "anysearch"
+    ],
+    "fusion_mode": "balanced",
+    "fusion_budget_seconds": 35.0,
+    "pricing": {
+      "currency": "USD",
+      "tier": "anonymous_free",
+      "per_call": {
+        "tavily": 0.0,
+        "exa": 0.0,
+        "firecrawl": 0.0,
+        "anysearch": 0.0
+      },
+      "note": "Keyless/anonymous public tiers declared here have 0 direct API charge; each attempted call still consumes free quota. This is a configurable estimate, not a bill or remaining-quota claim."
+    },
+    "cost_note": "estimated_api_cost 仅按 manifest 显式 per_call 费率 × 本轮尝试调用次数估算，不是供应商账单；free/anonymous 的 0 表示直接价格，不表示无限额度；null 表示费率未知。",
+    "modes": [
+      "tavily",
+      "exa",
+      "firecrawl",
+      "anysearch",
+      "fusion"
+    ],
+    "summary": {
+      "tavily": {
+        "queries": 4,
+        "qrels_queries": 4,
+        "qrels_coverage": 1.0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": 0.0,
+        "empty_result_queries": 4,
+        "success_rate": 0.0,
+        "expected_domain_hit_rate": 0.0,
+        "latency_ms": {
+          "count": 4,
+          "mean_ms": 539,
+          "p50_ms": 469,
+          "p95_ms": 765,
+          "min_ms": 438,
+          "max_ms": 765
+        },
+        "mean_latency_ms": 539,
+        "p50_latency_ms": 469,
+        "p95_latency_ms": 765,
+        "estimated_api_calls": 4,
+        "calls_by_provider": {
+          "tavily": 4,
+          "exa": 0,
+          "firecrawl": 0,
+          "anysearch": 0
+        },
+        "estimated_api_cost": 0.0,
+        "currency": "USD",
+        "low_confidence_queries": null
+      },
+      "exa": {
+        "queries": 4,
+        "qrels_queries": 4,
+        "qrels_coverage": 1.0,
+        "ndcg_at_k": 0.7232,
+        "mrr": 0.75,
+        "hit_at_k": 0.75,
+        "empty_result_queries": 0,
+        "success_rate": 1.0,
+        "expected_domain_hit_rate": 0.75,
+        "latency_ms": {
+          "count": 4,
+          "mean_ms": 824,
+          "p50_ms": 797,
+          "p95_ms": 859,
+          "min_ms": 796,
+          "max_ms": 859
+        },
+        "mean_latency_ms": 824,
+        "p50_latency_ms": 797,
+        "p95_latency_ms": 859,
+        "estimated_api_calls": 4,
+        "calls_by_provider": {
+          "tavily": 0,
+          "exa": 4,
+          "firecrawl": 0,
+          "anysearch": 0
+        },
+        "estimated_api_cost": 0.0,
+        "currency": "USD",
+        "low_confidence_queries": null
+      },
+      "firecrawl": {
+        "queries": 4,
+        "qrels_queries": 4,
+        "qrels_coverage": 1.0,
+        "ndcg_at_k": 0.1863,
+        "mrr": 0.25,
+        "hit_at_k": 0.25,
+        "empty_result_queries": 0,
+        "success_rate": 1.0,
+        "expected_domain_hit_rate": 0.25,
+        "latency_ms": {
+          "count": 4,
+          "mean_ms": 996,
+          "p50_ms": 875,
+          "p95_ms": 1359,
+          "min_ms": 829,
+          "max_ms": 1359
+        },
+        "mean_latency_ms": 996,
+        "p50_latency_ms": 875,
+        "p95_latency_ms": 1359,
+        "estimated_api_calls": 4,
+        "calls_by_provider": {
+          "tavily": 0,
+          "exa": 0,
+          "firecrawl": 4,
+          "anysearch": 0
+        },
+        "estimated_api_cost": 0.0,
+        "currency": "USD",
+        "low_confidence_queries": null
+      },
+      "anysearch": {
+        "queries": 4,
+        "qrels_queries": 4,
+        "qrels_coverage": 1.0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": 0.0,
+        "empty_result_queries": 4,
+        "success_rate": 0.0,
+        "expected_domain_hit_rate": 0.0,
+        "latency_ms": {
+          "count": 4,
+          "mean_ms": 465,
+          "p50_ms": 406,
+          "p95_ms": 625,
+          "min_ms": 391,
+          "max_ms": 625
+        },
+        "mean_latency_ms": 465,
+        "p50_latency_ms": 406,
+        "p95_latency_ms": 625,
+        "estimated_api_calls": 4,
+        "calls_by_provider": {
+          "tavily": 0,
+          "exa": 0,
+          "firecrawl": 0,
+          "anysearch": 4
+        },
+        "estimated_api_cost": 0.0,
+        "currency": "USD",
+        "low_confidence_queries": null
+      },
+      "fusion": {
+        "queries": 4,
+        "qrels_queries": 4,
+        "qrels_coverage": 1.0,
+        "ndcg_at_k": 0.6919,
+        "mrr": 0.75,
+        "hit_at_k": 0.75,
+        "empty_result_queries": 0,
+        "success_rate": 1.0,
+        "expected_domain_hit_rate": 0.75,
+        "latency_ms": {
+          "count": 4,
+          "mean_ms": 1062,
+          "p50_ms": 859,
+          "p95_ms": 1375,
+          "min_ms": 843,
+          "max_ms": 1375
+        },
+        "mean_latency_ms": 1062,
+        "p50_latency_ms": 859,
+        "p95_latency_ms": 1375,
+        "estimated_api_calls": 12,
+        "calls_by_provider": {
+          "exa": 4,
+          "firecrawl": 4,
+          "anysearch": 4
+        },
+        "estimated_api_cost": 0.0,
+        "currency": "USD",
+        "low_confidence_queries": 2
+      }
+    },
+    "queries": [
+      {
+        "query_id": "python-asyncio-docs",
+        "query": "python asyncio documentation",
+        "mode": "tavily",
+        "k": 10,
+        "has_qrels": true,
+        "success": false,
+        "latency_ms": 765,
+        "result_count": 0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "ProviderError: api.tavily.com 返回 HTTP 429"
+      },
+      {
+        "query_id": "python-asyncio-docs",
+        "query": "python asyncio documentation",
+        "mode": "exa",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 797,
+        "result_count": 10,
+        "ndcg_at_k": 0.9461,
+        "mrr": 1.0,
+        "hit_at_k": true,
+        "first_relevant_rank": 1,
+        "expected_domain_hit": true,
+        "judged_matches": [
+          {
+            "rank": 1,
+            "url": "https://docs.python.org/3/library/asyncio.html",
+            "relevance": 3
+          },
+          {
+            "rank": 3,
+            "url": "https://docs.python.org/3/library/asyncio-task.html",
+            "relevance": 2
+          },
+          {
+            "rank": 5,
+            "url": "https://docs.python.org/3/library/asyncio-eventloop.html",
+            "relevance": 1
+          }
+        ],
+        "error": ""
+      },
+      {
+        "query_id": "python-asyncio-docs",
+        "query": "python asyncio documentation",
+        "mode": "firecrawl",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 1359,
+        "result_count": 10,
+        "ndcg_at_k": 0.7453,
+        "mrr": 1.0,
+        "hit_at_k": true,
+        "first_relevant_rank": 1,
+        "expected_domain_hit": true,
+        "judged_matches": [
+          {
+            "rank": 1,
+            "url": "https://docs.python.org/3/library/asyncio.html",
+            "relevance": 3
+          }
+        ],
+        "error": ""
+      },
+      {
+        "query_id": "python-asyncio-docs",
+        "query": "python asyncio documentation",
+        "mode": "anysearch",
+        "k": 10,
+        "has_qrels": true,
+        "success": false,
+        "latency_ms": 438,
+        "result_count": 0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "ProviderError: api.anysearch.com 返回 HTTP 402"
+      },
+      {
+        "query_id": "python-asyncio-docs",
+        "query": "python asyncio documentation",
+        "mode": "fusion",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 1375,
+        "result_count": 10,
+        "ndcg_at_k": 0.9164,
+        "mrr": 1.0,
+        "hit_at_k": true,
+        "first_relevant_rank": 1,
+        "expected_domain_hit": true,
+        "judged_matches": [
+          {
+            "rank": 1,
+            "url": "https://docs.python.org/3/library/asyncio.html",
+            "relevance": 3
+          },
+          {
+            "rank": 4,
+            "url": "https://docs.python.org/3/library/asyncio-task.html",
+            "relevance": 2
+          },
+          {
+            "rank": 8,
+            "url": "https://docs.python.org/3/library/asyncio-eventloop.html",
+            "relevance": 1
+          }
+        ],
+        "error": "",
+        "fusion": {
+          "mode": "balanced",
+          "budget_seconds": 35.0,
+          "providers_tried": [
+            "exa",
+            "firecrawl",
+            "anysearch"
+          ],
+          "providers_succeeded": [
+            "exa",
+            "firecrawl"
+          ],
+          "providers_timed_out": [],
+          "provider_failures": [
+            {
+              "provider": "anysearch",
+              "error": "api.anysearch.com 返回 HTTP 402"
+            }
+          ],
+          "low_confidence": false
+        }
+      },
+      {
+        "query_id": "mdn-http-caching",
+        "query": "MDN HTTP caching Cache-Control ETag",
+        "mode": "tavily",
+        "k": 10,
+        "has_qrels": true,
+        "success": false,
+        "latency_ms": 484,
+        "result_count": 0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "ProviderError: api.tavily.com 返回 HTTP 429"
+      },
+      {
+        "query_id": "mdn-http-caching",
+        "query": "MDN HTTP caching Cache-Control ETag",
+        "mode": "exa",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 844,
+        "result_count": 10,
+        "ndcg_at_k": 1.0,
+        "mrr": 1.0,
+        "hit_at_k": true,
+        "first_relevant_rank": 1,
+        "expected_domain_hit": true,
+        "judged_matches": [
+          {
+            "rank": 1,
+            "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching",
+            "relevance": 3
+          },
+          {
+            "rank": 2,
+            "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control",
+            "relevance": 2
+          },
+          {
+            "rank": 3,
+            "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/ETag",
+            "relevance": 1
+          }
+        ],
+        "error": ""
+      },
+      {
+        "query_id": "mdn-http-caching",
+        "query": "MDN HTTP caching Cache-Control ETag",
+        "mode": "firecrawl",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 922,
+        "result_count": 10,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": ""
+      },
+      {
+        "query_id": "mdn-http-caching",
+        "query": "MDN HTTP caching Cache-Control ETag",
+        "mode": "anysearch",
+        "k": 10,
+        "has_qrels": true,
+        "success": false,
+        "latency_ms": 625,
+        "result_count": 0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "ProviderError: api.anysearch.com 返回 HTTP 402"
+      },
+      {
+        "query_id": "mdn-http-caching",
+        "query": "MDN HTTP caching Cache-Control ETag",
+        "mode": "fusion",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 1172,
+        "result_count": 10,
+        "ndcg_at_k": 0.9461,
+        "mrr": 1.0,
+        "hit_at_k": true,
+        "first_relevant_rank": 1,
+        "expected_domain_hit": true,
+        "judged_matches": [
+          {
+            "rank": 1,
+            "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching",
+            "relevance": 3
+          },
+          {
+            "rank": 3,
+            "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control",
+            "relevance": 2
+          },
+          {
+            "rank": 5,
+            "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/ETag",
+            "relevance": 1
+          }
+        ],
+        "error": "",
+        "fusion": {
+          "mode": "balanced",
+          "budget_seconds": 35.0,
+          "providers_tried": [
+            "exa",
+            "firecrawl",
+            "anysearch"
+          ],
+          "providers_succeeded": [
+            "exa",
+            "firecrawl"
+          ],
+          "providers_timed_out": [],
+          "provider_failures": [
+            {
+              "provider": "anysearch",
+              "error": "api.anysearch.com 返回 HTTP 402"
+            }
+          ],
+          "low_confidence": true
+        }
+      },
+      {
+        "query_id": "wikipedia-web-scraping",
+        "query": "Wikipedia web scraping data extraction",
+        "mode": "tavily",
+        "k": 10,
+        "has_qrels": true,
+        "success": false,
+        "latency_ms": 469,
+        "result_count": 0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "ProviderError: api.tavily.com 返回 HTTP 429"
+      },
+      {
+        "query_id": "wikipedia-web-scraping",
+        "query": "Wikipedia web scraping data extraction",
+        "mode": "exa",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 796,
+        "result_count": 10,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": ""
+      },
+      {
+        "query_id": "wikipedia-web-scraping",
+        "query": "Wikipedia web scraping data extraction",
+        "mode": "firecrawl",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 829,
+        "result_count": 10,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": ""
+      },
+      {
+        "query_id": "wikipedia-web-scraping",
+        "query": "Wikipedia web scraping data extraction",
+        "mode": "anysearch",
+        "k": 10,
+        "has_qrels": true,
+        "success": false,
+        "latency_ms": 406,
+        "result_count": 0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "ProviderError: api.anysearch.com 返回 HTTP 402"
+      },
+      {
+        "query_id": "wikipedia-web-scraping",
+        "query": "Wikipedia web scraping data extraction",
+        "mode": "fusion",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 859,
+        "result_count": 10,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "",
+        "fusion": {
+          "mode": "balanced",
+          "budget_seconds": 35.0,
+          "providers_tried": [
+            "exa",
+            "firecrawl",
+            "anysearch"
+          ],
+          "providers_succeeded": [
+            "exa",
+            "firecrawl"
+          ],
+          "providers_timed_out": [],
+          "provider_failures": [
+            {
+              "provider": "anysearch",
+              "error": "api.anysearch.com 返回 HTTP 402"
+            }
+          ],
+          "low_confidence": false
+        }
+      },
+      {
+        "query_id": "react-useeffect-docs",
+        "query": "React useEffect documentation",
+        "mode": "tavily",
+        "k": 10,
+        "has_qrels": true,
+        "success": false,
+        "latency_ms": 438,
+        "result_count": 0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "ProviderError: api.tavily.com 返回 HTTP 429"
+      },
+      {
+        "query_id": "react-useeffect-docs",
+        "query": "React useEffect documentation",
+        "mode": "exa",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 859,
+        "result_count": 10,
+        "ndcg_at_k": 0.9468,
+        "mrr": 1.0,
+        "hit_at_k": true,
+        "first_relevant_rank": 1,
+        "expected_domain_hit": true,
+        "judged_matches": [
+          {
+            "rank": 1,
+            "url": "https://react.dev/reference/react/useEffect",
+            "relevance": 3
+          },
+          {
+            "rank": 2,
+            "url": "https://react.dev/learn/synchronizing-with-effects",
+            "relevance": 2
+          }
+        ],
+        "error": ""
+      },
+      {
+        "query_id": "react-useeffect-docs",
+        "query": "React useEffect documentation",
+        "mode": "firecrawl",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 875,
+        "result_count": 10,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": ""
+      },
+      {
+        "query_id": "react-useeffect-docs",
+        "query": "React useEffect documentation",
+        "mode": "anysearch",
+        "k": 10,
+        "has_qrels": true,
+        "success": false,
+        "latency_ms": 391,
+        "result_count": 0,
+        "ndcg_at_k": 0.0,
+        "mrr": 0.0,
+        "hit_at_k": false,
+        "first_relevant_rank": 0,
+        "expected_domain_hit": false,
+        "judged_matches": [],
+        "error": "ProviderError: api.anysearch.com 返回 HTTP 402"
+      },
+      {
+        "query_id": "react-useeffect-docs",
+        "query": "React useEffect documentation",
+        "mode": "fusion",
+        "k": 10,
+        "has_qrels": true,
+        "success": true,
+        "latency_ms": 843,
+        "result_count": 10,
+        "ndcg_at_k": 0.9049,
+        "mrr": 1.0,
+        "hit_at_k": true,
+        "first_relevant_rank": 1,
+        "expected_domain_hit": true,
+        "judged_matches": [
+          {
+            "rank": 1,
+            "url": "https://react.dev/reference/react/useEffect",
+            "relevance": 3
+          },
+          {
+            "rank": 3,
+            "url": "https://react.dev/learn/synchronizing-with-effects",
+            "relevance": 2
+          }
+        ],
+        "error": "",
+        "fusion": {
+          "mode": "balanced",
+          "budget_seconds": 35.0,
+          "providers_tried": [
+            "exa",
+            "firecrawl",
+            "anysearch"
+          ],
+          "providers_succeeded": [
+            "exa",
+            "firecrawl"
+          ],
+          "providers_timed_out": [],
+          "provider_failures": [
+            {
+              "provider": "anysearch",
+              "error": "api.anysearch.com 返回 HTTP 402"
+            }
+          ],
+          "low_confidence": true
+        }
+      }
+    ]
+  },
+  "fetch": {
+    "enabled": true,
+    "timeout_seconds": 15.0,
+    "retries": 1,
+    "thresholds": {
+      "recall": 0.8,
+      "accuracy": 0.8,
+      "structure": 0.8
+    },
+    "smart_policy": "get（HTTP-only）→ page_quality 门控 → 仅在失败或疑似 JS 外壳/挑战页时调用显式非 stealthy fetch；若浏览器失败则回退并保留 HTTP 结果；不调用 stealthy，不解验证码、不绕过反爬。",
+    "mode_notes": {
+      "get": "HTTP-only：smart3w Python HTTP，失败回退 curl。",
+      "smart": "基准安全智能路由：get 原始 HTML + page_quality 门控 + 显式 fetch（非 stealthy）。",
+      "fetch": "显式 scrapling HTTP 浏览器渲染（--real-chrome），不含 stealthy。"
+    },
+    "summary": {
+      "by_mode": {
+        "get": {
+          "attempted": 7,
+          "successes": 5,
+          "success_rate": 0.7143,
+          "mean_recall": 0.8214,
+          "mean_accuracy": 0.9524,
+          "mean_structure_fidelity": 1.0,
+          "latency_ms": {
+            "count": 7,
+            "mean_ms": 2545,
+            "p50_ms": 2593,
+            "p95_ms": 3156,
+            "min_ms": 1813,
+            "max_ms": 3156
+          },
+          "mean_latency_ms": 2545,
+          "p95_latency_ms": 3156,
+          "browser_attempted": 0,
+          "browser_failures": 0,
+          "fallbacks": 0
+        },
+        "smart": {
+          "attempted": 7,
+          "successes": 7,
+          "success_rate": 1.0,
+          "mean_recall": 1.0,
+          "mean_accuracy": 1.0,
+          "mean_structure_fidelity": 1.0,
+          "latency_ms": {
+            "count": 7,
+            "mean_ms": 4937,
+            "p50_ms": 2000,
+            "p95_ms": 18219,
+            "min_ms": 1406,
+            "max_ms": 18219
+          },
+          "mean_latency_ms": 4937,
+          "p95_latency_ms": 18219,
+          "browser_attempted": 2,
+          "browser_failures": 0,
+          "fallbacks": 0
+        },
+        "fetch": {
+          "attempted": 2,
+          "successes": 2,
+          "success_rate": 1.0,
+          "mean_recall": 1.0,
+          "mean_accuracy": 1.0,
+          "mean_structure_fidelity": 1.0,
+          "latency_ms": {
+            "count": 2,
+            "mean_ms": 6664,
+            "p50_ms": 4516,
+            "p95_ms": 8812,
+            "min_ms": 4516,
+            "max_ms": 8812
+          },
+          "mean_latency_ms": 6664,
+          "p95_latency_ms": 8812,
+          "browser_attempted": 2,
+          "browser_failures": 0,
+          "fallbacks": 0
+        }
+      },
+      "static_by_mode": {
+        "get": {
+          "attempted": 4,
+          "successes": 4,
+          "success_rate": 1.0,
+          "mean_recall": 1.0,
+          "mean_accuracy": 1.0,
+          "mean_structure_fidelity": 1.0,
+          "latency_ms": {
+            "count": 4,
+            "mean_ms": 2203,
+            "p50_ms": 1938,
+            "p95_ms": 2593,
+            "min_ms": 1813,
+            "max_ms": 2593
+          },
+          "mean_latency_ms": 2203,
+          "p95_latency_ms": 2593,
+          "browser_attempted": 0,
+          "browser_failures": 0,
+          "fallbacks": 0
+        },
+        "smart": {
+          "attempted": 4,
+          "successes": 4,
+          "success_rate": 1.0,
+          "mean_recall": 1.0,
+          "mean_accuracy": 1.0,
+          "mean_structure_fidelity": 1.0,
+          "latency_ms": {
+            "count": 4,
+            "mean_ms": 1758,
+            "p50_ms": 1672,
+            "p95_ms": 2000,
+            "min_ms": 1406,
+            "max_ms": 2000
+          },
+          "mean_latency_ms": 1758,
+          "p95_latency_ms": 2000,
+          "browser_attempted": 0,
+          "browser_failures": 0,
+          "fallbacks": 0
+        },
+        "fetch": {
+          "attempted": 0,
+          "successes": 0,
+          "success_rate": null,
+          "mean_recall": null,
+          "mean_accuracy": null,
+          "mean_structure_fidelity": null,
+          "latency_ms": {
+            "count": 0,
+            "mean_ms": null,
+            "p50_ms": null,
+            "p95_ms": null,
+            "min_ms": null,
+            "max_ms": null
+          },
+          "mean_latency_ms": null,
+          "p95_latency_ms": null,
+          "browser_attempted": 0,
+          "browser_failures": 0,
+          "fallbacks": 0
+        }
+      },
+      "js_by_mode": {
+        "get": {
+          "attempted": 3,
+          "successes": 1,
+          "success_rate": 0.3333,
+          "mean_recall": 0.5833,
+          "mean_accuracy": 0.8889,
+          "mean_structure_fidelity": 1.0,
+          "latency_ms": {
+            "count": 3,
+            "mean_ms": 3000,
+            "p50_ms": 2937,
+            "p95_ms": 3156,
+            "min_ms": 2907,
+            "max_ms": 3156
+          },
+          "mean_latency_ms": 3000,
+          "p95_latency_ms": 3156,
+          "browser_attempted": 0,
+          "browser_failures": 0,
+          "fallbacks": 0
+        },
+        "smart": {
+          "attempted": 3,
+          "successes": 3,
+          "success_rate": 1.0,
+          "mean_recall": 1.0,
+          "mean_accuracy": 1.0,
+          "mean_structure_fidelity": 1.0,
+          "latency_ms": {
+            "count": 3,
+            "mean_ms": 9177,
+            "p50_ms": 7171,
+            "p95_ms": 18219,
+            "min_ms": 2141,
+            "max_ms": 18219
+          },
+          "mean_latency_ms": 9177,
+          "p95_latency_ms": 18219,
+          "browser_attempted": 2,
+          "browser_failures": 0,
+          "fallbacks": 0
+        },
+        "fetch": {
+          "attempted": 2,
+          "successes": 2,
+          "success_rate": 1.0,
+          "mean_recall": 1.0,
+          "mean_accuracy": 1.0,
+          "mean_structure_fidelity": 1.0,
+          "latency_ms": {
+            "count": 2,
+            "mean_ms": 6664,
+            "p50_ms": 4516,
+            "p95_ms": 8812,
+            "min_ms": 4516,
+            "max_ms": 8812
+          },
+          "mean_latency_ms": 6664,
+          "p95_latency_ms": 8812,
+          "browser_attempted": 2,
+          "browser_failures": 0,
+          "fallbacks": 0
+        }
+      },
+      "failure_controls": {
+        "attempted": 1,
+        "successes": 1,
+        "success_rate": 1.0,
+        "mean_recall": null,
+        "mean_accuracy": 0.0,
+        "mean_structure_fidelity": null,
+        "latency_ms": {
+          "count": 1,
+          "mean_ms": 3625,
+          "p50_ms": 3625,
+          "p95_ms": 3625,
+          "min_ms": 3625,
+          "max_ms": 3625
+        },
+        "mean_latency_ms": 3625,
+        "p95_latency_ms": 3625,
+        "browser_attempted": 0,
+        "browser_failures": 0,
+        "fallbacks": 0
+      }
+    },
+    "samples": [
+      {
+        "id": "example-static",
+        "url": "https://example.com/",
+        "kind": "static",
+        "expect_success": true,
+        "public_fixture": true,
+        "note": "",
+        "results": [
+          {
+            "mode": "get",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 1938,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "page title",
+              "purpose statement"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 0,
+              "headings": 1
+            },
+            "structure_passed": [
+              "headings"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://example.com/",
+            "content_bytes": 175,
+            "content_sha256": "15a6827e3e48646c015761e52ce0ee721df74be12cbb30b78eafa1511e49562f",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          },
+          {
+            "mode": "smart",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 1406,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "page title",
+              "purpose statement"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 0,
+              "headings": 1
+            },
+            "structure_passed": [
+              "headings"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://example.com/",
+            "content_bytes": 175,
+            "content_sha256": "15a6827e3e48646c015761e52ce0ee721df74be12cbb30b78eafa1511e49562f",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "ok",
+            "quality_reasons": [],
+            "fallback_used": false
+          }
+        ]
+      },
+      {
+        "id": "python-json-docs",
+        "url": "https://docs.python.org/3/library/json.html",
+        "kind": "static",
+        "expect_success": true,
+        "public_fixture": true,
+        "note": "",
+        "results": [
+          {
+            "mode": "get",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 1813,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "main API names",
+              "encoder class",
+              "decoder class",
+              "sensitive default hook"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 15,
+              "table_rows": 26,
+              "links": 156,
+              "headings": 13
+            },
+            "structure_passed": [
+              "headings",
+              "links",
+              "code_fences",
+              "table_rows"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://docs.python.org/3/library/json.html",
+            "content_bytes": 32316,
+            "content_sha256": "89c78d164b83d7b14f2aec6a5f7f4b620d17ccaf0bce865d40fdd2416af1c0a5",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          },
+          {
+            "mode": "smart",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 1953,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "main API names",
+              "encoder class",
+              "decoder class",
+              "sensitive default hook"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 15,
+              "table_rows": 26,
+              "links": 156,
+              "headings": 13
+            },
+            "structure_passed": [
+              "headings",
+              "links",
+              "code_fences",
+              "table_rows"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://docs.python.org/3/library/json.html",
+            "content_bytes": 32316,
+            "content_sha256": "89c78d164b83d7b14f2aec6a5f7f4b620d17ccaf0bce865d40fdd2416af1c0a5",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "ok",
+            "quality_reasons": [],
+            "fallback_used": false
+          }
+        ]
+      },
+      {
+        "id": "wikipedia-web-scraping",
+        "url": "https://en.wikipedia.org/wiki/Web_scraping",
+        "kind": "static",
+        "expect_success": true,
+        "public_fixture": false,
+        "note": "",
+        "results": [
+          {
+            "mode": "get",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 2469,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "topic",
+              "synonym",
+              "markup",
+              "automation"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 8,
+              "links": 406,
+              "headings": 20
+            },
+            "structure_passed": [
+              "headings",
+              "links",
+              "table_rows"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://en.wikipedia.org/wiki/Web_scraping",
+            "content_bytes": 106393,
+            "content_sha256": "a7c4185bc30f196ba76800595bb3712a50c96f9a1f9c91111a0985c1fd1103ab",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          },
+          {
+            "mode": "smart",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 1672,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "topic",
+              "synonym",
+              "markup",
+              "automation"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 8,
+              "links": 406,
+              "headings": 20
+            },
+            "structure_passed": [
+              "headings",
+              "links",
+              "table_rows"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://en.wikipedia.org/wiki/Web_scraping",
+            "content_bytes": 106393,
+            "content_sha256": "ac111a3bce92acb0d6f5d16a031d18b2d63978024be3e2a91921896f1c156c8a",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "ok",
+            "quality_reasons": [],
+            "fallback_used": false
+          }
+        ]
+      },
+      {
+        "id": "mdn-http-caching",
+        "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching",
+        "kind": "static",
+        "expect_success": true,
+        "public_fixture": false,
+        "note": "",
+        "results": [
+          {
+            "mode": "get",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 2593,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "caching guide",
+              "Cache-Control directive",
+              "validator",
+              "secondary key"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 39,
+              "table_rows": 10,
+              "links": 76,
+              "headings": 35
+            },
+            "structure_passed": [
+              "headings",
+              "links",
+              "code_fences",
+              "table_rows"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching",
+            "content_bytes": 38737,
+            "content_sha256": "445e1be55ce46dc4df07905bcb890e1fdb6660b37042945af515ecd01ed49139",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          },
+          {
+            "mode": "smart",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 2000,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "caching guide",
+              "Cache-Control directive",
+              "validator",
+              "secondary key"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 39,
+              "table_rows": 10,
+              "links": 76,
+              "headings": 35
+            },
+            "structure_passed": [
+              "headings",
+              "links",
+              "code_fences",
+              "table_rows"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching",
+            "content_bytes": 38737,
+            "content_sha256": "445e1be55ce46dc4df07905bcb890e1fdb6660b37042945af515ecd01ed49139",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "ok",
+            "quality_reasons": [],
+            "fallback_used": false
+          }
+        ]
+      },
+      {
+        "id": "quotes-js-data",
+        "url": "https://quotes.toscrape.com/js/",
+        "kind": "js",
+        "expect_success": true,
+        "public_fixture": false,
+        "note": "Quotes are embedded as inline JavaScript data; HTTP-only may recover text without executing JS. This is a content-recovery sample, not proof of DOM rendering.",
+        "results": [
+          {
+            "mode": "get",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 3156,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "first author",
+              "first quote",
+              "second author",
+              "third author"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 3,
+              "headings": 2
+            },
+            "structure_passed": [
+              "headings",
+              "links"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://quotes.toscrape.com/js/",
+            "content_bytes": 3362,
+            "content_sha256": "831cd34eb0e7ed53aa667c3d19c83038e93c3cbaa38a14b518a8dc3930ad7d6b",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          },
+          {
+            "mode": "smart",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 2141,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "first author",
+              "first quote",
+              "second author",
+              "third author"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 3,
+              "headings": 2
+            },
+            "structure_passed": [
+              "headings",
+              "links"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://quotes.toscrape.com/js/",
+            "content_bytes": 3362,
+            "content_sha256": "831cd34eb0e7ed53aa667c3d19c83038e93c3cbaa38a14b518a8dc3930ad7d6b",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "ok",
+            "quality_reasons": [],
+            "fallback_used": false
+          }
+        ]
+      },
+      {
+        "id": "quotes-scroll-js-shell",
+        "url": "https://quotes.toscrape.com/scroll",
+        "kind": "js",
+        "expect_success": true,
+        "public_fixture": false,
+        "note": "Quotes are loaded by XHR after page load; raw HTML exposes script code and a loading placeholder.",
+        "results": [
+          {
+            "mode": "get",
+            "success": false,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 2937,
+            "recall": 0.0,
+            "accuracy": 0.6667,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [],
+            "missing_term_groups": [
+              "first author",
+              "first quote",
+              "second author",
+              "third author"
+            ],
+            "forbidden_terms_found": [
+              "Loading..."
+            ],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 4,
+              "headings": 3
+            },
+            "structure_passed": [
+              "headings",
+              "links"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [
+              "recall_below_threshold",
+              "accuracy_below_threshold"
+            ],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://quotes.toscrape.com/scroll",
+            "content_bytes": 188,
+            "content_sha256": "b0a750afcc54b6571e81b0bd5823be78a9822337a965da75fa4bdbf1b3463c78",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          },
+          {
+            "mode": "smart",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 18219,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "first author",
+              "first quote",
+              "second author",
+              "third author"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 4,
+              "headings": 2
+            },
+            "structure_passed": [
+              "headings",
+              "links"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "scrapling-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://quotes.toscrape.com/scroll",
+            "content_bytes": 1652,
+            "content_sha256": "cf2f84f2951db283950e66e61960faf061a3093f20247cc6ea56d1c01eec451e",
+            "error": "",
+            "browser_attempted": true,
+            "browser_error": "",
+            "quality_verdict": "suspect",
+            "quality_reasons": [
+              "loading_placeholder_with_scripts"
+            ],
+            "fallback_used": false
+          },
+          {
+            "mode": "fetch",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 8812,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "first author",
+              "first quote",
+              "second author",
+              "third author"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 4,
+              "headings": 2
+            },
+            "structure_passed": [
+              "headings",
+              "links"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "scrapling-http",
+            "http_status": null,
+            "content_type": "",
+            "final_url": "https://quotes.toscrape.com/scroll",
+            "content_bytes": 1652,
+            "content_sha256": "cf2f84f2951db283950e66e61960faf061a3093f20247cc6ea56d1c01eec451e",
+            "error": "",
+            "browser_attempted": true,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          }
+        ]
+      },
+      {
+        "id": "todomvc-react-spa",
+        "url": "https://todomvc.com/examples/react/dist/",
+        "kind": "js",
+        "expect_success": true,
+        "public_fixture": false,
+        "note": "Client-side React TodoMVC. With no todos, filter labels are visually hidden; evaluated terms target the rendered, visible shell (todos heading, edit hint, attribution, footer) and reject the hidden desktop-only main controls.",
+        "results": [
+          {
+            "mode": "get",
+            "success": false,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 2907,
+            "recall": 0.75,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "edit hint",
+              "attribution",
+              "footer context"
+            ],
+            "missing_term_groups": [
+              "rendered main heading"
+            ],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 1,
+              "headings": 1
+            },
+            "structure_passed": [
+              "headings",
+              "links"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [
+              "recall_below_threshold"
+            ],
+            "method": "python-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://todomvc.com/examples/react/dist/",
+            "content_bytes": 114,
+            "content_sha256": "149ce67bcfe8a76893e19444146cda46c3b762766637a044612a3870a4d158c0",
+            "error": "",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          },
+          {
+            "mode": "smart",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 7171,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "rendered main heading",
+              "edit hint",
+              "attribution",
+              "footer context"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 1,
+              "headings": 2
+            },
+            "structure_passed": [
+              "headings",
+              "links"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "scrapling-http",
+            "http_status": 200,
+            "content_type": "text/html",
+            "final_url": "https://todomvc.com/examples/react/dist/",
+            "content_bytes": 123,
+            "content_sha256": "584301808a9da752fba039223c3296c537d9514d01a21bd9a7882314eec3419c",
+            "error": "",
+            "browser_attempted": true,
+            "browser_error": "",
+            "quality_verdict": "suspect",
+            "quality_reasons": [
+              "spa_mount_empty_with_scripts"
+            ],
+            "fallback_used": false
+          },
+          {
+            "mode": "fetch",
+            "success": true,
+            "expect_success": true,
+            "content_recovered": true,
+            "latency_ms": 4516,
+            "recall": 1.0,
+            "accuracy": 1.0,
+            "structure_fidelity": 1.0,
+            "matched_term_groups": [
+              "rendered main heading",
+              "edit hint",
+              "attribution",
+              "footer context"
+            ],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {
+              "code_fences": 0,
+              "table_rows": 0,
+              "links": 1,
+              "headings": 2
+            },
+            "structure_passed": [
+              "headings",
+              "links"
+            ],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": "scrapling-http",
+            "http_status": null,
+            "content_type": "",
+            "final_url": "https://todomvc.com/examples/react/dist/",
+            "content_bytes": 123,
+            "content_sha256": "584301808a9da752fba039223c3296c537d9514d01a21bd9a7882314eec3419c",
+            "error": "",
+            "browser_attempted": true,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false
+          }
+        ]
+      },
+      {
+        "id": "http-403-failure-control",
+        "url": "https://httpbin.org/status/403",
+        "kind": "failure_control",
+        "expect_success": false,
+        "public_fixture": false,
+        "note": "Controlled failure sample: pipeline must report failure rather than fabricate content.",
+        "results": [
+          {
+            "mode": "get",
+            "success": true,
+            "expect_success": false,
+            "content_recovered": false,
+            "latency_ms": 3625,
+            "recall": null,
+            "accuracy": 0.0,
+            "structure_fidelity": null,
+            "matched_term_groups": [],
+            "missing_term_groups": [],
+            "forbidden_terms_found": [],
+            "structure_counts": {},
+            "structure_passed": [],
+            "structure_failed": [],
+            "failure_reasons": [],
+            "method": null,
+            "http_status": 403,
+            "content_type": "text/html",
+            "final_url": "https://httpbin.org/status/403",
+            "content_bytes": 0,
+            "content_sha256": null,
+            "error": "[11:28:57] 开始抓取[get]: https://httpbin.org/status/403 ℹ️ 策略1: Python HTTP 抓取... HTTP 抓取失败: Client error '403 Forbidden' for url 'https://httpbin.org/status/403' For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403 ℹ️ 策略1b: curl 引擎抓取... 抓取失败: cu…",
+            "browser_attempted": false,
+            "browser_error": "",
+            "quality_verdict": "",
+            "quality_reasons": [],
+            "fallback_used": false,
+            "expected_status": 403
+          }
+        ]
+      }
+    ],
+    "fixtures_recorded": []
+  },
+  "observations": [
+    "搜索单源/融合：tavily: 成功率 0.0, nDCG@10 0.0, Hit@10 0.0, 平均 539ms, 调用 4 次；exa: 成功率 1.0, nDCG@10 0.7232, Hit@10 0.75, 平均 824ms, 调用 4 次；firecrawl: 成功率 1.0, nDCG@10 0.1863, Hit@10 0.25, 平均 996ms, 调用 4 次；anysearch: 成功率 0.0, nDCG@10 0.0, Hit@10 0.0, 平均 465ms, 调用 4 次；fusion: 成功率 1.0, nDCG@10 0.6919, Hit@10 0.75, 平均 1062ms, 调用 12 次。",
+    "融合（['exa', 'firecrawl', 'anysearch'], balanced）nDCG 0.6919 vs 最佳单源 0.7232；成功率 1.0 vs 最佳单源 1.0；低置信查询 2 条。",
+    "JS 样本成功率：get: 1/3 (成功率 0.3333, 平均 3000ms)；smart: 3/3 (成功率 1.0, 平均 9177ms)；fetch: 2/2 (成功率 1.0, 平均 6664ms)。",
+    "智能路由在 JS 样本上触发浏览器渲染升级 2 次，成功数 3 vs HTTP-only 1（+2），质量门控升级路径已在本轮真实页面生效。",
+    "全部期望成功的抓取样本：get: 5/7, Recall 0.8214, Accuracy 0.9524, Structure 1.0, 平均 2545ms, P95 3156ms；smart: 7/7, Recall 1.0, Accuracy 1.0, Structure 1.0, 平均 4937ms, P95 18219ms；fetch: 2/2, Recall 1.0, Accuracy 1.0, Structure 1.0, 平均 6664ms, P95 8812ms。",
+    "失败控制样本（403）：1/1 按预期被识别为失败并返回空内容。"
+  ],
+  "recommendations": [
+    "暂不建议仅凭本小样本把多源融合改为默认：保持按需/可配置启用，先扩大查询集、重复采样并评估延迟与匿名额度稳定性。",
+    "保持 HTTP-only 优先、仅对疑似外壳按质量门控升级浏览器；智能升级的延迟高于纯 HTTP，应继续用真实页面衡量收益，不全局启用浏览器。",
+    "抓取默认继续保持 HTTP-only 优先、按需浏览器升级；不要全局启用浏览器（延迟与运行环境成本高）。",
+    "本轮显式浏览器导航/执行未见失败（尝试 4 次），剩余失败或低分应优先从正文抽取洁净度、禁词残留与指标阈值定位，而不是退回反爬绕过；不建议把 stealthy、解验证码或绕过反爬作为默认或 Benchmark 路径。"
+  ]
+}

@@ -43,6 +43,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 __all__ = [
     "DocumentError",
@@ -280,6 +281,7 @@ def _table_to_markdown(table: Any, *, kind: str = "表格") -> str:
 
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _W = "{" + _W_NS + "}"
+_DOCX_MAX_TABLE_NESTING = 8
 _R_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 _MONOSPACE_FONTS = {
@@ -310,7 +312,7 @@ def _xml_plain_text(element: Any) -> str:
     pieces: list[str] = []
     for node in element.iter():
         tag = _local_tag(node.tag)
-        if tag == "t":
+        if tag in {"t", "delText"}:
             pieces.append(node.text or "")
         elif tag == "tab":
             pieces.append("\t")
@@ -333,22 +335,88 @@ def _font_is_monospace(name: str) -> bool:
     return lowered in _MONOSPACE_FONTS or "mono" in lowered or "courier" in lowered or "consolas" in lowered
 
 
+_DOCX_DEFAULT_NOTE_PARTS = {
+    "comments": "word/comments.xml",
+    "footnotes": "word/footnotes.xml",
+    "endnotes": "word/endnotes.xml",
+}
+
+
+def _normalize_docx_target(base_part: str, target: str) -> str | None:
+    """把 OOXML 关系 Target 规范化为包内 POSIX 路径；越出包根或外部目标返回 None。"""
+    raw = unquote((target or "").strip()).replace("\\", "/")
+    raw = raw.split("#", 1)[0].split("?", 1)[0]
+    if not raw or raw.startswith("//"):
+        return None
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw):
+        return None
+    base_dir = base_part.rsplit("/", 1)[0] if "/" in base_part else ""
+    parts = [segment for segment in base_dir.split("/") if segment]
+    for segment in raw.split("/"):
+        if segment in {"", "."}:
+            continue
+        if segment == "..":
+            if not parts:
+                return None
+            parts.pop()
+            continue
+        if ":" in segment or "\x00" in segment:
+            return None
+        parts.append(segment)
+    return "/".join(parts) if parts else None
+
+
+def _docx_annotation_members(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
+    """按 word/_rels/document.xml.rels 定位批注/脚注/尾注部件，标准名仅作回退。"""
+    by_casefold = {name.casefold(): name for name in names}
+    resolved: dict[str, str] = {}
+    rels_member = by_casefold.get("word/_rels/document.xml.rels".casefold())
+    if rels_member is not None:
+        try:
+            rels_root = ET.fromstring(archive.read(rels_member))
+        except (ET.ParseError, KeyError, OSError):
+            rels_root = None
+        if rels_root is not None:
+            for rel in rels_root.iter():
+                if _local_tag(rel.tag) != "Relationship":
+                    continue
+                if (rel.get("TargetMode") or "").strip().lower() == "external":
+                    continue
+                rel_type = (rel.get("Type") or "").strip().rstrip("/")
+                kind = rel_type.rsplit("/", 1)[-1].lower()
+                if kind not in _DOCX_DEFAULT_NOTE_PARTS or kind in resolved:
+                    continue
+                normalized = _normalize_docx_target("word/document.xml", rel.get("Target") or "")
+                if normalized is None:
+                    continue
+                member = by_casefold.get(normalized.casefold())
+                if member is not None:
+                    resolved[kind] = member
+    for kind, default_member in _DOCX_DEFAULT_NOTE_PARTS.items():
+        if kind not in resolved:
+            member = by_casefold.get(default_member.casefold())
+            if member is not None:
+                resolved[kind] = member
+    return resolved
+
+
 def _load_docx_annotations(path: Path) -> dict[str, dict[str, Any]]:
     """从 DOCX ZIP 读取批注/脚注/尾注 XML；缺失或损坏时静默返回空表。"""
     annotations: dict[str, dict[str, Any]] = {"comments": {}, "footnotes": {}, "endnotes": {}}
     try:
         with zipfile.ZipFile(path) as archive:
-            names = set(archive.namelist())
+            members = _docx_annotation_members(archive, set(archive.namelist()))
 
-            def read_xml(member: str) -> Any | None:
-                if member not in names:
+            def read_xml(kind: str) -> Any | None:
+                member = members.get(kind)
+                if member is None:
                     return None
                 try:
                     return ET.fromstring(archive.read(member))
                 except (ET.ParseError, KeyError, OSError):
                     return None
 
-            comments_root = read_xml("word/comments.xml")
+            comments_root = read_xml("comments")
             if comments_root is not None:
                 for item in comments_root.findall(_W + "comment"):
                     cid = item.get(_W + "id")
@@ -362,11 +430,11 @@ def _load_docx_annotations(path: Path) -> dict[str, dict[str, Any]]:
                     author = (item.get(_W + "author") or "").strip()
                     annotations["comments"][cid] = (author, text)
 
-            for member, item_tag, key in (
-                ("word/footnotes.xml", "footnote", "footnotes"),
-                ("word/endnotes.xml", "endnote", "endnotes"),
+            for kind, item_tag, key in (
+                ("footnotes", "footnote", "footnotes"),
+                ("endnotes", "endnote", "endnotes"),
             ):
-                root = read_xml(member)
+                root = read_xml(kind)
                 if root is None:
                     continue
                 for item in root.findall(_W + item_tag):
@@ -565,27 +633,46 @@ class _DocxExtractor:
             "endnotes": len(self.endnotes),
             "merged_cells": 0,
             "sections": 0,
+            "nested_tables": 0,
+            "revisions": 0,
+            "deleted_chars": 0,
         }
         self.ordered_counts: dict[str, dict[int, int]] = {}
 
-    def _inline(self, element: Any, part: Any) -> str:
+    def _inline(self, element: Any, part: Any, *, deleted: bool = False) -> str:
         pieces: list[str] = []
         for child in element.iterchildren():
             tag = _local_tag(child.tag)
             if tag == "r":
-                pieces.append(self._run(child))
+                pieces.append(self._run(child, deleted=deleted))
             elif tag == "hyperlink":
-                pieces.append(self._hyperlink(child, part))
-            elif tag in {"ins", "smartTag", "fldSimple", "sdt", "sdtContent", "customXml", "moveTo"}:
-                pieces.append(self._inline(child, part))
+                pieces.append(self._hyperlink(child, part, deleted=deleted))
+            elif tag in {"ins", "moveTo"}:
+                self.stats["revisions"] += 1
+                pieces.append(self._inline(child, part, deleted=deleted))
+            elif tag in {"smartTag", "fldSimple", "sdt", "sdtContent", "customXml"}:
+                pieces.append(self._inline(child, part, deleted=deleted))
+            elif tag in {"del", "moveFrom"}:
+                self.stats["revisions"] += 1
+                deleted_text = self._inline(child, part, deleted=True)
+                if deleted or not deleted_text.strip():
+                    pieces.append(deleted_text)
+                else:
+                    stripped = deleted_text.strip()
+                    leading = deleted_text[: len(deleted_text) - len(deleted_text.lstrip())]
+                    trailing = deleted_text[len(deleted_text.rstrip()) :]
+                    pieces.append(f"{leading}~~{stripped}~~{trailing}")
         return "".join(pieces)
 
-    def _run(self, run_el: Any) -> str:
+    def _run(self, run_el: Any, *, deleted: bool = False) -> str:
         pieces: list[str] = []
         for child in run_el.iterchildren():
             tag = _local_tag(child.tag)
-            if tag == "t":
-                pieces.append(child.text or "")
+            if tag == "t" or (deleted and tag == "delText"):
+                chunk = child.text or ""
+                pieces.append(chunk)
+                if deleted:
+                    self.stats["deleted_chars"] += len(chunk)
             elif tag == "tab":
                 pieces.append("\t")
             elif tag in {"br", "cr"}:
@@ -630,8 +717,8 @@ class _DocxExtractor:
             return "#" + anchor
         return ""
 
-    def _hyperlink(self, el: Any, part: Any) -> str:
-        text = self._inline(el, part).strip()
+    def _hyperlink(self, el: Any, part: Any, *, deleted: bool = False) -> str:
+        text = self._inline(el, part, deleted=deleted).strip()
         if not text:
             return ""
         target = self._hyperlink_target(el, part)
@@ -730,15 +817,32 @@ class _DocxExtractor:
             return "markdown", self._list_marker(kind, level, key, start) + plain
         return "markdown", plain
 
-    def _cell_text(self, tc: Any, part: Any) -> str:
+    def _cell_text(self, tc: Any, part: Any, *, table_depth: int = 0) -> str:
         pieces: list[str] = []
-        for p_el in tc.findall(_W + "p"):
-            text = self._inline(p_el, part).strip()
-            if text:
-                pieces.append(text)
+
+        def collect(container: Any) -> None:
+            for child in container.iterchildren():
+                tag = _local_tag(child.tag)
+                if tag == "p":
+                    text = self._inline(child, part).strip()
+                    if text:
+                        pieces.append(text)
+                elif tag == "tbl":
+                    if table_depth >= _DOCX_MAX_TABLE_NESTING:
+                        raise DocumentError(
+                            f"DOCX 嵌套表格超过 {_DOCX_MAX_TABLE_NESTING} 层上限，已拒绝解析"
+                        )
+                    self.stats["nested_tables"] += 1
+                    nested = self._table_markdown(child, part, table_depth=table_depth + 1)
+                    if nested:
+                        pieces.append(nested)
+                elif tag in {"sdt", "sdtContent", "customXml"}:
+                    collect(child)
+
+        collect(tc)
         return "\n".join(pieces).strip()
 
-    def _table_markdown(self, tbl: Any, part: Any) -> str:
+    def _table_markdown(self, tbl: Any, part: Any, *, table_depth: int = 0) -> str:
         max_rows = _max_table_rows()
         max_cols = _max_table_columns()
         max_cells = _max_table_cells()
@@ -781,8 +885,9 @@ class _DocxExtractor:
             col = 0
             for tc, span, vmerge in specs:
                 span = min(span, width - col) if col < width else 0
-                raw_text = self._cell_text(tc, part).strip()
-                text = raw_text.replace("|", "\\|").replace("\n", "<br>")
+                raw_text = self._cell_text(tc, part, table_depth=table_depth).strip()
+                # 嵌套单元格可能已带单层转义；只转义尚未转义的竖线，避免层级越深越多反斜杠。
+                text = re.sub(r"(?<!\\)\|", r"\\|", raw_text).replace("\n", "<br>")
                 if span > 1:
                     self.stats["merged_cells"] += 1
                 if vmerge == "restart":
@@ -922,7 +1027,8 @@ _OCR_DEFAULT_MIN_TEXT_CHARS = 20
 _OCR_DEFAULT_MAX_PAGES = 20
 _OCR_MAX_PAGES_LIMIT = 500
 _OCR_DEFAULT_PAGE_TIMEOUT = 30.0
-_OCR_DEFAULT_RENDER_DPI = 200
+# Tesseract 官方推荐 300 DPI；200 DPI 下中文段首/表格数字偶发漏行或拆词。
+_OCR_DEFAULT_RENDER_DPI = 300
 _OCR_MIN_RENDER_DPI = 72
 _OCR_MAX_RENDER_DPI = 400
 _OCR_LANG_RE = re.compile(r"[A-Za-z0-9_+.-]+")
@@ -1054,9 +1160,13 @@ def _kill_ocr_process_tree(proc: Any) -> None:
         pass
 
 
-def _run_tesseract(image_path: str, command: list[str], *, lang: str, timeout: float) -> str:
-    """调用 tesseract 识别单页 PNG；不经过 shell，超时终止进程树并抛 _OcrError。"""
+def _run_tesseract(
+    image_path: str, command: list[str], *, lang: str, timeout: float, tsv: bool = False
+) -> str:
+    """调用 tesseract 识别单页 PNG；tsv=True 时请求 TSV 词框布局；不经过 shell。"""
     argv = [*command, str(image_path), "stdout", "-l", lang]
+    if tsv:
+        argv.extend(["-c", "tessedit_create_tsv=1"])
     kwargs: dict[str, Any] = {}
     if os.name == "nt":
         creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -1158,6 +1268,416 @@ def _merge_page_text(existing: str, ocr_text: str) -> str:
     return existing + "\n\n" + ocr_text
 
 
+_OCR_LAYOUT_MAX_DEPTH = 32
+_OCR_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
+
+
+def _median(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def _join_ocr_words(parts: list[str]) -> str:
+    """拼接 TSV 词：中文行不夹空格（含数字/拉丁转场），小数拆分重新贴合。"""
+    line_has_cjk = any(_OCR_CJK_RE.search(raw) for raw in parts if raw.strip())
+    joined = ""
+    for raw in parts:
+        part = raw.strip()
+        if not part:
+            continue
+        if joined:
+            left = joined[-1]
+            right = part[0]
+            cjk_boundary = bool(_OCR_CJK_RE.match(left) or _OCR_CJK_RE.match(right))
+            decimal_boundary = left in ".,:" and right.isdigit()
+            # 中文排版里数字/拉丁词与汉字通常紧邻；纯英文行仍保留词间空格。
+            attach = decimal_boundary or (line_has_cjk and cjk_boundary)
+            if not attach:
+                joined += " "
+        joined += part
+    return joined
+
+
+def _parse_ocr_tsv_words(tsv: str) -> list[dict[str, Any]]:
+    """解析 tesseract TSV word 行；忽略表头/非 word 行/畸形行，不抛异常。"""
+    words: list[dict[str, Any]] = []
+    normalized = tsv.replace("\r\n", "\n").replace("\r", "\n")
+    for raw_line in normalized.split("\n"):
+        if not raw_line.strip():
+            continue
+        fields = raw_line.split("\t")
+        if len(fields) < 12:
+            continue
+        try:
+            level = int(fields[0])
+            block = int(fields[2])
+            paragraph = int(fields[3])
+            line_no = int(fields[4])
+            left = float(fields[6])
+            top = float(fields[7])
+            width = float(fields[8])
+            height = float(fields[9])
+            float(fields[10])
+        except ValueError:
+            continue
+        if level != 5 or width <= 0 or height <= 0:
+            continue
+        text = " ".join(part.strip() for part in fields[11:] if part.strip()).strip()
+        if not text:
+            continue
+        words.append(
+            {
+                "left": left,
+                "top": top,
+                "right": left + width,
+                "bottom": top + height,
+                "height": height,
+                "text": text,
+                "line_key": (block, paragraph, line_no),
+            }
+        )
+    return words
+
+
+def _build_ocr_fragments(words: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float, float]:
+    """按 TSV 行聚合词，并在显著横向空隙处切分候选列/单元格片段。"""
+    grouped: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
+    for word in words:
+        grouped.setdefault(word["line_key"], []).append(word)
+    line_height = max(1.0, _median([float(word["height"]) for word in words]))
+    gaps: list[float] = []
+    sorted_groups: list[list[dict[str, Any]]] = []
+    for line_words in grouped.values():
+        ordered = sorted(line_words, key=lambda word: (word["left"], word["top"]))
+        sorted_groups.append(ordered)
+        for previous, current in zip(ordered, ordered[1:]):
+            gap = float(current["left"]) - float(previous["right"])
+            if gap > 0:
+                gaps.append(gap)
+    typical_gap = _median(gaps) if gaps else line_height * 0.25
+    gap_threshold = max(1.2 * line_height, 2.5 * typical_gap)
+    fragments: list[dict[str, Any]] = []
+    for ordered in sorted_groups:
+        groups: list[list[dict[str, Any]]] = [[ordered[0]]]
+        for word in ordered[1:]:
+            if float(word["left"]) - float(groups[-1][-1]["right"]) > gap_threshold:
+                groups.append([word])
+            else:
+                groups[-1].append(word)
+        for words_in_fragment in groups:
+            left = min(float(word["left"]) for word in words_in_fragment)
+            right = max(float(word["right"]) for word in words_in_fragment)
+            # Tesseract 偶把单个汉字的词框扩到跨行（如 top=276,height=126，而同文字
+            # 行其余字为 top=303,height=63），直接取 min/max 会让整行高度翻倍、
+            # 与相邻行重叠并破坏段落/表格分组；以行内词框中位数作为鲁棒行盒。
+            top = _median([float(word["top"]) for word in words_in_fragment])
+            height = max(1.0, _median([float(word["height"]) for word in words_in_fragment]))
+            bottom = top + height
+            fragments.append(
+                {
+                    "id": len(fragments),
+                    "text": _join_ocr_words([str(word["text"]) for word in words_in_fragment]),
+                    "left": left,
+                    "top": top,
+                    "right": right,
+                    "bottom": bottom,
+                    "height": height,
+                }
+            )
+    return fragments, line_height, gap_threshold
+
+
+def _build_ocr_visual_rows(fragments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for fragment in sorted(fragments, key=lambda item: (float(item["top"]), float(item["left"]))):
+        matched: dict[str, Any] | None = None
+        for row in reversed(rows[-4:]):
+            overlap = min(float(fragment["bottom"]), float(row["bottom"])) - max(
+                float(fragment["top"]), float(row["top"])
+            )
+            min_height = max(1.0, min(float(fragment["height"]), float(row["bottom"]) - float(row["top"])))
+            if overlap >= 0.45 * min_height:
+                matched = row
+                break
+        if matched is None:
+            rows.append(
+                {
+                    "frags": [fragment],
+                    "top": float(fragment["top"]),
+                    "bottom": float(fragment["bottom"]),
+                }
+            )
+        else:
+            matched["frags"].append(fragment)
+            matched["top"] = min(float(matched["top"]), float(fragment["top"]))
+            matched["bottom"] = max(float(matched["bottom"]), float(fragment["bottom"]))
+    for row in rows:
+        row["frags"].sort(key=lambda item: float(item["left"]))
+    rows.sort(key=lambda row: (float(row["top"]), float(row["frags"][0]["left"])))
+    return rows
+
+
+def _is_table_candidate_row(row: dict[str, Any], gap_threshold: float) -> bool:
+    frags: list[dict[str, Any]] = row["frags"]
+    if len(frags) < 2:
+        return False
+    for previous, current in zip(frags, frags[1:]):
+        if float(current["left"]) - float(previous["right"]) < gap_threshold * 0.9:
+            return False
+    texts = [str(fragment["text"]).strip() for fragment in frags]
+    if any(not text for text in texts):
+        return False
+    lengths = [len(text) for text in texts]
+    if len(frags) == 2:
+        # 两列正文（报纸/论文栏）与两列表格在词框上很难区分：只接受像字段值的
+        # 短行，且每个单元格不超过两个词，避免把双栏段落误判成表格。
+        return (
+            max(lengths) <= 28
+            and sum(lengths) / len(lengths) <= 22
+            and all(len(text.split()) <= 2 for text in texts)
+        )
+    return (
+        max(lengths) <= 60
+        and sum(lengths) / len(lengths) <= 40
+        and all(len(text.split()) <= 5 for text in texts)
+    )
+
+
+def _same_table_layout(previous: dict[str, Any], current: dict[str, Any], line_height: float) -> bool:
+    prev_frags: list[dict[str, Any]] = previous["frags"]
+    cur_frags: list[dict[str, Any]] = current["frags"]
+    if len(prev_frags) != len(cur_frags):
+        return False
+    tolerance = max(2.0 * line_height, 12.0)
+    for left, right in zip(prev_frags, cur_frags):
+        left_center = (float(left["left"]) + float(left["right"])) / 2.0
+        right_center = (float(right["left"]) + float(right["right"])) / 2.0
+        if not (
+            abs(float(left["left"]) - float(right["left"])) <= tolerance
+            or abs(float(left["right"]) - float(right["right"])) <= tolerance
+            or abs(left_center - right_center) <= tolerance
+        ):
+            return False
+    return True
+
+
+def _detect_ocr_tables(
+    rows: list[dict[str, Any]], line_height: float, gap_threshold: float
+) -> tuple[list[dict[str, Any]], set[int]]:
+    blocks: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    for row in rows:
+        if _is_table_candidate_row(row, gap_threshold):
+            if current and _same_table_layout(current[-1], row, line_height):
+                current.append(row)
+            else:
+                if len(current) >= 2:
+                    blocks.append(current)
+                current = [row]
+        else:
+            if len(current) >= 2:
+                blocks.append(current)
+            current = []
+    if len(current) >= 2:
+        blocks.append(current)
+    tables: list[dict[str, Any]] = []
+    consumed: set[int] = set()
+    for block in blocks:
+        cells = [[str(fragment["text"]) for fragment in row["frags"]] for row in block]
+        frags = [fragment for row in block for fragment in row["frags"]]
+        ids = {int(fragment["id"]) for fragment in frags}
+        consumed.update(ids)
+        tables.append(
+            {
+                "kind": "table",
+                "rows": cells,
+                "left": min(float(fragment["left"]) for fragment in frags),
+                "top": min(float(fragment["top"]) for fragment in frags),
+                "right": max(float(fragment["right"]) for fragment in frags),
+                "bottom": max(float(fragment["bottom"]) for fragment in frags),
+            }
+        )
+    return tables, consumed
+
+
+def _interval_gaps(intervals: list[tuple[float, float]], min_gap: float) -> list[tuple[float, float]]:
+    if len(intervals) < 2:
+        return []
+    ordered = sorted(intervals)
+    gaps: list[tuple[float, float]] = []
+    current_end = ordered[0][1]
+    for start, end in ordered[1:]:
+        if start - current_end >= min_gap:
+            gaps.append((current_end, start))
+        if end > current_end:
+            current_end = end
+    return gaps
+
+
+def _xycut_ocr_objects(
+    objects: list[dict[str, Any]],
+    path: tuple[int, ...],
+    line_height: float,
+    depth: int = 0,
+) -> tuple[list[tuple[dict[str, Any], tuple[int, ...]]], int]:
+    """递归 XY-cut：先按显著水平留白分节，再在节内按垂直留白分栏（先左后右）。"""
+    if not objects:
+        return [], 1
+    if len(objects) == 1:
+        return [(objects[0], path)], 1
+    if depth >= _OCR_LAYOUT_MAX_DEPTH:
+        ordered = sorted(objects, key=lambda obj: (float(obj["top"]), float(obj["left"])))
+        return [(obj, path) for obj in ordered], 1
+    # 先切出标题/节标题/表格前后的独立横带，避免把跨栏标题或页底表格并入
+    # 某一栏导致先读完整栏再回到另一栏；节内再按栏间垂直留白分栏。
+    section_gap = max(1.8 * line_height, 32.0)
+    y_gaps = _interval_gaps(
+        [(float(obj["top"]), float(obj["bottom"])) for obj in objects],
+        section_gap,
+    )
+    if y_gaps:
+        gap_start, gap_end = max(y_gaps, key=lambda gap: gap[1] - gap[0])
+        split = (gap_start + gap_end) / 2.0
+        top_objects = [obj for obj in objects if (float(obj["top"]) + float(obj["bottom"])) / 2.0 < split]
+        bottom_objects = [obj for obj in objects if (float(obj["top"]) + float(obj["bottom"])) / 2.0 >= split]
+        if top_objects and bottom_objects:
+            top_order, top_columns = _xycut_ocr_objects(top_objects, path, line_height, depth + 1)
+            bottom_order, bottom_columns = _xycut_ocr_objects(
+                bottom_objects, path, line_height, depth + 1
+            )
+            return top_order + bottom_order, max(top_columns, bottom_columns)
+    x_gaps = _interval_gaps(
+        [(float(obj["left"]), float(obj["right"])) for obj in objects],
+        max(1.5 * line_height, 8.0),
+    )
+    if x_gaps:
+        gap_start, gap_end = max(x_gaps, key=lambda gap: gap[1] - gap[0])
+        split = (gap_start + gap_end) / 2.0
+        left_objects = [obj for obj in objects if (float(obj["left"]) + float(obj["right"])) / 2.0 < split]
+        right_objects = [obj for obj in objects if (float(obj["left"]) + float(obj["right"])) / 2.0 >= split]
+        if left_objects and right_objects:
+            left_order, left_columns = _xycut_ocr_objects(
+                left_objects, (*path, 0), line_height, depth + 1
+            )
+            right_order, right_columns = _xycut_ocr_objects(
+                right_objects, (*path, 1), line_height, depth + 1
+            )
+            return left_order + right_order, left_columns + right_columns
+    ordered = sorted(objects, key=lambda obj: (float(obj["top"]), float(obj["left"])))
+    return [(obj, path) for obj in ordered], 1
+
+
+def _render_ocr_layout(objects: list[dict[str, Any]], line_height: float) -> dict[str, Any]:
+    ordered, columns = _xycut_ocr_objects(objects, (), line_height)
+    blocks: list[str] = []
+    current_lines: list[str] = []
+    current_path: tuple[int, ...] | None = None
+    last_text: dict[str, Any] | None = None
+    paragraph_count = 0
+    line_count = 0
+    table_count = 0
+    table_rows = 0
+    table_columns = 0
+
+    def flush() -> None:
+        nonlocal current_lines, current_path, last_text, paragraph_count, line_count
+        if current_lines:
+            blocks.append("\n".join(current_lines))
+            paragraph_count += 1
+            line_count += len(current_lines)
+            current_lines = []
+            current_path = None
+            last_text = None
+
+    for obj, path in ordered:
+        if obj["kind"] == "table":
+            flush()
+            rows: list[list[str]] = obj["rows"]
+            width = len(rows[0])
+            table_columns = max(table_columns, width)
+            rendered_rows = [
+                [cell.replace("|", "\\|").replace("\n", " ").strip() for cell in row] for row in rows
+            ]
+            lines = [
+                "| " + " | ".join(rendered_rows[0]) + " |",
+                "| " + " | ".join(["---"] * width) + " |",
+            ]
+            lines.extend("| " + " | ".join(row) + " |" for row in rendered_rows[1:])
+            blocks.append("\n".join(lines))
+            table_count += 1
+            table_rows += len(rows)
+            line_count += len(rows)
+            current_path = None
+            last_text = None
+            continue
+
+        if current_lines and last_text is not None:
+            vertical_gap = float(obj["top"]) - float(last_text["bottom"])
+            same_column = path == current_path
+            aligned = abs(float(obj["left"]) - float(last_text["left"])) <= max(2.5 * line_height, 12.0)
+            previous_height = max(1.0, float(last_text["bottom"]) - float(last_text["top"]))
+            current_height = max(1.0, float(obj["bottom"]) - float(obj["top"]))
+            # Tesseract 词框高度会随首字母升部/降部而波动，段内行距阈值同时参考
+            # 全页中位行高，避免把同一段里较短的行误切为独立段落。
+            gap_limit = max(0.85 * min(previous_height, current_height), 1.25 * line_height)
+            # 显著更高的一行通常是节标题/小标题，不与下方的正文合并成段。
+            # 中文字号 96/69 的实测词框高 87/63（1.38x），阈值取 1.3x 可识别标题。
+            style_breaks = previous_height > max(1.08 * current_height, 1.3 * line_height)
+            if not (same_column and vertical_gap <= gap_limit and aligned and not style_breaks):
+                flush()
+        if not current_lines:
+            current_path = path
+        current_lines.append(str(obj["text"]))
+        last_text = obj
+    flush()
+    return {
+        "markdown": "\n\n".join(blocks),
+        "lines": line_count,
+        "paragraphs": paragraph_count,
+        "columns": columns,
+        "tables": table_count,
+        "table_rows": table_rows,
+        "table_columns": table_columns,
+    }
+
+
+def _reconstruct_ocr_layout(tsv: str) -> dict[str, Any] | None:
+    """从 TSV 词框恢复行/段、多栏阅读顺序与简单网格表；无有效词时返回 None。"""
+    words = _parse_ocr_tsv_words(tsv)
+    if not words:
+        return None
+    fragments, line_height, gap_threshold = _build_ocr_fragments(words)
+    if not fragments:
+        return None
+    rows = _build_ocr_visual_rows(fragments)
+    tables, consumed = _detect_ocr_tables(rows, line_height, gap_threshold)
+    objects: list[dict[str, Any]] = list(tables)
+    for fragment in fragments:
+        if int(fragment["id"]) in consumed:
+            continue
+        objects.append(
+            {
+                "kind": "text",
+                "text": fragment["text"],
+                "left": fragment["left"],
+                "top": fragment["top"],
+                "right": fragment["right"],
+                "bottom": fragment["bottom"],
+            }
+        )
+    if not objects:
+        return None
+    result = _render_ocr_layout(objects, line_height)
+    if not str(result["markdown"]).strip():
+        return None
+    return result
+
+
 def _pdf_page_texts(path: Path) -> list[str]:
     """按原始页序提取 PDF 文本；优先 pypdf，异常页/读取失败回退 pdfplumber。"""
     pypdf_texts: list[str] | None = None
@@ -1234,6 +1754,15 @@ def _pdf_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
         ocr_empty = 0
         skipped = 0
         errors: list[str] = []
+        layout_attempted = 0
+        layout_pages = 0
+        layout_failed = 0
+        layout_lines = 0
+        layout_paragraphs = 0
+        layout_columns = 0
+        layout_tables = 0
+        layout_table_rows = 0
+        layout_table_columns = 0
         if not enabled or command is None:
             skipped = len(low_pages)
         else:
@@ -1253,20 +1782,56 @@ def _pdf_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
                         attempted += 1
                         png_path = Path(temp_dir) / f"page-{page_index + 1:05d}.png"
                         try:
+                            layout_result: dict[str, Any] | None = None
                             try:
                                 _render_pdf_page_png(path, page_index, png_path, dpi)
                                 ocr_text = _run_tesseract(
                                     str(png_path), command, lang=lang, timeout=page_timeout
                                 )
+                                cleaned = ocr_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+                                plain_lines = [line for line in cleaned.split("\n") if line.strip()]
+                                if len(plain_lines) >= 2:
+                                    layout_attempted += 1
+                                    try:
+                                        tsv_text = _run_tesseract(
+                                            str(png_path),
+                                            command,
+                                            lang=lang,
+                                            timeout=page_timeout,
+                                            tsv=True,
+                                        )
+                                        layout_result = _reconstruct_ocr_layout(tsv_text)
+                                        if layout_result is None:
+                                            layout_failed += 1
+                                    except Exception:
+                                        layout_result = None
+                                        layout_failed += 1
                             finally:
                                 try:
                                     png_path.unlink(missing_ok=True)
                                 except OSError:
                                     pass
-                            cleaned = ocr_text.replace("\r\n", "\n").replace("\r", "\n").strip()
                             if not cleaned:
                                 ocr_empty += 1
                                 continue
+                            if layout_result is not None:
+                                layout_text = str(layout_result["markdown"]).strip()
+                                if layout_text:
+                                    page_texts[page_index] = _merge_page_text(
+                                        page_texts[page_index], layout_text
+                                    )
+                                    ocr_pages += 1
+                                    layout_pages += 1
+                                    layout_lines += int(layout_result["lines"])
+                                    layout_paragraphs += int(layout_result["paragraphs"])
+                                    layout_columns += int(layout_result["columns"])
+                                    layout_tables += int(layout_result["tables"])
+                                    layout_table_rows += int(layout_result["table_rows"])
+                                    layout_table_columns = max(
+                                        layout_table_columns, int(layout_result["table_columns"])
+                                    )
+                                    continue
+                                layout_failed += 1
                             page_texts[page_index] = _merge_page_text(page_texts[page_index], cleaned)
                             ocr_pages += 1
                         except Exception as exc:
@@ -1275,6 +1840,16 @@ def _pdf_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
                                 errors.append(f"第 {page_index + 1} 页: {exc}")
                 finally:
                     _cleanup_ocr_tempdir(temp_dir)
+        if layout_attempted:
+            meta["ocr_layout_attempted"] = layout_attempted
+            meta["ocr_layout_pages"] = layout_pages
+            meta["ocr_layout_failed"] = layout_failed
+            meta["ocr_layout_lines"] = layout_lines
+            meta["ocr_layout_paragraphs"] = layout_paragraphs
+            meta["ocr_layout_columns"] = layout_columns
+            meta["ocr_layout_tables"] = layout_tables
+            meta["ocr_layout_table_rows"] = layout_table_rows
+            meta["ocr_layout_table_columns"] = layout_table_columns
         meta["ocr_attempted"] = attempted
         meta["ocr_pages"] = ocr_pages
         meta["ocr_failed"] = failed

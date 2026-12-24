@@ -22,9 +22,28 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from smart3w_url_utils import url_policy_error  # noqa: E402
+from smart3w_url_utils import url_policy_error, url_shape_error  # noqa: E402
 
 _ALLOWED_NON_HTTP_SCHEMES = ("data", "blob", "about")
+
+
+def _schedule_websocket_close(ws, code: int, reason: str) -> None:
+    """关闭被拦截的 WebSocket，同时不阻塞 Playwright 同步事件循环。
+
+    Playwright 同步 WebSocket 路由回调运行在事件循环内，直接调用同步
+    WebSocketRoute.close() 会等待当前循环而死锁；真实对象调度底层 close，
+    测试替身则退回公开方法。
+    """
+    impl = getattr(ws, "_impl_obj", None)
+    loop = getattr(impl, "_loop", None) if impl is not None else None
+    if impl is not None and loop is not None and not loop.is_closed():
+        close_coro = impl.close(code=code, reason=reason)
+        try:
+            loop.create_task(close_coro)
+            return
+        except RuntimeError:
+            close_coro.close()
+    ws.close(code=code, reason=reason)
 
 
 def _check_url(url: str) -> str | None:
@@ -57,24 +76,42 @@ def _make_guards():
             if scheme in _ALLOWED_NON_HTTP_SCHEMES:
                 return None
             return f"禁止的请求 scheme: {scheme or '(empty)'}"
-        origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+        mapped = url
+        if scheme in ("ws", "wss"):
+            mapped = ("https" if scheme == "wss" else "http") + mapped[len(scheme):]
+        shape_error = url_shape_error(mapped)
+        if shape_error:
+            return shape_error
+        try:
+            mapped_parsed = urllib.parse.urlsplit(mapped)
+        except ValueError:
+            return "URL 格式无效"
+        origin = f"{mapped_parsed.scheme.lower()}://{mapped_parsed.netloc.lower()}"
         if origin in origin_cache:
             return origin_cache[origin]
-        error = _check_url(url)
+        error = url_policy_error(mapped)
         origin_cache[origin] = error
         return error
 
-    async def request_guard(route, request):
-        error = _blocked(getattr(request, "url", ""))
+    def request_guard(route, request):
+        # 必须是同步回调：Playwright 同步 API 不 await async 路由处理器，
+        # 返回 coroutine 会让请求永久挂起直至导航超时。
+        try:
+            error = _blocked(getattr(request, "url", ""))
+        except Exception:  # noqa: BLE001 - 策略检查异常时 fail-closed，不由浏览器放行
+            error = "URL 策略检查异常"
         if error:
-            await route.abort("blockedbyclient")
+            route.abort("blockedbyclient")
             return
-        await route.continue_()
+        route.continue_()
 
-    async def websocket_guard(ws):
-        error = _blocked(getattr(ws, "url", ""))
+    def websocket_guard(ws):
+        try:
+            error = _blocked(getattr(ws, "url", ""))
+        except Exception:  # noqa: BLE001 - 策略检查异常时 fail-closed
+            error = "URL 策略检查异常"
         if error:
-            await ws.close(code=1008, reason="blocked by smart3w url policy")
+            _schedule_websocket_close(ws, 1008, "blocked by smart3w url policy")
             return
         ws.connect_to_server()
 

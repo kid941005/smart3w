@@ -134,3 +134,93 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
     assert missing.returncode == 2
     assert "读取页面失败" in missing.stderr
     assert assess_file(bad)["verdict"] == "suspect"
+
+
+# 以下两个外壳取自 2026-12-24 真实公开页面的精简离线快照（测试不触网，脚本正文有删节）：
+# TodoMVC React 只渲染页脚静态文字，挂载点本身为空；Quotes scroll 在标题/导航中包含 Loading 占位。
+REAL_TODOMVC_REACT_SHELL = (
+    '<!doctype html><html lang="en" data-framework="react"><head><meta charset="UTF-8"/>'
+    '<meta name="description" content="A TodoMVC written in React."/>'
+    '<meta name="viewport" content="width=device-width,initial-scale=1"/>'
+    '<meta http-equiv="X-UA-Compatible" content="ie=edge"/><title>TodoMVC: React</title>'
+    '<script defer="defer" src="app.bundle.js"></script><link href="app.css" rel="stylesheet"/></head>'
+    '<body><section class="todoapp" id="root"></section><footer class="info">'
+    "<p>Double-click to edit a todo</p><p>Created by the TodoMVC Team</p>"
+    '<p>Part of <a href="http://todomvc.com">TodoMVC</a></p></footer>'
+    '<script src="./base.js"></script></body></html>'
+)
+REAL_QUOTES_SCROLL_SHELL = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Quotes to Scrape</title>
+<link rel="stylesheet" href="/static/bootstrap.min.css"></head><body>
+<div class="container"><div class="row header-box"><div class="col-md-8"><h1>
+<a href="/" style="text-decoration: none">Quotes to Scrape</a></h1></div>
+<div class="col-md-4"><p><a href="/login">Login</a></p></div></div>
+<div class="row"><div class="col-md-8"><div class="quotes"></div></div></div>
+<div id="loading" style="background-color: #eeeecc"><h5>Loading...</h5></div>
+<script src="/static/jquery.js"></script>
+<script>
+$(function(){
+  var page = 1, hasNextPage = true;
+  function appendQuotes(quotes) { $('.quotes').append(quotes); }
+  function updatePage(page) { $('#loading').show('fast'); $.get('/api/quotes', {page: page}).done(function(data) { appendQuotes(data.quotes); hasNextPage = data.has_next; $('#loading').hide('fast'); }); }
+  updatePage(page);
+});
+</script></div><footer class="footer"><div class="container"><p class="text-muted">
+Quotes by: <a href="https://www.goodreads.com/quotes">GoodReads.com</a></p>
+<p class="copyright">Made with <span class="zyte">❤</span> by <a class="zyte" href="https://www.zyte.com">Zyte</a></p>
+</div></footer></body></html>"""
+
+
+def test_real_todomvc_shell_with_static_footer_is_suspect() -> None:
+    result = assess_page_quality(REAL_TODOMVC_REACT_SHELL, "text/html; charset=utf-8")
+    assert result["verdict"] == "suspect"
+    assert "spa_mount_empty_with_scripts" in result["reasons"]
+    assert result["mount_nodes"] == ["root"]
+    assert result["mount_visible_chars"] == 0
+    # 页脚仍提供可见文字，旧版仅按全页可见字符 ≤ 40 的规则会漏检。
+    assert 40 < result["visible_chars"] <= 120
+    assert result["script_count"] == 2
+
+
+def test_real_quotes_scroll_embedded_loading_shell_is_suspect() -> None:
+    result = assess_page_quality(REAL_QUOTES_SCROLL_SHELL, "text/html; charset=utf-8")
+    assert result["verdict"] == "suspect"
+    assert "loading_placeholder_with_scripts" in result["reasons"]
+    assert result["script_count"] == 2
+    assert 40 < result["visible_chars"] <= 120
+    assert result["inline_script_chars"] > 300
+
+
+def test_short_ssr_page_with_mount_content_and_scripts_is_not_flagged() -> None:
+    html = (
+        "<html><head><title>Status</title><script src='/analytics.js'></script></head><body>"
+        '<div id="root"><h1>Service status</h1><p>All systems are operational today. '
+        "The status page is server rendered and remains readable when scripts are blocked.</p></div>"
+        "<script>window.__READY__ = true;</script></body></html>"
+    )
+    result = assess_page_quality(html)
+    assert result["verdict"] == "ok"
+    assert result["mount_nodes"] == ["root"]
+    assert result["mount_visible_chars"] > 80
+
+
+def test_mount_visibility_counts_only_visible_text_not_script_payload() -> None:
+    html = (
+        "<html><body><div id='root'><script>var payload = '" + ("x" * 500) + "';</script></div>"
+        "<footer><p>Static footer text only.</p></footer><script src='/bundle.js'></script></body></html>"
+    )
+    result = assess_page_quality(html)
+    assert result["verdict"] == "suspect"
+    assert result["mount_visible_chars"] == 0
+    assert "spa_mount_empty_with_scripts" in result["reasons"]
+
+
+def test_long_article_with_empty_widget_mount_is_not_flagged() -> None:
+    body = "这是一篇包含充分正文的静态文章，用于确认空的挂载点不会让正常长文误报。" * 12
+    html = (
+        "<html><body><article><h1>文章</h1><p>" + body + "</p></article>"
+        "<div id='root'></div><script src='/widget.js'></script></body></html>"
+    )
+    result = assess_page_quality(html)
+    assert result["verdict"] == "ok"
+    assert result["mount_visible_chars"] == 0
