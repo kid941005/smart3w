@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.26.0-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.26.1-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -145,7 +145,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.26.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.26.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -943,6 +943,11 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.26.1
+
+- **回归测试修复**：`tests/test_fetch_pipeline.py::test_smart_browser_failure_restores_original_http_page` 原先断言压缩输出全文等于 `Loading...`，但无 Rust sidecar 的 CI Python 测试环境输出纯 Python 后端的 `Loading...`，有 Rust 时输出 `# [no-title]\n\nLoading...`，导致 v2.26.0 的 CI 在 Python 3.10/3.11/3.12 均失败。改为断言语义尾行保留 `Loading...` 且不含浏览器渲染内容，与 Markdown 后端无关。
+- **验证**：该用例在默认 Rust 与 `SMART3W_RUST=off` 两种后端下均通过；版本/文档一致性、ruff、mypy 通过。
 
 ### 2.26.0
 

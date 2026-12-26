@@ -232,7 +232,10 @@ def test_smart_browser_failure_restores_original_http_page(local_server, tmp_pat
     assert result["method"] == "python-http"
     assert "保留原 python-http 结果" in result["log"]
     # 恢复 HTTP 原始结果后仍按 get/smart 流程压缩；页面来自原 HTTP 而非浏览器。
-    assert out.read_text(encoding="utf-8").strip() == "Loading..."
+    # Rust/Python 后端对 Markdown 标题的包裹可能不同，断言语义尾行而非固定全文。
+    content = out.read_text(encoding="utf-8").strip()
+    assert content.splitlines()[-1] == "Loading..."
+    assert "Rendered" not in content
     assert effective.read_text(encoding="utf-8").strip() == local_server + "/shell"
 
 
