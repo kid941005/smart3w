@@ -6,11 +6,15 @@
 
 from __future__ import annotations
 
+import atexit
+import hashlib
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -388,6 +392,119 @@ def _body_retry_after(raw: bytes) -> float | None:
     return None
 
 
+
+# 复用 provider HTTP 客户端：按 (Client 工厂, 代理, 目标源, 请求头摘要) 隔离连接池。
+# 请求头摘要覆盖鉴权头，不同 API key 不共享 cookie jar；跨 provider 也不会混用连接。
+_PROVIDER_CLIENT_CACHE_MAX = 16
+_PROVIDER_CLIENTS_LOCK = threading.Lock()
+
+
+class _ProviderClientEntry:
+    """池中一个客户端；in_use 计数防止淘汰/关闭时打断在途请求。"""
+
+    __slots__ = ("client", "in_use", "retired")
+
+    def __init__(self, client: Any) -> None:
+        self.client = client
+        self.in_use = 0
+        self.retired = False
+
+
+_PROVIDER_CLIENTS: OrderedDict[tuple[Any, ...], _ProviderClientEntry] = OrderedDict()
+
+
+def _close_provider_client_quietly(client: Any) -> None:
+    close = getattr(client, "close", None)
+    if not callable(close):
+        return
+    try:
+        close()
+    except Exception:  # noqa: BLE001 - 关闭失败不应影响请求结果或后续清理
+        pass
+
+
+def _provider_client_key(url: str, proxy: str | None, headers: dict[str, str] | None) -> tuple[Any, ...] | None:
+    """客户端隔离键：仅供绝对 URL 复用；凭据头只以摘要形式参与键，不落原值。"""
+    parts = urllib.parse.urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return None
+    header_items = sorted((str(name).lower(), str(value)) for name, value in (headers or {}).items())
+    header_digest = hashlib.sha256(json.dumps(header_items, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return (httpx.Client, proxy or "", parts.scheme.lower(), parts.netloc.lower(), header_digest)
+
+
+def _release_provider_client(entry: _ProviderClientEntry) -> None:
+    should_close = False
+    with _PROVIDER_CLIENTS_LOCK:
+        entry.in_use -= 1
+        if entry.retired and entry.in_use == 0:
+            should_close = True
+    if should_close:
+        _close_provider_client_quietly(entry.client)
+
+
+def close_provider_clients() -> None:
+    """关闭池中空闲的 provider 客户端；在途请求归还时关闭各自客户端，后续请求重新创建。"""
+    stale: list[_ProviderClientEntry] = []
+    with _PROVIDER_CLIENTS_LOCK:
+        while _PROVIDER_CLIENTS:
+            _, entry = _PROVIDER_CLIENTS.popitem(last=False)
+            entry.retired = True
+            if entry.in_use == 0:
+                stale.append(entry)
+    for old in stale:
+        _close_provider_client_quietly(old.client)
+
+
+atexit.register(close_provider_clients)
+
+
+@contextmanager
+def _provider_client(
+    url: str,
+    proxy: str | None,
+    headers: dict[str, str] | None,
+    timeout: float,
+) -> Iterator[Any]:
+    """借出一个 provider 客户端：命中复用连接，未命中按原参数新建；归还时只释放租约。"""
+    key = _provider_client_key(url, proxy, headers)
+    if key is None:
+        with httpx.Client(
+            timeout=timeout,
+            follow_redirects=False,
+            trust_env=False,
+            proxy=proxy,
+        ) as client:
+            yield client
+        return
+    stale: list[_ProviderClientEntry] = []
+    with _PROVIDER_CLIENTS_LOCK:
+        entry = _PROVIDER_CLIENTS.get(key)
+        if entry is not None and not entry.retired:
+            _PROVIDER_CLIENTS.move_to_end(key)
+        else:
+            client = httpx.Client(
+                timeout=timeout,
+                follow_redirects=False,
+                trust_env=False,
+                proxy=proxy,
+            )
+            entry = _ProviderClientEntry(client)
+            if len(_PROVIDER_CLIENTS) >= _PROVIDER_CLIENT_CACHE_MAX:
+                _, oldest = _PROVIDER_CLIENTS.popitem(last=False)
+                oldest.retired = True
+                if oldest.in_use == 0:
+                    stale.append(oldest)
+            _PROVIDER_CLIENTS[key] = entry
+        entry.in_use += 1
+    for old in stale:
+        _close_provider_client_quietly(old.client)
+    try:
+        yield entry.client
+    finally:
+        _release_provider_client(entry)
+
+
 def _request_text(
     method: str,
     url: str,
@@ -418,13 +535,16 @@ def _request_text(
         else:
             effective_timeout = min(effective_timeout, remaining)
     try:
-        with httpx.Client(
-            timeout=effective_timeout,
-            follow_redirects=False,
-            trust_env=False,
-            proxy=proxy,
-        ) as client:
-            with client.stream(method, url, headers=headers, params=params, json=json_body) as response:
+        with _provider_client(url, proxy, headers, effective_timeout) as client:
+            # 复用客户端时按本次请求的预算单独设置超时，避免沿用首次创建时的 timeout。
+            with client.stream(
+                method,
+                url,
+                headers=headers,
+                params=params,
+                json=json_body,
+                timeout=effective_timeout,
+            ) as response:
                 status = response.status_code
                 if status < 200 or status >= 300:
                     response_headers = getattr(response, "headers", None)

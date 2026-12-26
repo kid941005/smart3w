@@ -1,6 +1,9 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
+import copy
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import cast
 
 from smart3w_mcp_tools._server import srv
 from smart3w_provider_config import effective_searxng_instance, search_routing_signature
@@ -124,6 +127,131 @@ def _attach_search_content(
     out["read_failed"] = failed
     out["read_reused"] = reused
     return out
+
+
+class _SearchFlight:
+    """同一个 cache_key 的一次在途冷启动搜索；跟随者等待 event 并复用 outcome。"""
+
+    __slots__ = ("event", "outcome", "waiters")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.outcome: tuple[str, object] | None = None
+        self.waiters = 0
+
+
+# 仅在登记/摘除在途请求和发布结果时持有；绝不在上游 search_web 或正文抓取期间持有。
+_SEARCH_FLIGHT_LOCK = threading.Lock()
+_SEARCH_FLIGHTS: dict[object, _SearchFlight] = {}
+
+
+def _clone_search_data(data: dict) -> dict:
+    """返回调用方独占的结果副本，避免调用方修改缓存/在途共享对象。"""
+    return copy.deepcopy(data)
+
+
+def _search_failure(query: str, error: str) -> dict[str, object]:
+    return {
+        "success": False,
+        "query": query,
+        "results": [],
+        "result_count": 0,
+        "error": error,
+        "error_code": "SEARCH_FAILED",
+    }
+
+
+def _search_from_cache(cached_entry: tuple[object, float], read_top: int, content_max_chars: int) -> dict:
+    cached, age = cached_entry
+    data = _clone_search_data(cast(dict, cached))
+    data["cached"] = True
+    data["cache_age_seconds"] = round(age, 1)
+    return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data
+
+
+def _cache_search_result(cache_key: object, data: dict, time_range: str) -> None:
+    fusion_info = data.get("fusion")
+    low_confidence = isinstance(fusion_info, dict) and fusion_info.get("low_confidence") is True
+    if data.get("success") and not low_confidence:
+        if time_range in ("day", "week"):
+            ttl = get_runtime_setting("search_recent_cache_ttl", srv.SEARCH_CACHE_RECENT_TTL)
+        else:
+            ttl = get_runtime_setting("search_cache_ttl", srv.SEARCH_CACHE_TTL)
+        srv.SEARCH_CACHE.put(cache_key, data, ttl=ttl)
+
+
+def _run_search_flight(
+    cache_key: object,
+    flight: _SearchFlight,
+    query: str,
+    count: int,
+    instance: object,
+    deadline: float,
+    *,
+    language: str,
+    time_range: str,
+    categories: str,
+    safesearch: int,
+    engines: str,
+    provider: str,
+    fallback: str,
+    intent: str,
+    want_content: bool,
+    include_raw: bool,
+    fusion_mode: str,
+) -> tuple[str, object]:
+    """执行一次上游搜索、按策略写缓存并把同一 outcome 发布给等待者。
+
+    缓存写入先于从在途表摘除，这样在锁内复查缓存的后来者不会在 leader 刚写完
+    缓存时误判为无在途请求而重复发起上游搜索。任何异常都会在 finally 中摘除
+    登记并唤醒等待者，避免遗留永久在途项。
+    """
+    outcome: tuple[str, object] | None = None
+    cache_error: Exception | None = None
+    try:
+        try:
+            data = srv.search_web(
+                query,
+                count,
+                instance,
+                language=language,
+                time_range=time_range,
+                categories=categories,
+                safesearch=safesearch,
+                engines=engines,
+                provider=provider,
+                fallback=fallback,
+                intent=intent,
+                need_content=want_content,
+                deadline=deadline,
+                include_raw=include_raw,
+                fusion_mode=fusion_mode,
+            )
+        except Exception as exc:
+            outcome = ("error", f"搜索失败: {exc}")
+        else:
+            if not isinstance(data, dict):
+                outcome = ("error", "搜索服务返回了非对象 JSON")
+            else:
+                outcome = ("data", data)
+                try:
+                    _cache_search_result(cache_key, data, time_range)
+                except Exception as exc:
+                    # 保留原行为：缓存写入异常向 leader 调用方传播；先记录失败结果，
+                    # finally 会唤醒并清理在途项，跟随者不会永久挂起。
+                    outcome = ("error", f"搜索失败: {exc}")
+                    cache_error = exc
+    finally:
+        if outcome is None:
+            outcome = ("error", "搜索失败: 上游搜索被中断")
+        with _SEARCH_FLIGHT_LOCK:
+            if _SEARCH_FLIGHTS.get(cache_key) is flight:
+                _SEARCH_FLIGHTS.pop(cache_key, None)
+            flight.outcome = outcome
+            flight.event.set()
+    if cache_error is not None:
+        raise cache_error
+    return outcome
 
 
 def smart3w_search(
@@ -343,20 +471,42 @@ def smart3w_search(
     )
     cached_entry = srv.SEARCH_CACHE.get_with_age(cache_key)
     if cached_entry is not None:
-        cached, age = cached_entry
-        data = {**cached, "cached": True, "cache_age_seconds": round(age, 1)}
-        return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data
+        return _search_from_cache(cached_entry, read_top, content_max_chars)
 
-        # 直接调用核心模块：不再经过 fetch.sh / 子进程，减少一次进程与 JSON 往返
-    instance = effective_searxng_instance()
     try:
-        deadline = srv.request_deadline(
-            get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
-        )
-        data = srv.search_web(
+        deadline = srv.request_deadline(get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS))
+    except Exception as exc:
+        return _search_failure(query, f"搜索失败: {exc}")
+    # 直接调用核心模块：不再经过 fetch.sh / 子进程，减少一次进程与 JSON 往返
+    instance = effective_searxng_instance()
+    flight: _SearchFlight | None = None
+    cached_entry = None
+    leader = False
+    with _SEARCH_FLIGHT_LOCK:
+        flight = _SEARCH_FLIGHTS.get(cache_key)
+        if flight is None:
+            # 锁内复查缓存：leader 先写缓存再从在途表摘除，避免刚写完缓存时重复搜索。
+            cached_entry = srv.SEARCH_CACHE.get_with_age(cache_key)
+            if cached_entry is None:
+                flight = _SearchFlight()
+                _SEARCH_FLIGHTS[cache_key] = flight
+                leader = True
+        else:
+            # 在登记锁内计数，测试与诊断可确定性观测到已加入的跟随者数量。
+            flight.waiters += 1
+    if cached_entry is not None:
+        return _search_from_cache(cached_entry, read_top, content_max_chars)
+    assert flight is not None
+
+    outcome: tuple[str, object] | None
+    if leader:
+        outcome = _run_search_flight(
+            cache_key,
+            flight,
             query,
             count,
             instance,
+            deadline,
             language=language,
             time_range=time_range,
             categories=categories,
@@ -365,37 +515,24 @@ def smart3w_search(
             provider=provider,
             fallback=fallback,
             intent=intent,
-            need_content=want_content,
-            deadline=deadline,
+            want_content=want_content,
             include_raw=include_raw,
             fusion_mode=fusion_mode,
         )
-    except Exception as exc:
-        return {
-            "success": False,
-            "query": query,
-            "results": [],
-            "result_count": 0,
-            "error": f"搜索失败: {exc}",
-            "error_code": "SEARCH_FAILED",
-        }
-    if not isinstance(data, dict):
-        return {
-            "success": False,
-            "query": query,
-            "results": [],
-            "result_count": 0,
-            "error": "搜索服务返回了非对象 JSON",
-            "error_code": "SEARCH_FAILED",
-        }
-    fusion_info = data.get("fusion")
-    low_confidence = isinstance(fusion_info, dict) and fusion_info.get("low_confidence") is True
-    if data.get("success") and not low_confidence:
-        if time_range in ("day", "week"):
-            ttl = get_runtime_setting(
-                "search_recent_cache_ttl", srv.SEARCH_CACHE_RECENT_TTL
-            )
-        else:
-            ttl = get_runtime_setting("search_cache_ttl", srv.SEARCH_CACHE_TTL)
-        srv.SEARCH_CACHE.put(cache_key, data, ttl=ttl)
+    else:
+        # 跟随者只等待 leader 的结果事件，不执行上游；用自己的请求截止时间兜底。
+        if not flight.event.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                flight.event.wait(remaining)
+        outcome = flight.outcome if flight.event.is_set() else None
+        if outcome is None:
+            return _search_failure(query, "搜索失败: 等待同键在途搜索超时")
+
+    kind, payload = outcome
+    if kind == "error":
+        return _search_failure(query, str(payload))
+    if not isinstance(payload, dict):
+        return _search_failure(query, "搜索服务返回了非对象 JSON")
+    data = _clone_search_data(payload)
     return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data

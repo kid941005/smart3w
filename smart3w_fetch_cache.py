@@ -21,6 +21,10 @@
   evictions, corrupt_entries, lock_timeouts；另有有界的请求级事件表 events（最多 64 个
   合法名字），供 mcp_server 通过 ``record_event(name, count)`` 记录 memory_hit / disk_hit /
   revalidate / http_304 / revalidated / coalesced / circuit_open 等。
+- 指标增量先追加到 ``<cache>.metrics.json.journal``（无每次 fsync），达到阈值或读指标时
+  合并为原子快照；日志行绑定快照内容摘要，快照被外部改写/损坏/删除后旧日志自动失效。
+  日志尾部撕裂会被丢弃；周期性 fsync 限制异常掉电时仅丢失短窗口内的可观测计数，
+  entries 的持久性不受影响。
 - 锁超时或指标写失败时，增量先暂存进程内 pending，下一次成功加锁（任意操作或
   get_metrics/stats）时合并进共享文件；计数饱和到 2**63-1，事件名集合有上限，
   因此指标文件不会无限增长。
@@ -77,6 +81,11 @@ _EPHEMERAL_KEYS = ("cached", "cache_age", "cache_source", "revalidated", "not_mo
 _EVENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 _LOCK_POLL_INTERVAL_SECONDS = 0.01
 _LOCK_BACKEND: str | None = None  # 测试可注入 "posix" / "windows" 模拟另一平台分支
+METRICS_JOURNAL_COMPACT_LINES = 128
+METRICS_JOURNAL_COMPACT_BYTES = 32 * 1024
+METRICS_JOURNAL_FSYNC_LINES = 16
+METRICS_JOURNAL_FSYNC_INTERVAL_SECONDS = 1.0
+MAX_METRICS_JOURNAL_BYTES = 4 * 1024 * 1024
 _logger = logging.getLogger("smart3w")
 _REGISTRY_LOCK = threading.Lock()
 _PATH_STATES: dict[str, _PathState] = {}
@@ -159,6 +168,30 @@ class _PathState:
         self._snapshot: dict[str, int] = {}
         self._snapshot_events: dict[str, int] = {}
         self._gauges: tuple[int, int] | None = None
+        self._journal_appends = 0
+        self._journal_sync_at = 0.0
+
+    def journal_sync_due(self) -> bool:
+        with self._guard:
+            now = time.monotonic()
+            if self._journal_sync_at == 0.0:
+                self._journal_sync_at = now
+            return (
+                self._journal_appends + 1 >= METRICS_JOURNAL_FSYNC_LINES
+                or now - self._journal_sync_at >= METRICS_JOURNAL_FSYNC_INTERVAL_SECONDS
+            )
+
+    def note_journal_appended(self, *, synced: bool) -> None:
+        with self._guard:
+            self._journal_appends += 1
+            if synced:
+                self._journal_appends = 0
+                self._journal_sync_at = time.monotonic()
+
+    def reset_journal_sync(self) -> None:
+        with self._guard:
+            self._journal_appends = 0
+            self._journal_sync_at = time.monotonic()
 
     def add_pending(self, counters: dict[str, int] | None = None, events: dict[str, int] | None = None) -> bool:
         accepted = False
@@ -417,6 +450,7 @@ class PersistentFetchCache:
         self.lock_timeout = timeout
         self.lock_path = self.path.with_name(self.path.name + ".lock")
         self.metrics_path = self.path.with_name(self.path.name + ".metrics.json")
+        self.metrics_journal_path = self.metrics_path.with_name(self.metrics_path.name + ".journal")
 
     @classmethod
     def from_env(
@@ -620,9 +654,14 @@ class PersistentFetchCache:
                     self.metrics_path.unlink(missing_ok=True)
                 except OSError as exc:
                     _logger.warning("抓取缓存指标清理失败: %s", type(exc).__name__)
+                try:
+                    self.metrics_journal_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    _logger.warning("抓取缓存指标日志清理失败: %s", type(exc).__name__)
                 _cleanup_orphan_temps(self.metrics_path.parent, self.metrics_path.name)
                 state.take_pending()
                 state.remember(_zero_counters(), {}, gauges=(0, 0))
+                state.reset_journal_sync()
             else:
                 state.remember_gauges((0, 0))
         finally:
@@ -712,13 +751,19 @@ class PersistentFetchCache:
         try:
             discarded_c, discarded_e = state.take_pending()
             zeros = _zero_counters()
-            if not self._write_metrics_locked(zeros, {}):
+            if not self._write_metrics_snapshot_locked(zeros, {}):
                 state.add_pending(discarded_c, discarded_e)
                 return False
+            self._reset_metrics_journal_locked()
+            state.reset_journal_sync()
             state.remember(zeros, {})
             return True
         except Exception as exc:  # noqa: BLE001 - 指标故障不影响主流程
             _logger.warning("抓取缓存指标重置失败，已忽略: %s", type(exc).__name__)
+            try:
+                state.add_pending(discarded_c, discarded_e)
+            except UnboundLocalError:
+                pass
             return False
         finally:
             self._release(holder, fd, kind)
@@ -791,24 +836,24 @@ class PersistentFetchCache:
     def _write_entries_locked(self, entries: dict[str, dict[str, Any]]) -> None:
         _write_json_atomic(self.path, {"version": PERSISTENCE_VERSION, "entries": entries})
 
-    def _read_metrics_locked(self) -> tuple[dict[str, int], dict[str, int]]:
+    def _read_metrics_snapshot_locked(self) -> tuple[dict[str, int], dict[str, int], str | None, bool]:
         counters = _zero_counters()
         events: dict[str, int] = {}
         try:
-            raw = self.metrics_path.read_text(encoding="utf-8")
+            raw_bytes = self.metrics_path.read_bytes()
         except FileNotFoundError:
-            return counters, events
-        except (OSError, UnicodeError) as exc:
+            return counters, events, None, False
+        except OSError as exc:
             _logger.warning("抓取缓存指标文件不可读，按空指标处理: %s", type(exc).__name__)
-            return counters, events
+            return counters, events, None, False
         try:
-            data = json.loads(raw)
-        except (ValueError, RecursionError):
+            data = json.loads(raw_bytes.decode("utf-8"))
+        except (ValueError, UnicodeError, RecursionError):
             _logger.warning("抓取缓存指标文件不是有效 JSON，已重置指标")
-            return counters, events
+            return counters, events, None, False
         if not isinstance(data, dict) or data.get("version") != METRICS_VERSION:
             _logger.warning("抓取缓存指标文件版本或结构不匹配，已重置指标")
-            return counters, events
+            return counters, events, None, False
         raw_counters = data.get("counters")
         if isinstance(raw_counters, dict):
             for name in CORE_METRICS:
@@ -827,9 +872,53 @@ class PersistentFetchCache:
                     and value >= 0
                 ):
                     events[name] = min(value, MAX_COUNTER_VALUE)
-        return counters, events
+        token = hashlib.sha256(raw_bytes).hexdigest()[:16]
+        return counters, events, token, True
 
-    def _write_metrics_locked(self, counters: dict[str, int], events: dict[str, int]) -> bool:
+    def _read_metrics_journal_locked(
+        self, token: str | None
+    ) -> tuple[dict[str, int], dict[str, int], int, int, bool, bool]:
+        """返回 (日志计数, 日志事件, 有效行数, 有效字节, 是否有脏尾, 文件是否存在)。"""
+        jcounters: dict[str, int] = {}
+        jevents: dict[str, int] = {}
+        try:
+            if not self.metrics_journal_path.exists():
+                return jcounters, jevents, 0, 0, False, False
+            file_size = self.metrics_journal_path.stat().st_size
+        except OSError:
+            return jcounters, jevents, 0, 0, True, True
+        if file_size <= 0:
+            return jcounters, jevents, 0, 0, False, True
+        if token is None or file_size > MAX_METRICS_JOURNAL_BYTES:
+            return jcounters, jevents, 0, 0, True, True
+        try:
+            raw = self.metrics_journal_path.read_bytes()
+        except OSError:
+            return jcounters, jevents, 0, 0, True, True
+        pos = 0
+        lines = 0
+        for chunk in raw.splitlines(keepends=True):
+            if not chunk.endswith(b"\n"):
+                break
+            try:
+                record = json.loads(chunk.decode("utf-8"))
+            except (ValueError, UnicodeError, RecursionError):
+                break
+            if not isinstance(record, dict) or record.get("b") != token:
+                break
+            rec_c = record.get("c")
+            rec_e = record.get("e")
+            if (rec_c is not None and not isinstance(rec_c, dict)) or (
+                rec_e is not None and not isinstance(rec_e, dict)
+            ):
+                break
+            jcounters = _merge_counts(jcounters, rec_c, allowed=CORE_METRICS)
+            jevents = _merge_counts(jevents, rec_e, max_keys=MAX_EVENT_KEYS)
+            pos += len(chunk)
+            lines += 1
+        return jcounters, jevents, lines, pos, pos < len(raw), True
+
+    def _write_metrics_snapshot_locked(self, counters: dict[str, int], events: dict[str, int]) -> bool:
         payload = {
             "version": METRICS_VERSION,
             "counters": _counters_view(counters),
@@ -842,30 +931,130 @@ class PersistentFetchCache:
             _logger.warning("抓取缓存指标写入失败，已暂存待重试: %s", type(exc).__name__)
             return False
 
+    def _reset_metrics_journal_locked(self) -> bool:
+        try:
+            self.metrics_journal_path.unlink(missing_ok=True)
+        except OSError as exc:
+            _logger.warning("抓取缓存指标日志清理失败，已忽略: %s", type(exc).__name__)
+            return False
+        self._state().reset_journal_sync()
+        return True
+
+    def _truncate_metrics_journal_locked(self, size: int) -> bool:
+        try:
+            with open(self.metrics_journal_path, "r+b") as handle:
+                handle.truncate(size)
+        except OSError:
+            return False
+        self._state().reset_journal_sync()
+        return True
+
+    def _append_metrics_journal_locked(self, line: bytes, *, sync: bool) -> tuple[bool, bool]:
+        """返回 (整行是否已追加, 是否已 fsync)。整行已写入后 fsync 失败不能再回补 pending，
+        否则下一次读取会把日志行与 pending 叠加成双倍计数。"""
+        fd = -1
+        complete = False
+        synced = False
+        try:
+            self.metrics_journal_path.parent.mkdir(parents=True, exist_ok=True)
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+            fd = os.open(str(self.metrics_journal_path), flags, 0o600)
+            view = memoryview(line)
+            written = 0
+            while written < len(line):
+                chunk = os.write(fd, view[written:])
+                if chunk <= 0:
+                    raise OSError("short journal write")
+                written += chunk
+            complete = True
+            if sync:
+                try:
+                    os.fsync(fd)
+                    synced = True
+                except OSError as exc:
+                    _logger.warning("抓取缓存指标日志 fsync 失败，本次计数已追加但未确认落盘: %s", type(exc).__name__)
+        except OSError as exc:
+            _logger.warning("抓取缓存指标日志写入失败，已暂存待重试: %s", type(exc).__name__)
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        return complete, synced
+
     def _apply_metrics_locked(
         self,
         state: _PathState,
         counters_delta: dict[str, int] | None,
         events_delta: dict[str, int] | None,
     ) -> tuple[dict[str, int], dict[str, int]]:
-        """合并 pending 与本次增量并写指标文件；写失败时恢复 pending 待下次重试。"""
+        """合并快照+日志+pending+本次增量；常规写入只追加日志，达到阈值或读数时压缩。"""
+        held_c: dict[str, int] = {}
+        held_e: dict[str, int] = {}
         try:
-            counters, events = self._read_metrics_locked()
+            counters, events, token, snapshot_ok = self._read_metrics_snapshot_locked()
+            jcounters, jevents, jlines, jbytes, jdirty, _jexists = self._read_metrics_journal_locked(token)
+            counters = _merge_counts(counters, jcounters, allowed=CORE_METRICS)
+            events = _merge_counts(events, jevents, max_keys=MAX_EVENT_KEYS)
             pending_c, pending_e = state.take_pending()
+            held_c, held_e = pending_c, pending_e
             merged_c = _merge_counts(pending_c, counters_delta, allowed=CORE_METRICS)
             merged_e = _merge_counts(pending_e, events_delta, max_keys=MAX_EVENT_KEYS)
             if not merged_c and not merged_e:
                 state.remember(counters, events)
+                if jlines > 0:
+                    if self._write_metrics_snapshot_locked(counters, events):
+                        self._reset_metrics_journal_locked()
+                    elif jdirty:
+                        self._truncate_metrics_journal_locked(jbytes)
+                elif jdirty:
+                    if not self._reset_metrics_journal_locked():
+                        self._truncate_metrics_journal_locked(0)
                 return counters, events
             new_counters = _merge_counts(counters, merged_c, allowed=CORE_METRICS)
             new_events = _merge_counts(events, merged_e, max_keys=MAX_EVENT_KEYS)
-            if self._write_metrics_locked(new_counters, new_events):
-                state.remember(new_counters, new_events)
+            if not snapshot_ok or token is None:
+                # 快照缺失/损坏/被外部替换：先写新的全量快照并丢弃旧日志，保持恢复语义。
+                if self._write_metrics_snapshot_locked(new_counters, new_events):
+                    self._reset_metrics_journal_locked()
+                    state.reset_journal_sync()
+                    state.remember(new_counters, new_events)
+                    return new_counters, new_events
+                state.add_pending(merged_c, merged_e)
                 return new_counters, new_events
-            state.add_pending(merged_c, merged_e)
+            if jdirty:
+                cleaned = (
+                    self._reset_metrics_journal_locked()
+                    if jlines == 0
+                    else self._truncate_metrics_journal_locked(jbytes)
+                )
+                if not cleaned:
+                    state.add_pending(merged_c, merged_e)
+                    return new_counters, new_events
+            line: dict[str, Any] = {"b": token}
+            if merged_c:
+                line["c"] = merged_c
+            if merged_e:
+                line["e"] = merged_e
+            data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+            sync_due = state.journal_sync_due()
+            appended, synced = self._append_metrics_journal_locked(data, sync=sync_due)
+            if not appended:
+                state.add_pending(merged_c, merged_e)
+                return new_counters, new_events
+            state.note_journal_appended(synced=synced)
+            jlines += 1
+            jbytes += len(data)
+            state.remember(new_counters, new_events)
+            if jlines >= METRICS_JOURNAL_COMPACT_LINES or jbytes >= METRICS_JOURNAL_COMPACT_BYTES:
+                if self._write_metrics_snapshot_locked(new_counters, new_events):
+                    self._reset_metrics_journal_locked()
             return new_counters, new_events
         except Exception as exc:  # noqa: BLE001 - 指标故障不影响主流程
             _logger.warning("抓取缓存指标更新失败，已忽略: %s", type(exc).__name__)
+            if held_c or held_e:
+                state.add_pending(held_c, held_e)
             state.add_pending(counters_delta, events_delta)
             cached_c, cached_e, _gauges = state.cached_view()
             return cached_c, cached_e

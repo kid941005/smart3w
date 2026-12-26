@@ -1,7 +1,6 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
 import threading
 import time
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from smart3w_mcp_tools._server import srv
@@ -27,14 +26,16 @@ def _crawl_site(
     path_include: str,
     path_exclude: str,
     job: dict | None = None,
+    concurrency: int = 3,
 ) -> dict[str, object]:
-    """从 seed_url 开始 BFS 递归抓取；每页先取原始 HTML 以发现链接，再压缩正文。"""
+    """从 seed_url 开始按层有界并行 BFS；每页先取原始 HTML 发现链接，再压缩正文。"""
     cancel_event = job.get("cancel_event") if job is not None else None
 
     def _cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
-    queue: deque[tuple[str, int]] = deque([(seed_url, 0)])
+    # frontier 始终为同一深度（或首批候选）的待抓取项；逐层推进保持确定性 BFS 顺序。
+    frontier: list[tuple[str, int]] = [(seed_url, 0)]
     queued: set[str] = {srv.normalize_url(seed_url)}
     visited: set[str] = set()
     results: list[dict] = []
@@ -48,99 +49,145 @@ def _crawl_site(
     deadline_exceeded = False
     budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
     budget_exceeded = False
-    while queue and len(results) < max_pages:
-        if _cancelled():
-            break
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            deadline_exceeded = True
-            break
-        url, depth = queue.popleft()
-        key = srv.normalize_url(url)
-        if key in visited:
-            continue
-        if srv._validate_http_url(url):
-            # 非法 URL 不进入 visited 统计，避免 unique 与 succeeded+failed 不一致
-            if url not in invalid:
-                invalid.append(url)
-            continue
-        visited.add(key)
-        per_fetch_timeout = max(1, min(timeout, int(deadline - time.monotonic())))
-        try:
-            raw = srv._run_fetch_file(
-                url,
-                mode,
-                False,
-                per_fetch_timeout,
-                max_length=0,
-                start_index=0,
-                use_cache=True,
-                respect_robots=respect_robots,
-                cancel_event=cancel_event,
-                deadline=deadline,
-            )
-        except srv.FetchCancelledError:
-            break
-        except srv.FetchTimeoutError as exc:
-            if time.monotonic() >= deadline or "预算已耗尽" in str(exc):
-                deadline_exceeded = True
-                break
-            results.append(
-                {
-                    "success": False,
-                    "url": url,
-                    "mode": mode,
-                    "error": str(exc),
-                    "error_code": exc.error_code,
-                    "depth": depth,
-                }
-            )
-            continue
-        if _cancelled():
-            break
-        if not raw.get("success"):
-            item = dict(raw)
-            item["depth"] = depth
-            results.append(srv.apply_window(item, 0, max_length))
-            if raw.get("error_code") == "FETCH_TIMEOUT" and (
-                time.monotonic() >= deadline or "预算已耗尽" in str(raw.get("error", ""))
-            ):
-                deadline_exceeded = True
-                break
-            continue
-        html = raw.get("content", "")
-        if not budget.reserve(_payload_bytes(raw)):
-            budget_exceeded = True
-            break
-        content = html
-        if compress and not raw.get("format"):
-            if _cancelled():
-                break
-            content = srv._compress_html_text(html) or html
-        item = dict(raw)
-        item["content"] = content
-        item["depth"] = depth
-        item["crawled_url"] = url
-        results.append(srv.apply_window(item, 0, max_length))
+    cancelled = False
+    workers = max(1, min(8, concurrency))
 
-        if depth >= max_depth or raw.get("format"):
-            continue
-        base = raw.get("effective_url") or url
-        for link in srv.extract_links(
-            html,
-            base,
-            same_domain=same_domain,
-            path_include=path_include,
-            path_exclude=path_exclude,
-            max_links=max(max_pages * 5, 100),
-        ):
-            link_key = srv.normalize_url(link["url"])
-            if link_key and link_key not in visited and link_key not in queued:
-                if len(queue) >= queue_limit:
+    def _fetch_raw(url: str) -> dict:
+        remaining = max(0.0, deadline - time.monotonic())
+        per_fetch_timeout = max(1, min(timeout, int(remaining) or 1))
+        return srv._run_fetch_file(
+            url,
+            mode,
+            False,
+            per_fetch_timeout,
+            max_length=0,
+            start_index=0,
+            use_cache=True,
+            respect_robots=respect_robots,
+            cancel_event=cancel_event,
+            deadline=deadline,
+        )
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="smart3w-bfs") as pool:
+        while frontier and len(results) < max_pages:
+            if _cancelled():
+                cancelled = True
+                break
+            if time.monotonic() >= deadline:
+                deadline_exceeded = True
+                break
+
+            # 按发现顺序筛出本层候选；受剩余 max_pages 名额约束，超出部分留待未完成状态。
+            wave: list[tuple[str, int]] = []
+            for url, depth in frontier:
+                if len(wave) >= max_pages - len(results):
+                    # 本层尚有未处理候选，达到 max_pages 上限属于截断。
                     truncated = True
+                    break
+                key = srv.normalize_url(url)
+                if key in visited:
                     continue
-                queued.add(link_key)
-                queue.append((link["url"], depth + 1))
+                if srv._validate_http_url(url):
+                    # 非法 URL 不进入 visited 统计，避免 unique 与 succeeded+failed 不一致
+                    if url not in invalid:
+                        invalid.append(url)
+                    continue
+                visited.add(key)
+                wave.append((url, depth))
+            frontier = []
+            if not wave:
+                continue
+
+            # 按发现顺序处理本层结果；提前退出时取消尚未启动的排队任务，避免预算耗尽后继续抓取。
+            futures = [pool.submit(_fetch_raw, url) for url, _depth in wave]
+            next_frontier: list[tuple[str, int]] = []
+            processed = 0
+            try:
+                for (url, depth), future in zip(wave, futures):
+                    processed += 1
+                    if _cancelled():
+                        cancelled = True
+                        break
+                    try:
+                        raw = future.result()
+                    except srv.FetchCancelledError:
+                        cancelled = True
+                        break
+                    except srv.FetchTimeoutError as exc:
+                        if time.monotonic() >= deadline or "预算已耗尽" in str(exc):
+                            deadline_exceeded = True
+                            break
+                        results.append(
+                            {
+                                "success": False,
+                                "url": url,
+                                "mode": mode,
+                                "error": str(exc),
+                                "error_code": exc.error_code,
+                                "depth": depth,
+                            }
+                        )
+                        continue
+                    if _cancelled():
+                        cancelled = True
+                        break
+                    if not raw.get("success"):
+                        item = dict(raw)
+                        item["depth"] = depth
+                        results.append(srv.apply_window(item, 0, max_length))
+                        if raw.get("error_code") == "FETCH_TIMEOUT" and (
+                            time.monotonic() >= deadline or "预算已耗尽" in str(raw.get("error", ""))
+                        ):
+                            deadline_exceeded = True
+                            break
+                        continue
+                    html = raw.get("content", "")
+                    if not budget.reserve(_payload_bytes(raw)):
+                        budget_exceeded = True
+                        break
+                    content = html
+                    if compress and not raw.get("format"):
+                        if _cancelled():
+                            cancelled = True
+                            break
+                        content = srv._compress_html_text(html) or html
+                    item = dict(raw)
+                    item["content"] = content
+                    item["depth"] = depth
+                    item["crawled_url"] = url
+                    results.append(srv.apply_window(item, 0, max_length))
+
+                    if depth >= max_depth or raw.get("format"):
+                        continue
+                    base = raw.get("effective_url") or url
+                    for link in srv.extract_links(
+                        html,
+                        base,
+                        same_domain=same_domain,
+                        path_include=path_include,
+                        path_exclude=path_exclude,
+                        max_links=max(max_pages * 5, 100),
+                    ):
+                        link_key = srv.normalize_url(link["url"])
+                        if link_key and link_key not in visited and link_key not in queued:
+                            if len(next_frontier) >= queue_limit:
+                                truncated = True
+                                continue
+                            queued.add(link_key)
+                            next_frontier.append((link["url"], depth + 1))
+                    if len(results) >= max_pages:
+                        break
+            finally:
+                # 取消尚未被工作线程取走的任务；已在途任务受 deadline/cancel_event/预算长度约束。
+                for pending in futures[processed:]:
+                    pending.cancel()
+
+            frontier = next_frontier
+            if deadline_exceeded or budget_exceeded or cancelled:
+                break
+            if _cancelled():
+                cancelled = True
+                break
 
     succeeded = sum(1 for item in results if item.get("success"))
     out: dict[str, object] = {
@@ -152,19 +199,19 @@ def _crawl_site(
         "unique": len(results),
         "succeeded": succeeded,
         "failed": len(results) - succeeded,
-        "truncated": bool(queue) or truncated or deadline_exceeded or budget_exceeded,
+        "truncated": bool(frontier) or truncated or deadline_exceeded or budget_exceeded,
         "results": results,
     }
     if deadline_exceeded:
         out["deadline_exceeded"] = True
     if budget_exceeded:
         out["truncated_by_budget"] = True
-    if _cancelled():
+    if cancelled or _cancelled():
         out["cancelled"] = True
     if invalid:
         out["invalid"] = invalid
     if succeeded == 0:
-        if _cancelled():
+        if cancelled or _cancelled():
             out["cancelled"] = True
         else:
             out["error"] = "递归抓取未取得任何页面"
@@ -196,7 +243,7 @@ def smart3w_crawl(
         compress: Whether to extract readable content (True) or raw HTML (False)
         timeout: Per-request timeout in seconds（省略时使用 WebUI 运行期设置）
         max_length: Maximum characters per result (0 = unlimited)
-        concurrency: Parallel workers (1-8，仅显式列表模式)
+        concurrency: 并行工作线程数（1-8；显式列表模式控制批量并发，seed_url 递归模式控制每层并发）
         respect_robots: Whether to respect robots.txt (默认开启)
         seed_url: 递归抓取的种子 URL；提供时进入站点递归模式
         max_depth: 递归深度（1-5；seed_url 模式下显式 0 视为 1；省略时使用 WebUI 运行期设置）
@@ -286,6 +333,7 @@ def smart3w_crawl(
                     path_include,
                     path_exclude,
                     job,
+                    concurrency,
                 ),
                 daemon=True,
                 name=f"smart3w-crawl-{job['job_id'][:8]}",
@@ -323,6 +371,8 @@ def smart3w_crawl(
             same_domain,
             path_include,
             path_exclude,
+            None,
+            concurrency,
         )
 
     if not url_list or len(url_list) > 100:

@@ -106,8 +106,27 @@ class TTLCache:
             self._data.clear()
 
 
+class _RobotsLoad:
+    """一次在途的 robots.txt 加载；并发调用方等待 event 并共享结果或异常。"""
+
+    __slots__ = ("owner", "event", "result", "exception", "waiters")
+
+    def __init__(self, owner: int):
+        self.owner = owner
+        self.event = threading.Event()
+        self.result: urllib.robotparser.RobotFileParser | None = None
+        self.exception: BaseException | None = None
+        # 已加入等待的调用方数量（累计值），供诊断与并发测试确定性同步
+        self.waiters = 0
+
+
 class RobotsChecker:
-    """按 origin（scheme + host + port）缓存 robots.txt，并判断 URL 是否允许抓取。"""
+    """按 origin（scheme + host + port）缓存 robots.txt，并判断 URL 是否允许抓取。
+
+    同一 origin 的并发冷加载会合并为一次在途加载（single-flight）：首个调用方在锁外
+    执行 ``_load``，其余调用方等待并共享同一解析结果或异常。不同 origin 的加载互不
+    阻塞；同一线程在 ``_load`` 内部重入 ``allows`` 时不会等待自身。
+    """
 
     def __init__(
         self,
@@ -124,6 +143,8 @@ class RobotsChecker:
         self.max_entries = max(1, int(max_entries))
         self._cache: dict[tuple[str, str], tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
         self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._inflight: dict[tuple[str, str], _RobotsLoad] = {}
         # 所有 robots.txt 请求（含重定向）都必须经过 URL 策略校验；仅配置
         # SMART3W_PROXY_URL 时显式加代理处理器，未配置时保留 urllib 默认环境行为。
         proxy_handler = urllib_explicit_proxy_handler()
@@ -157,16 +178,34 @@ class RobotsChecker:
         return rp
 
     def _cache_put(self, key: tuple[str, str], rp: urllib.robotparser.RobotFileParser | None) -> None:
-        with self._lock:
+        effective_ttl = self.ttl if rp is not None else self.failure_ttl
+        if effective_ttl <= 0:
+            # ttl=0 表示不缓存；失败条目最长保留 failure_ttl，绝不无限期缓存
+            return
+        with self._cond:
             if len(self._cache) >= self.max_entries and key not in self._cache:
                 oldest = min(self._cache, key=lambda k: self._cache[k][0])
                 self._cache.pop(oldest, None)
             self._cache[key] = (time.monotonic(), rp)
 
+    def _fresh_entry(
+        self, key: tuple[str, str], now: float
+    ) -> tuple[bool, urllib.robotparser.RobotFileParser | None]:
+        entry = self._cache.get(key)
+        if entry is None:
+            return False, None
+        rp = entry[1]
+        ttl = self.ttl if rp is not None else self.failure_ttl
+        if ttl > 0 and now - entry[0] <= ttl:
+            return True, rp
+        return False, None
+
     def allows(self, url: str) -> bool:
         """返回是否允许抓取；无法读取 robots.txt 时放行。
 
-        网络请求在锁外执行，避免某个慢站点阻塞其他域名的检查。
+        网络请求在锁外执行，避免某个慢站点阻塞其他域名的检查；同一 origin 的并发
+        冷加载只执行一次 ``_load``，其余调用方等待并得到等价的结果或异常。异常不
+        写入缓存，后续调用会重新加载；返回 None 的失败条目仅按 failure_ttl 缓存。
         """
         try:
             parsed = urllib.parse.urlsplit(url)
@@ -180,19 +219,56 @@ class RobotsChecker:
         host_part = f"[{host}]" if ":" in host else host
         origin = host_part if port is None else f"{host_part}:{port}"
         key = (scheme, origin)
-        now = time.monotonic()
-        cached = False
+        ident = threading.get_ident()
         rp: urllib.robotparser.RobotFileParser | None = None
-        with self._lock:
-            entry = self._cache.get(key)
-            if entry is not None:
-                ttl = self.ttl if entry[1] is not None else self.failure_ttl
-                if now - entry[0] <= ttl:
-                    rp = entry[1]
-                    cached = True
+        flight: _RobotsLoad | None = None
+        leader = False
+        reentrant = False
+        with self._cond:
+            cached, cached_rp = self._fresh_entry(key, time.monotonic())
+            if not cached:
+                existing = self._inflight.get(key)
+                if existing is None:
+                    flight = _RobotsLoad(ident)
+                    self._inflight[key] = flight
+                    leader = True
+                elif existing.owner == ident:
+                    # 同一线程在 _load 内部重入同 origin：等待自己会死锁，改为独立加载
+                    reentrant = True
+                else:
+                    flight = existing
+                    flight.waiters += 1
+                    self._cond.notify_all()
+            else:
+                rp = cached_rp
         if not cached:
-            rp = self._load(scheme, origin)
-            self._cache_put(key, rp)
+            if leader:
+                assert flight is not None
+                try:
+                    rp = self._load(scheme, origin)
+                    self._cache_put(key, rp)
+                except BaseException as exc:
+                    # 异常不缓存：唤醒等待方共享等价异常，并移除在途条目供后续调用重试
+                    with self._cond:
+                        if self._inflight.get(key) is flight:
+                            del self._inflight[key]
+                        flight.exception = exc
+                        flight.event.set()
+                    raise
+                with self._cond:
+                    if self._inflight.get(key) is flight:
+                        del self._inflight[key]
+                    flight.result = rp
+                    flight.event.set()
+            elif reentrant:
+                rp = self._load(scheme, origin)
+                self._cache_put(key, rp)
+            else:
+                assert flight is not None
+                flight.event.wait()
+                if flight.exception is not None:
+                    raise flight.exception
+                rp = flight.result
         if rp is None:
             return True
         return rp.can_fetch(self.user_agent, url)

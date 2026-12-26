@@ -115,11 +115,9 @@ def _invoke(command: str, payload: bytes, timeout: float = _DEFAULT_TIMEOUT) -> 
             )
             if proc.returncode != 0:
                 return None
-            size = out.tell()
-            if size > limit:
+            raw = _read_bounded_output(out, limit)
+            if raw is None:
                 return None
-            out.seek(0)
-            raw = out.read(limit + 1)
     except (OSError, subprocess.SubprocessError):
         return None
     try:
@@ -129,6 +127,25 @@ def _invoke(command: str, payload: bytes, timeout: float = _DEFAULT_TIMEOUT) -> 
     if not isinstance(data, dict) or not data.get("ok"):
         return None
     return data
+
+
+def _read_bounded_output(out: Any, limit: int) -> bytes | None:
+    """按输出文件的实际大小读取，超限返回 None。
+
+    旧实现每次 ``read(limit + 1)``，默认 64MiB 上限下即使只有几十字节的
+    JSON 也会先申请并读取 64MiB。这里先用 fstat 判断实际写入大小：超过
+    上限时完全不读；否则只读取实际需要的字节，避免读放大。
+    """
+    size = os.fstat(out.fileno()).st_size
+    if size > limit:
+        return None
+    out.seek(0)
+    raw = out.read(size)
+    # 再探测 1 字节：若读取期间仍有写入（例如子进程遗留的后代持有输出句柄），
+    # 保守拒绝，而不是解析可能被截断的 JSON。
+    if out.read(1):
+        return None
+    return raw
 
 
 def _markdown(payload: dict | None) -> str | None:

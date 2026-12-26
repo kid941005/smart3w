@@ -441,6 +441,16 @@ def _provider_object(name: str) -> Any:
     return PROVIDERS.get(name)
 
 
+async def _mutate_and_build_state(version: str, mutation: Callable[[], Any]) -> dict[str, Any]:
+    """在工作线程执行配置写入并生成状态快照，避免文件/状态读取阻塞事件循环。"""
+
+    def run() -> dict[str, Any]:
+        mutation()
+        return build_ui_state(version)
+
+    return await run_in_threadpool(run)
+
+
 class WebUISecurityMiddleware:
     """保护 /ui 挂载点下的 API：Cookie/Bearer 认证、CSRF 头和按 owner 限流。"""
 
@@ -583,7 +593,8 @@ def _make_routes(
 
     @_api
     async def _state(request: Request) -> Response:
-        return JSONResponse(build_ui_state(version))
+        state = await run_in_threadpool(build_ui_state, version)
+        return JSONResponse(state)
 
     @_api
     async def _order(request: Request) -> Response:
@@ -591,8 +602,8 @@ def _make_routes(
         order = body.get("order")
         if not isinstance(order, list):
             raise _HTTPProblem(400, "INVALID_REQUEST", "order 必须是 provider 名称数组")
-        set_provider_order(order)
-        return JSONResponse({"success": True, "state": build_ui_state(version)})
+        state = await _mutate_and_build_state(version, lambda: set_provider_order(order))
+        return JSONResponse({"success": True, "state": state})
 
     @_api
     async def _default_provider(request: Request) -> Response:
@@ -600,8 +611,8 @@ def _make_routes(
         value = body.get("value")
         if not isinstance(value, str) or not value.strip():
             raise _HTTPProblem(400, "INVALID_REQUEST", "value 不能为空")
-        set_default_provider(value)
-        return JSONResponse({"success": True, "state": build_ui_state(version)})
+        state = await _mutate_and_build_state(version, lambda: set_default_provider(value))
+        return JSONResponse({"success": True, "state": state})
 
     @_api
     async def _free_providers(request: Request) -> Response:
@@ -609,8 +620,8 @@ def _make_routes(
         names = body.get("providers")
         if not isinstance(names, list):
             raise _HTTPProblem(400, "INVALID_REQUEST", "providers 必须是 provider 名称数组")
-        set_free_providers(names)
-        return JSONResponse({"success": True, "state": build_ui_state(version)})
+        state = await _mutate_and_build_state(version, lambda: set_free_providers(names))
+        return JSONResponse({"success": True, "state": state})
 
     @_api
     async def _searxng_instance(request: Request) -> Response:
@@ -620,8 +631,8 @@ def _make_routes(
         url = body.get("url")
         if url is not None and not isinstance(url, str):
             raise _HTTPProblem(400, "INVALID_REQUEST", "url 必须是字符串或 null")
-        set_searxng_instance(url)
-        return JSONResponse({"success": True, "state": build_ui_state(version)})
+        state = await _mutate_and_build_state(version, lambda: set_searxng_instance(url))
+        return JSONResponse({"success": True, "state": state})
 
     @_api
     async def _runtime_settings(request: Request) -> Response:
@@ -631,8 +642,8 @@ def _make_routes(
         updates = body.get("updates")
         if not isinstance(updates, dict):
             raise _HTTPProblem(400, "INVALID_REQUEST", "updates 必须是对象")
-        set_runtime_settings(updates)
-        return JSONResponse({"success": True, "state": build_ui_state(version)})
+        state = await _mutate_and_build_state(version, lambda: set_runtime_settings(updates))
+        return JSONResponse({"success": True, "state": state})
 
     @_api
     async def _provider_usage(request: Request) -> Response:
@@ -648,8 +659,8 @@ def _make_routes(
         enabled = body.get("enabled")
         if not isinstance(enabled, bool):
             raise _HTTPProblem(400, "INVALID_REQUEST", "enabled 必须是布尔值")
-        set_provider_enabled(name, enabled)
-        return JSONResponse({"success": True, "state": build_ui_state(version)})
+        state = await _mutate_and_build_state(version, lambda: set_provider_enabled(name, enabled))
+        return JSONResponse({"success": True, "state": state})
 
     @_api
     async def _add_key(request: Request) -> Response:
@@ -666,11 +677,15 @@ def _make_routes(
         if len(cleaned) > 8192 or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
             raise _HTTPProblem(400, "INVALID_KEY", "API Key 格式无效")
         fingerprint = key_fingerprint(name, cleaned)
-        existing = provider_key_entries(name)
-        if any(item.get("fingerprint") == fingerprint for item in existing):
-            raise _HTTPProblem(409, "KEY_DUPLICATE", "该 API Key 已存在（环境变量或 WebUI 配置），无需重复添加")
-        add_provider_key(name, cleaned)
-        return JSONResponse({"success": True, "state": build_ui_state(version)})
+
+        def add_key() -> None:
+            existing = provider_key_entries(name)
+            if any(item.get("fingerprint") == fingerprint for item in existing):
+                raise _HTTPProblem(409, "KEY_DUPLICATE", "该 API Key 已存在（环境变量或 WebUI 配置），无需重复添加")
+            add_provider_key(name, cleaned)
+
+        state = await _mutate_and_build_state(version, add_key)
+        return JSONResponse({"success": True, "state": state})
 
     @_api
     async def _delete_key(request: Request) -> Response:
@@ -678,8 +693,8 @@ def _make_routes(
         if name == SEARXNG:
             raise _HTTPProblem(400, "KEY_NOT_APPLICABLE", "SearXNG 不使用 API Key")
         fingerprint = str(request.path_params.get("fingerprint") or "").strip()
-        remove_provider_key(name, fingerprint)
-        return JSONResponse({"success": True, "state": build_ui_state(version)})
+        state = await _mutate_and_build_state(version, lambda: remove_provider_key(name, fingerprint))
+        return JSONResponse({"success": True, "state": state})
 
     @_api
     async def _test_provider(request: Request) -> Response:

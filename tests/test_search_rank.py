@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 
+import smart3w_rank as rank_mod
 from smart3w_query import parse_query
 from smart3w_rank import (
     authority_score,
@@ -134,6 +135,42 @@ def test_dedupe_merges_near_duplicates_and_providers():
     merged = dedupe_results([first, second], "same result")
     assert len(merged) == 1
     assert merged[0]["providers"] == ["deepseek", "tavily"]
+
+
+def test_dedupe_reranks_only_merged_targets(monkeypatch):
+    original_rank_result = rank_mod.rank_result
+    calls = []
+
+    def counting_rank_result(result, query, intent="", now=None):
+        calls.append(result.get("url"))
+        return original_rank_result(result, query, intent, now=now)
+
+    monkeypatch.setattr(rank_mod, "rank_result", counting_rank_result)
+    first = {
+        "title": "Same result title for ranking cache",
+        "url": "https://a.example/post",
+        "snippet": "same snippet text repeated enough for duplicate detection",
+        "providers": ["deepseek"],
+    }
+    unchanged = {
+        "title": "Completely distinct database indexing guide",
+        "url": "https://c.example/database",
+        "snippet": "unrelated content about B-tree storage and query planning",
+    }
+    second = {
+        "title": "Same result title for ranking cache",
+        "url": "https://b.example/post",
+        "snippet": "same snippet text repeated enough for duplicate detection",
+        "providers": ["tavily"],
+    }
+    merged = dedupe_results([first, unchanged, second], "same result database indexing")
+    assert len(merged) == 2
+    assert calls == [
+        "https://a.example/post",
+        "https://c.example/database",
+        "https://b.example/post",
+        "https://a.example/post",
+    ]
 
 
 def test_select_diverse_caps_same_domain_and_backfills():

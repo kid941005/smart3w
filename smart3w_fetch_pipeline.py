@@ -1,0 +1,652 @@
+"""In-process fetch pipeline: HTTP engines, browser fallback, parsing and compression.
+
+热路径抓取不再为每个静态页面派生多个短命 Python 进程：HTTP 抓取、页面元数据、
+文档解析与正文压缩都在当前进程中完成，仅在确实需要浏览器渲染时启动 scrapling。
+安全策略、逐跳 SSRF/robots/DNS 固定、条件请求和最终 URL 复检仍由既有模块统一负责。
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from smart3w_dates import extract_page_metadata
+from smart3w_document import DocumentError, NotADocument, extract_document_file
+from smart3w_page_quality import assess_page_quality
+from smart3w_url_utils import url_policy_error
+
+SCRIPT_DIR = Path(__file__).resolve().parent / "scripts"
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+DOCUMENT_TYPES = frozenset({
+    "application/pdf", "application/msword", "application/vnd.ms-excel",
+    "application/vnd.ms-powerpoint", "text/csv", "application/csv",
+})
+DOCUMENT_SUFFIXES = (".pdf", ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt", ".csv")
+
+
+class PipelineError(RuntimeError):
+    """进程内抓取失败；error_code 与 MCP FetchError 子类保持一致。"""
+
+    def __init__(self, message: str, error_code: str = "FETCH_FAILED") -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
+class PipelineCancelled(PipelineError):
+    def __init__(self, message: str = "抓取已取消") -> None:
+        super().__init__(message, "FETCH_CANCELLED")
+
+
+class PipelineTimeout(PipelineError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "FETCH_TIMEOUT")
+
+
+@lru_cache(maxsize=1)
+def _engine() -> Any:
+    path = SCRIPT_DIR / "smart3w_http.py"
+    spec = importlib.util.spec_from_file_location("smart3w_http_engine", path)
+    if spec is None or spec.loader is None:
+        raise PipelineError(f"无法加载 HTTP 抓取器: {path}", "FETCH_UNAVAILABLE")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _env_int(name: str, default: int, minimum: int = 0) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, value)
+
+
+def _max_redirects() -> int:
+    return _env_int("SMART3W_MAX_REDIRECTS", 10, 0)
+
+
+def _user_agent() -> str:
+    return (os.getenv("SMART3W_USER_AGENT") or DEFAULT_USER_AGENT).strip() or DEFAULT_USER_AGENT
+
+
+def _raise_if_stopped(cancel_event: threading.Event | None, deadline: float | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise PipelineCancelled()
+    if deadline is not None and time.monotonic() >= deadline:
+        raise PipelineTimeout("请求预算已耗尽，抓取已停止")
+
+
+def _attempt_timeout(timeout: int, deadline: float | None) -> int:
+    if deadline is None:
+        return max(1, int(timeout))
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise PipelineTimeout("请求预算已耗尽，抓取已停止")
+    return max(1, min(int(timeout), int(left) or 1))
+
+
+def _read_meta(path: str) -> dict[str, Any]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _sleep_backoff(
+    attempt: int,
+    meta_path: str,
+    cancel_event: threading.Event | None,
+    deadline: float | None,
+    base_override_ms: int = 0,
+) -> None:
+    base = base_override_ms or _env_int("SMART3W_RETRY_BASE_MS", 500, 0)
+    cap = _env_int("SMART3W_RETRY_MAX_MS", 8000, 0)
+    retry_after_cap = _env_int("SMART3W_RETRY_AFTER_MAX_MS", 30000, 0)
+    shift = min(max(attempt - 1, 0), 6)
+    delay_ms = min(base * (1 << shift), cap)
+    low = delay_ms // 2
+    jittered = low + random.randint(0, max(0, delay_ms - low)) if delay_ms > 0 else 0
+    try:
+        retry_after = int(_read_meta(meta_path).get("retry_after") or 0)
+    except (TypeError, ValueError):
+        retry_after = 0
+    if 0 < retry_after <= 300:
+        jittered = max(jittered, min(retry_after * 1000, retry_after_cap))
+    if jittered <= 0:
+        return
+    delay = jittered / 1000.0
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PipelineTimeout("请求预算已耗尽，抓取已停止")
+        delay = min(delay, remaining)
+    if cancel_event is not None:
+        if cancel_event.wait(delay):
+            raise PipelineCancelled()
+    else:
+        time.sleep(delay)
+    _raise_if_stopped(cancel_event, deadline)
+
+
+def _is_timeout_error(exc: BaseException) -> bool:
+    if isinstance(exc, TimeoutError):
+        return True
+    return "Timeout" in type(exc).__name__
+
+
+def _http_via(
+    engine_name: str,
+    url: str,
+    out_path: str,
+    effective_path: str,
+    http_meta_path: str,
+    *,
+    timeout: int,
+    max_attempts: int,
+    accept_html: bool,
+    conditional: dict[str, str],
+    cancel_event: threading.Event | None,
+    deadline: float | None,
+    robots_checker: object | None,
+) -> tuple[str, str, str]:
+    """返回 (status, method, detail)；status = ok | not_modified | failed | unavailable。"""
+    engine = _engine()
+    method = "python-http" if engine_name == "python" else "curl"
+    last_error = ""
+    for attempt in range(1, max_attempts + 1):
+        _raise_if_stopped(cancel_event, deadline)
+        Path(out_path).unlink(missing_ok=True)
+        Path(http_meta_path).unlink(missing_ok=True)
+        try:
+            content_type = engine.fetch_url(
+                url,
+                out_path,
+                timeout=_attempt_timeout(timeout, deadline),
+                user_agent=_user_agent(),
+                max_redirects=_max_redirects(),
+                effective_url_path=effective_path,
+                respect_robots=robots_checker is not None,
+                engine=engine_name,
+                if_none_match=conditional.get("if_none_match", ""),
+                if_modified_since=conditional.get("if_modified_since", ""),
+                http_meta_path=http_meta_path,
+                robots_checker=robots_checker,
+                accept_html=accept_html,
+            )
+            if Path(out_path).is_file() and Path(out_path).stat().st_size > 0:
+                return "ok", method, str(content_type or "")
+            last_error = "上游返回空内容"
+        except engine.HTTPNotModified:
+            return "not_modified", method, ""
+        except engine.BlockedURLError as exc:
+            detail = str(exc)
+            code = "ROBOTS_BLOCKED" if "robots" in detail.lower() else "SSRF_BLOCKED"
+            raise PipelineError(f"URL 被安全策略拒绝: {detail}", code) from exc
+        except engine.HTTPXUnavailable as exc:
+            return "unavailable", method, str(exc)
+        except Exception as exc:  # noqa: BLE001 - 单个引擎失败按既有降级链继续
+            last_error = str(exc) or type(exc).__name__
+            if _is_timeout_error(exc):
+                last_error = f"抓取超时: {last_error}"
+        if attempt < max_attempts:
+            _sleep_backoff(attempt + 1, http_meta_path, cancel_event, deadline)
+    return "failed", method, last_error
+
+
+def _terminate_process_tree(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=5)
+            return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            import signal
+            killpg = getattr(os, "killpg", None)
+            getpgid = getattr(os, "getpgid", None)
+            if killpg is not None and getpgid is not None:
+                killpg(getpgid(proc.pid), signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _browser_env() -> dict[str, str]:
+    env = dict(os.environ)
+    for key in ("SMART3W_AUTH_TOKEN", "SMART3W_AUTH_TOKENS"):
+        env.pop(key, None)
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return env
+
+
+def _browser_once(
+    kind: str,
+    url: str,
+    out_path: str,
+    effective_path: str,
+    *,
+    timeout: int,
+    cancel_event: threading.Event | None,
+    deadline: float | None,
+) -> tuple[int, str]:
+    args = [sys.executable, str(SCRIPT_DIR / "scrapling_extract.py"), kind, url, out_path]
+    if effective_path:
+        args.extend(["--effective-url", effective_path])
+    proxy = (os.getenv("SMART3W_PROXY_URL") or "").strip()
+    if proxy:
+        args.extend(["--proxy", proxy])
+    args.extend(["--real-chrome", "--timeout-ms", str(max(1, int(timeout)) * 1000)])
+    if kind == "stealthy":
+        args.extend(["--headless", "--solve-cloudflare"])
+    _raise_if_stopped(cancel_event, deadline)
+    Path(out_path).unlink(missing_ok=True)
+    if effective_path:
+        Path(effective_path).unlink(missing_ok=True)
+    popen_kwargs: dict[str, Any] = {}
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+    with tempfile.TemporaryFile() as stdout_handle, tempfile.TemporaryFile() as stderr_handle:
+        try:
+            proc = subprocess.Popen(args, stdout=stdout_handle, stderr=stderr_handle, env=_browser_env(), **popen_kwargs)
+        except OSError as exc:
+            return 1, f"无法启动浏览器抓取器: {exc}"
+        wall_deadline = time.monotonic() + max(1, int(timeout)) + 30
+        if deadline is not None:
+            wall_deadline = min(wall_deadline, deadline)
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                break
+            if cancel_event is not None and cancel_event.is_set():
+                _terminate_process_tree(proc)
+                Path(out_path).unlink(missing_ok=True)
+                if effective_path:
+                    Path(effective_path).unlink(missing_ok=True)
+                raise PipelineCancelled()
+            if time.monotonic() >= wall_deadline:
+                _terminate_process_tree(proc)
+                Path(out_path).unlink(missing_ok=True)
+                if effective_path:
+                    Path(effective_path).unlink(missing_ok=True)
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise PipelineTimeout("请求预算已耗尽，抓取已停止")
+                return 1, "浏览器抓取超时"
+            time.sleep(0.05)
+        stderr_handle.seek(0)
+        detail = stderr_handle.read(65536).decode("utf-8", errors="replace").strip()
+        stdout_handle.seek(0)
+        if not detail:
+            detail = stdout_handle.read(65536).decode("utf-8", errors="replace").strip()
+        return int(rc), detail
+
+
+def _verify_browser_effective(effective_path: str) -> None:
+    try:
+        effective = Path(effective_path).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return
+    if not effective:
+        return
+    error = url_policy_error(effective)
+    if error:
+        raise PipelineError(f"最终 URL 被安全策略拒绝: {error}", "SSRF_BLOCKED")
+
+
+def _browser_render(
+    kind: str,
+    url: str,
+    out_path: str,
+    effective_path: str,
+    *,
+    timeout: int,
+    max_attempts: int,
+    cancel_event: threading.Event | None,
+    deadline: float | None,
+) -> tuple[bool, str]:
+    """返回 (成功, 错误/方法)。rc=2 视为安全拒绝，不重试。"""
+    last_error = ""
+    for attempt in range(1, max_attempts + 1):
+        _raise_if_stopped(cancel_event, deadline)
+        rc, detail = _browser_once(
+            kind, url, out_path, effective_path, timeout=_attempt_timeout(timeout, deadline),
+            cancel_event=cancel_event, deadline=deadline,
+        )
+        if rc == 2:
+            Path(out_path).unlink(missing_ok=True)
+            Path(effective_path).unlink(missing_ok=True)
+            raise PipelineError(detail or "URL 被安全策略拒绝（浏览器抓取）", "SSRF_BLOCKED")
+        if rc == 0 and Path(out_path).is_file() and Path(out_path).stat().st_size > 0:
+            try:
+                _verify_browser_effective(effective_path)
+            except PipelineError:
+                Path(out_path).unlink(missing_ok=True)
+                Path(effective_path).unlink(missing_ok=True)
+                raise
+            return True, ""
+        Path(out_path).unlink(missing_ok=True)
+        if effective_path:
+            Path(effective_path).unlink(missing_ok=True)
+        last_error = detail or (f"浏览器返回空内容 (exit {rc})" if rc == 0 else f"浏览器抓取失败 (exit {rc})")
+        if attempt < max_attempts:
+            _sleep_backoff(attempt + 1, "", cancel_event, deadline, base_override_ms=1000)
+    return False, last_error
+
+
+def _try_browser_upgrade(
+    url: str,
+    out_path: str,
+    effective_path: str,
+    *,
+    compress: bool,
+    timeout: int,
+    max_attempts: int,
+    cancel_event: threading.Event | None,
+    deadline: float | None,
+) -> tuple[str | None, str]:
+    """smart 降级：scrapling-http → stealthy；压缩模式下逐个做页面质量门控。"""
+    failures: list[str] = []
+    for kind, label in (("fetch", "scrapling-http"), ("stealthy", "scrapling-stealthy")):
+        ok, detail = _browser_render(
+            kind, url, out_path, effective_path, timeout=timeout, max_attempts=max_attempts,
+            cancel_event=cancel_event, deadline=deadline,
+        )
+        if not ok:
+            if detail:
+                failures.append(detail)
+            continue
+        if compress:
+            try:
+                raw = Path(out_path).read_bytes()
+                verdict = assess_page_quality(raw, "text/html")
+            except Exception:  # noqa: BLE001 - 质量检查不可用沿用当前结果
+                verdict = {"verdict": "ok"}
+            if verdict.get("verdict") == "suspect":
+                failures.append(f"{label} 渲染结果仍疑似 JS 外壳/反爬挑战页")
+                continue
+        return label, ""
+    Path(out_path).unlink(missing_ok=True)
+    Path(effective_path).unlink(missing_ok=True)
+    return None, "; ".join(failures)
+
+
+def _decode_page_html(raw: bytes) -> str:
+    if raw.startswith(b"%PDF") or raw.startswith(b"PK"):
+        return ""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    for encoding in ("utf-8-sig", "gb18030", "utf-16", "latin-1"):
+        try:
+            return raw.decode(encoding)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _write_page_meta(raw_path: str, url: str, content_type: str, meta_path: str) -> None:
+    if not meta_path:
+        return
+    data: dict[str, str] = {}
+    try:
+        lower = content_type.lower()
+        if not lower or any(token in lower for token in ("html", "xml", "text/plain")):
+            raw = Path(raw_path).read_bytes()[:2_000_000]
+            data = extract_page_metadata(_decode_page_html(raw), url)
+    except Exception:  # noqa: BLE001 - 元数据失败不影响正文
+        data = {}
+    try:
+        Path(meta_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(meta_path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _maybe_document(raw_path: str, url: str, content_type: str) -> bool:
+    base_type = content_type.split(";", 1)[0].strip().lower()
+    if base_type in DOCUMENT_TYPES or base_type.startswith("application/vnd.openxmlformats-officedocument."):
+        return True
+    path_only = url.split("?", 1)[0].lower()
+    if path_only.endswith(DOCUMENT_SUFFIXES):
+        return True
+    try:
+        with open(raw_path, "rb") as handle:
+            head = handle.read(4)
+    except OSError:
+        return False
+    if head.startswith(b"%PDF"):
+        return True
+    if head.startswith(b"PK"):
+        try:
+            with zipfile.ZipFile(raw_path) as archive:
+                names = set(archive.namelist())
+            return "[Content_Types].xml" in names and any(
+                name.startswith(("word/", "xl/", "ppt/")) for name in names
+            )
+        except (OSError, zipfile.BadZipFile, ValueError):
+            return False
+    return False
+
+
+def _write_atomic_text(path: str, text: str) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, target)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _postprocess(
+    url: str,
+    out_path: str,
+    meta_path: str,
+    content_type: str,
+    *,
+    compress: bool,
+    log: list[str],
+) -> None:
+    _write_page_meta(out_path, url, content_type, meta_path)
+    if _maybe_document(out_path, url, content_type):
+        try:
+            parsed = extract_document_file(out_path, content_type, url)
+        except NotADocument:
+            parsed = None
+        except DocumentError as exc:
+            raise PipelineError(f"文档解析失败: {exc}") from exc
+        if parsed is not None:
+            markdown = parsed.get("markdown") or ""
+            _write_atomic_text(out_path, markdown)
+            summary = {key: value for key, value in parsed.items() if key != "markdown"}
+            summary["chars"] = len(markdown)
+            log.append("__SMART3W_DOCUMENT__ " + json.dumps(summary, ensure_ascii=False))
+            return
+    lower_type = content_type.lower()
+    if not compress:
+        return
+    if lower_type.startswith("text/markdown"):
+        log.append("检测到 text/markdown，跳过 HTML 压缩")
+        return
+    from smart3w_core import compress_html, compress_wechat
+
+    compressed_path = out_path + ".compressed.part"
+    Path(compressed_path).unlink(missing_ok=True)
+    try:
+        ok = False
+        if "mp.weixin.qq.com" in url:
+            ok = compress_wechat(out_path, compressed_path)
+        if not ok:
+            ok = compress_html(out_path, compressed_path)
+        if ok and Path(compressed_path).is_file() and Path(compressed_path).stat().st_size > 0:
+            os.replace(compressed_path, out_path)
+    except Exception as exc:  # noqa: BLE001 - 压缩失败回退原始内容
+        log.append(f"压缩失败，保留原始内容: {exc}")
+    finally:
+        Path(compressed_path).unlink(missing_ok=True)
+
+
+def fetch_to_file(
+    url: str,
+    mode: str,
+    out_path: str,
+    *,
+    compress: bool,
+    timeout: int,
+    max_attempts: int = 2,
+    respect_robots: bool = False,
+    accept_html: bool = False,
+    conditional: dict[str, str] | None = None,
+    effective_path: str = "",
+    meta_path: str = "",
+    http_meta_path: str = "",
+    cancel_event: threading.Event | None = None,
+    deadline: float | None = None,
+    robots_checker: object | None = None,
+) -> dict[str, Any]:
+    """执行抓取后的全部后处理，返回 {success, method, log, not_modified?}。
+
+    输出文件写入 out_path；失败抛 PipelineError（含 error_code）。
+    """
+    if mode not in ("get", "fetch", "stealthy", "smart"):
+        raise PipelineError(f"未知抓取模式: {mode}")
+    _raise_if_stopped(cancel_event, deadline)
+    conditional = conditional or {}
+    checker = robots_checker if respect_robots else None
+    method: str | None = None
+    content_type = ""
+    log: list[str] = []
+    failures: list[str] = []
+    not_modified = False
+
+    if mode in ("get", "smart"):
+        if mode == "get":
+            engines = ("python", "curl")
+        else:
+            engines = ("python", "curl")
+        for engine_name in engines:
+            status, used_method, detail = _http_via(
+                engine_name, url, out_path, effective_path, http_meta_path,
+                timeout=timeout, max_attempts=max_attempts, accept_html=accept_html,
+                conditional=conditional, cancel_event=cancel_event, deadline=deadline,
+                robots_checker=checker,
+            )
+            if status == "ok":
+                method = used_method
+                content_type = detail
+                break
+            if status == "not_modified":
+                method = used_method
+                not_modified = True
+                break
+            if status == "failed" and detail:
+                failures.append(f"{used_method}: {detail}")
+            if status == "unavailable" and detail:
+                failures.append(detail)
+        if method is None and mode == "get":
+            _raise_if_stopped(cancel_event, deadline)
+            raise PipelineError("抓取失败: " + ("; ".join(failures) or "所有 HTTP 策略均失败"))
+
+    if mode == "smart" and not not_modified:
+        if method is not None:
+            if compress:
+                try:
+                    verdict = assess_page_quality(Path(out_path).read_bytes(), content_type)
+                except Exception:  # noqa: BLE001
+                    verdict = {"verdict": "ok"}
+                if verdict.get("verdict") == "suspect":
+                    backup = Path(out_path).read_bytes()
+                    backup_effective = (
+                        Path(effective_path).read_text(encoding="utf-8", errors="replace")
+                        if effective_path and Path(effective_path).is_file() else None
+                    )
+                    original_method, original_type = method, content_type
+                    browser_method, browser_error = _try_browser_upgrade(
+                        url, out_path, effective_path, compress=True, timeout=timeout,
+                        max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+                    )
+                    if browser_method:
+                        method, content_type = browser_method, "text/html"
+                        log.append(f"页面质量门控已通过浏览器渲染升级: {method}")
+                    else:
+                        Path(out_path).write_bytes(backup)
+                        if backup_effective is not None and effective_path:
+                            Path(effective_path).write_text(backup_effective, encoding="utf-8")
+                        method, content_type = original_method, original_type
+                        log.append(f"浏览器未得到更高质量的页面，保留原 {method} 结果: {browser_error}")
+        else:
+            browser_method, browser_error = _try_browser_upgrade(
+                url, out_path, effective_path, compress=compress, timeout=timeout,
+                max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+            )
+            if browser_method:
+                method, content_type = browser_method, "text/html"
+            else:
+                _raise_if_stopped(cancel_event, deadline)
+                details = [detail for detail in ("HTTP: " + "; ".join(failures) if failures else "", browser_error) if detail]
+                raise PipelineError("smart 模式所有策略均失败" + (": " + "; ".join(details) if details else ""))
+
+    if mode == "fetch":
+        ok, detail = _browser_render(
+            "fetch", url, out_path, effective_path, timeout=timeout,
+            max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+        )
+        if not ok:
+            _raise_if_stopped(cancel_event, deadline)
+            raise PipelineError("fetch 模式抓取失败" + (f": {detail}" if detail else ""))
+        method, content_type = "scrapling-http", "text/html"
+    elif mode == "stealthy":
+        ok, detail = _browser_render(
+            "stealthy", url, out_path, effective_path, timeout=timeout,
+            max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+        )
+        if not ok:
+            _raise_if_stopped(cancel_event, deadline)
+            raise PipelineError("stealthy 模式抓取失败" + (f": {detail}" if detail else ""))
+        method, content_type = "scrapling-stealthy", "text/html"
+
+    assert method is not None
+    if not not_modified:
+        _postprocess(url, out_path, meta_path, content_type, compress=compress, log=log)
+    log.append(f"方法: {method}")
+    return {
+        "success": True,
+        "method": method,
+        "log": "\n".join(line for line in log if line),
+        "not_modified": not_modified,
+    }

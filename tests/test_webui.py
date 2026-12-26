@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -1290,3 +1291,153 @@ def test_cache_metrics_state_is_auth_protected_and_defaults_disabled(make_ui, mo
         assert anonymous.status_code == 401 and 'cache_metrics' not in anonymous.text
     finally:
         metrics.reset_metrics()
+
+
+# ---------- 状态/配置读写不阻塞事件循环 ----------
+
+
+def _record_offloaded_work(monkeypatch):
+    """记录 run_in_threadpool 的调用线程（事件循环）与 build_ui_state 的执行线程。"""
+    events = []
+    loop_threads = []
+    original_run = ui.run_in_threadpool
+    original_build = ui.build_ui_state
+
+    async def recording_run(func, *args, **kwargs):
+        loop_threads.append(threading.get_ident())
+        return await original_run(func, *args, **kwargs)
+
+    def recording_build(version: str = ""):
+        events.append(("state", threading.get_ident()))
+        return original_build(version)
+
+    monkeypatch.setattr(ui, "run_in_threadpool", recording_run)
+    monkeypatch.setattr(ui, "build_ui_state", recording_build)
+    return events, loop_threads
+
+
+def test_state_reads_run_off_event_loop_thread(make_ui, monkeypatch):
+    env = _logged_in(make_ui)
+    events, loop_threads = _record_offloaded_work(monkeypatch)
+    response = env.client.get("/ui/api/state")
+    assert response.status_code == 200
+    assert response.json()["providers"]
+    assert len(loop_threads) == 1
+    assert [kind for kind, _ in events] == ["state"]
+    loop_thread = loop_threads[0]
+    worker_thread = events[0][1]
+    assert loop_thread != threading.get_ident()
+    assert worker_thread != loop_thread
+    assert worker_thread != threading.get_ident()
+
+
+@pytest.mark.parametrize(
+    ("path", "payload", "mutation_attr"),
+    [
+        ("/ui/api/order", {"order": list(reversed(DEFAULT_ORDER))}, "set_provider_order"),
+        ("/ui/api/default-provider", {"value": "deepseek"}, "set_default_provider"),
+        ("/ui/api/free-providers", {"providers": ["brave", "exa"]}, "set_free_providers"),
+        ("/ui/api/searxng-instance", {"url": "https://searxng.example.com:59826"}, "set_searxng_instance"),
+        ("/ui/api/runtime-settings", {"updates": {"fetch_timeout": 40}}, "set_runtime_settings"),
+        ("/ui/api/providers/exa/enabled", {"enabled": False}, "set_provider_enabled"),
+        ("/ui/api/providers/exa/keys", {"key": "exa-unit-secret-0000000000000077"}, "add_provider_key"),
+    ],
+)
+def test_config_mutations_and_state_snapshot_run_off_loop_in_one_worker(
+    make_ui, monkeypatch, path, payload, mutation_attr
+):
+    env = _logged_in(make_ui)
+    events, loop_threads = _record_offloaded_work(monkeypatch)
+    original_mutation = getattr(ui, mutation_attr)
+    mutation_calls = []
+
+    def recording_mutation(*args, **kwargs):
+        mutation_calls.append(args)
+        events.append(("mutation", threading.get_ident()))
+        return original_mutation(*args, **kwargs)
+
+    monkeypatch.setattr(ui, mutation_attr, recording_mutation)
+    response = env.client.post(path, json=payload, headers=CSRF)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["success"] is True and body["state"]["providers"]
+    assert len(mutation_calls) == 1
+    assert len(loop_threads) == 1
+    assert [kind for kind, _ in events] == ["mutation", "state"]
+    loop_thread = loop_threads[0]
+    mutation_thread = events[0][1]
+    state_thread = events[1][1]
+    assert mutation_thread == state_thread
+    assert mutation_thread != loop_thread
+    assert mutation_thread != threading.get_ident()
+
+
+def test_key_deletion_and_state_snapshot_run_off_loop_in_one_worker(make_ui, monkeypatch):
+    env = _logged_in(make_ui)
+    secret = "exa-unit-secret-0000000000000088"
+    added = env.client.post("/ui/api/providers/exa/keys", json={"key": secret}, headers=CSRF)
+    assert added.status_code == 200
+    fingerprint = key_fingerprint("exa", secret)
+    events, loop_threads = _record_offloaded_work(monkeypatch)
+    original_remove = ui.remove_provider_key
+    removed = []
+
+    def recording_remove(name, fp):
+        events.append(("mutation", threading.get_ident()))
+        removed.append((name, fp))
+        return original_remove(name, fp)
+
+    monkeypatch.setattr(ui, "remove_provider_key", recording_remove)
+    response = env.client.delete(f"/ui/api/providers/exa/keys/{fingerprint}", headers=CSRF)
+    assert response.status_code == 200, response.text
+    assert secret not in response.text
+    assert _provider(response.json()["state"], "exa")["key_count"] == 0
+    assert removed == [("exa", fingerprint)]
+    assert [kind for kind, _ in events] == ["mutation", "state"]
+    assert len(loop_threads) == 1
+    assert events[0][1] == events[1][1]
+    assert events[0][1] != loop_threads[0]
+
+
+def test_duplicate_key_rejection_from_worker_keeps_error_contract(make_ui, monkeypatch):
+    env = _logged_in(make_ui)
+    secret = "exa-unit-secret-0000000000000099"
+    first = env.client.post("/ui/api/providers/exa/keys", json={"key": secret}, headers=CSRF)
+    assert first.status_code == 200
+    events, loop_threads = _record_offloaded_work(monkeypatch)
+    original_entries = ui.provider_key_entries
+
+    def recording_entries(name):
+        events.append(("entries", threading.get_ident()))
+        return original_entries(name)
+
+    def fail_add(*args, **kwargs):
+        raise AssertionError("duplicate key must not be added")
+
+    monkeypatch.setattr(ui, "provider_key_entries", recording_entries)
+    monkeypatch.setattr(ui, "add_provider_key", fail_add)
+    duplicate = env.client.post("/ui/api/providers/exa/keys", json={"key": secret}, headers=CSRF)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error_code"] == "KEY_DUPLICATE"
+    assert secret not in duplicate.text
+    assert [kind for kind, _ in events] == ["entries"]
+    assert len(loop_threads) == 1
+    assert events[0][1] != loop_threads[0]
+
+
+def test_corrupt_config_error_from_worker_keeps_409_contract(make_ui, ui_env, monkeypatch):
+    env = _logged_in(make_ui)
+    ui_env.parent.mkdir(parents=True, exist_ok=True)
+    ui_env.write_text("{broken json", encoding="utf-8")
+    events, loop_threads = _record_offloaded_work(monkeypatch)
+    state_response = env.client.get("/ui/api/state")
+    assert state_response.status_code == 200
+    assert state_response.json()["config_error"]
+    mutation = env.client.post("/ui/api/order", json={"order": DEFAULT_ORDER}, headers=CSRF)
+    assert mutation.status_code == 409 and mutation.json()["error_code"] == "CONFIG_ERROR"
+    assert "{broken" not in mutation.text
+    assert [kind for kind, _ in events] == ["state"]
+    assert len(loop_threads) == 2
+    assert events[0][1] != loop_threads[0]
+    assert all(thread != threading.get_ident() for thread in loop_threads)
+    assert ui_env.read_text(encoding="utf-8") == "{broken json"

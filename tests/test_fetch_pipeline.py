@@ -1,0 +1,383 @@
+"""进程内抓取管道测试（本地 HTTP 服务，不访问外网）。"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import threading
+import time
+import types
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import smart3w_fetch_pipeline as pipeline  # noqa: E402
+
+ARTICLE_HTML = (
+    '<!doctype html><html><head><meta charset="utf-8">'
+    '<title>Demo Article</title>'
+    '<meta property="article:published_time" content="2026-01-02T03:04:05Z">'
+    '</head><body><nav>Home | About | Menu</nav><article>'
+    '<h1>Demo Article</h1>'
+    '<p>' + ('Smart3W in-process fetch keeps metadata before compression. ' * 10) + '</p>'
+    '<p>' + ('The second paragraph carries enough useful text to pass quality checks. ' * 10) + '</p>'
+    '<script>var tracker = function(){ return "noise"; };</script>'
+    '</article><footer>Copyright</footer></body></html>'
+)
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args, **kwargs):
+        pass
+
+    def _send(self, status: int, body: bytes, content_type: str, extra: dict[str, str] | None = None):
+        self.send_response(status)
+        if content_type:
+            self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/article":
+            self._send(200, ARTICLE_HTML.encode("utf-8"), "text/html; charset=utf-8")
+            return
+        if self.path == "/etag":
+            if self.headers.get("If-None-Match") == '"v1"':
+                self._send(304, b"", "", {"ETag": '"v1"', "Last-Modified": "Wed, 02 Jan 2026 03:04:05 GMT"})
+                return
+            self._send(200, b"<html><body><article><p>etag body</p></article></body></html>", "text/html", {"ETag": '"v1"'})
+            return
+        if self.path == "/to-private":
+            self.send_response(302)
+            self.send_header("Location", "http://169.254.169.254/latest/meta-data")
+            self.end_headers()
+            return
+        if self.path == "/csv":
+            self._send(200, b"name,score\nAlice,10\nBob,20\n", "text/csv; charset=utf-8")
+            return
+        if self.path == "/shell":
+            self._send(200, b"<html><body><div id=root>Loading...</div><script>load()</script></body></html>", "text/html")
+            return
+        if self.path == "/robots.txt":
+            self._send(200, b"User-agent: *\nDisallow: /private\n", "text/plain")
+            return
+        self._send(404, b"missing", "text/plain")
+
+
+@pytest.fixture()
+def local_server(monkeypatch):
+    monkeypatch.setenv("SMART3W_ALLOW_PRIVATE_IPS", "1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    monkeypatch.delenv("SMART3W_ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("SMART3W_PROXY_URL", raising=False)
+    monkeypatch.setenv("SMART3W_RETRY_BASE_MS", "0")
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(key, raising=False)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_port}"
+    finally:
+        httpd.shutdown()
+        thread.join(timeout=5)
+
+
+def _paths(tmp_path: Path):
+    out = tmp_path / "page.md"
+    effective = tmp_path / "page.effective"
+    meta = tmp_path / "page.meta.json"
+    http_meta = tmp_path / "page.http.json"
+    return out, effective, meta, http_meta
+
+
+def test_get_static_page_in_process_with_metadata_and_compression(local_server, tmp_path):
+    out, effective, meta, http_meta = _paths(tmp_path)
+    result = pipeline.fetch_to_file(
+        local_server + "/article", "get", str(out), compress=True, timeout=5,
+        max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+        http_meta_path=str(http_meta),
+    )
+
+    assert result["success"] is True
+    assert result["method"] == "python-http"
+    assert "方法: python-http" in result["log"]
+    content = out.read_text(encoding="utf-8")
+    assert "Smart3W in-process fetch" in content
+    assert "tracker" not in content
+    assert len(content) < len(ARTICLE_HTML)
+    assert effective.read_text(encoding="utf-8").strip() == local_server + "/article"
+    metadata = json.loads(meta.read_text(encoding="utf-8"))
+    assert metadata["published_at"].startswith("2026-01-02T03:04:05")
+    assert "etag" not in result
+
+
+def test_conditional_get_returns_not_modified_without_output(local_server, tmp_path):
+    out, effective, meta, http_meta = _paths(tmp_path)
+    result = pipeline.fetch_to_file(
+        local_server + "/etag", "get", str(out), compress=False, timeout=5,
+        max_attempts=1, conditional={"if_none_match": '"v1"', "if_modified_since": ""},
+        effective_path=str(effective), meta_path=str(meta), http_meta_path=str(http_meta),
+    )
+
+    assert result == {"success": True, "method": "python-http", "log": "方法: python-http", "not_modified": True}
+    assert not out.exists()
+    http_data = json.loads(http_meta.read_text(encoding="utf-8"))
+    assert http_data["status"] == 304
+    assert http_data["etag"] == '"v1"'
+    assert http_data["last_modified"] == "Wed, 02 Jan 2026 03:04:05 GMT"
+    assert not meta.exists()
+
+
+def test_redirect_outside_allowlist_is_ssrf_blocked(local_server, tmp_path, monkeypatch):
+    monkeypatch.setenv("SMART3W_ALLOWED_HOSTS", "127.0.0.1")
+    out, effective, meta, http_meta = _paths(tmp_path)
+    with pytest.raises(pipeline.PipelineError) as excinfo:
+        pipeline.fetch_to_file(
+            local_server + "/to-private", "get", str(out), compress=True, timeout=5,
+            max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+            http_meta_path=str(http_meta),
+        )
+    assert excinfo.value.error_code == "SSRF_BLOCKED"
+    assert not out.exists()
+
+
+def test_robots_checker_block_maps_error(local_server, tmp_path):
+    class _DenyAll:
+        def allows(self, _url: str) -> bool:
+            return False
+
+    out, effective, meta, http_meta = _paths(tmp_path)
+    with pytest.raises(pipeline.PipelineError) as excinfo:
+        pipeline.fetch_to_file(
+            local_server + "/article", "get", str(out), compress=True, timeout=5,
+            max_attempts=1, respect_robots=True, robots_checker=_DenyAll(),
+            effective_path=str(effective), meta_path=str(meta), http_meta_path=str(http_meta),
+        )
+    assert excinfo.value.error_code == "ROBOTS_BLOCKED"
+    assert not out.exists()
+
+
+def test_csv_document_is_parsed_and_marked_before_markdown_skip(local_server, tmp_path):
+    out, effective, meta, http_meta = _paths(tmp_path)
+    result = pipeline.fetch_to_file(
+        local_server + "/csv", "get", str(out), compress=True, timeout=5,
+        max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+        http_meta_path=str(http_meta),
+    )
+
+    assert result["method"] == "python-http"
+    match = re.search(r"^__SMART3W_DOCUMENT__\s+(\{.*\})\s*$", result["log"], re.MULTILINE)
+    assert match is not None
+    summary = json.loads(match.group(1))
+    assert summary["kind"] == "csv"
+    assert summary["chars"] > 0
+    content = out.read_text(encoding="utf-8")
+    assert "Alice" in content and "10" in content
+
+
+def test_smart_suspect_http_upgrades_to_stealthy_when_fetch_still_suspect(local_server, tmp_path, monkeypatch):
+    out, effective, meta, http_meta = _paths(tmp_path)
+    calls: list[str] = []
+    verdicts = iter(["suspect", "suspect", "ok"])
+    monkeypatch.setattr(pipeline, "assess_page_quality", lambda *_a, **_k: {"verdict": next(verdicts)})
+
+    def fake_browser_once(kind, url, out_path, effective_path, **_kwargs):
+        calls.append(kind)
+        Path(out_path).write_text(f"<html><body><article><h1>Rendered {kind}</h1><p>" + ("good content " * 20) + "</p></article></body></html>", encoding="utf-8")
+        Path(effective_path).write_text(url + f"?{kind}", encoding="utf-8")
+        return 0, ""
+
+    monkeypatch.setattr(pipeline, "_browser_once", fake_browser_once)
+    result = pipeline.fetch_to_file(
+        local_server + "/shell", "smart", str(out), compress=True, timeout=5,
+        max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+        http_meta_path=str(http_meta),
+    )
+
+    assert calls == ["fetch", "stealthy"]
+    assert result["method"] == "scrapling-stealthy"
+    assert "已通过浏览器渲染升级" in result["log"]
+    assert "Rendered stealthy" in out.read_text(encoding="utf-8")
+    assert effective.read_text(encoding="utf-8").strip() == local_server + "/shell?stealthy"
+
+
+def test_smart_browser_failure_restores_original_http_page(local_server, tmp_path, monkeypatch):
+    out, effective, meta, http_meta = _paths(tmp_path)
+    monkeypatch.setattr(pipeline, "assess_page_quality", lambda *_a, **_k: {"verdict": "suspect"})
+    calls: list[str] = []
+
+    def fake_browser_once(kind, url, out_path, effective_path, **_kwargs):
+        calls.append(kind)
+        return 1, f"{kind} failed"
+
+    monkeypatch.setattr(pipeline, "_browser_once", fake_browser_once)
+    result = pipeline.fetch_to_file(
+        local_server + "/shell", "smart", str(out), compress=True, timeout=5,
+        max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+        http_meta_path=str(http_meta),
+    )
+
+    assert calls == ["fetch", "stealthy"]
+    assert result["method"] == "python-http"
+    assert "保留原 python-http 结果" in result["log"]
+    # 恢复 HTTP 原始结果后仍按 get/smart 流程压缩；页面来自原 HTTP 而非浏览器。
+    assert out.read_text(encoding="utf-8").strip() == "Loading..."
+    assert effective.read_text(encoding="utf-8").strip() == local_server + "/shell"
+
+
+def test_browser_effective_url_policy_is_rechecked(local_server, tmp_path, monkeypatch):
+    monkeypatch.delenv("SMART3W_ALLOW_PRIVATE_IPS", raising=False)
+    out, effective, meta, http_meta = _paths(tmp_path)
+
+    def fake_browser_once(kind, url, out_path, effective_path, **_kwargs):
+        Path(out_path).write_text("<html><body>evil</body></html>", encoding="utf-8")
+        Path(effective_path).write_text("http://169.254.169.254/latest/meta-data", encoding="utf-8")
+        return 0, ""
+
+    monkeypatch.setattr(pipeline, "_browser_once", fake_browser_once)
+    with pytest.raises(pipeline.PipelineError) as excinfo:
+        pipeline.fetch_to_file(
+            local_server + "/shell", "fetch", str(out), compress=True, timeout=5,
+            max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+            http_meta_path=str(http_meta),
+        )
+    assert excinfo.value.error_code == "SSRF_BLOCKED"
+    assert not out.exists() and not effective.exists()
+
+
+def test_smart_falls_back_to_browser_when_http_engines_fail(local_server, tmp_path, monkeypatch):
+    out, effective, meta, http_meta = _paths(tmp_path)
+    calls: list[str] = []
+
+    def fake_browser_once(kind, url, out_path, effective_path, **_kwargs):
+        calls.append(kind)
+        Path(out_path).write_text("<html><body><article>Rendered after HTTP failure</article></body></html>", encoding="utf-8")
+        Path(effective_path).write_text(url, encoding="utf-8")
+        return 0, ""
+
+    monkeypatch.setattr(pipeline, "_browser_once", fake_browser_once)
+    result = pipeline.fetch_to_file(
+        local_server + "/missing", "smart", str(out), compress=False, timeout=5,
+        max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+        http_meta_path=str(http_meta),
+    )
+
+    assert calls == ["fetch"]
+    assert result["method"] == "scrapling-http"
+    assert "方法: scrapling-http" in result["log"]
+    assert "Rendered after HTTP failure" in out.read_text(encoding="utf-8")
+
+
+def test_browser_policy_exit_code_two_is_not_retried(local_server, tmp_path, monkeypatch):
+    out, effective, meta, http_meta = _paths(tmp_path)
+    calls: list[str] = []
+
+    def fake_browser_once(kind, url, out_path, effective_path, **_kwargs):
+        calls.append(kind)
+        return 2, "URL rejected by policy"
+
+    monkeypatch.setattr(pipeline, "_browser_once", fake_browser_once)
+    with pytest.raises(pipeline.PipelineError) as excinfo:
+        pipeline.fetch_to_file(
+            local_server + "/shell", "fetch", str(out), compress=True, timeout=5,
+            max_attempts=2, effective_path=str(effective), meta_path=str(meta),
+            http_meta_path=str(http_meta),
+        )
+    assert calls == ["fetch"]
+    assert excinfo.value.error_code == "SSRF_BLOCKED"
+    assert not out.exists() and not effective.exists()
+
+
+def test_browser_cancel_sets_cancelled_and_cleans_output(tmp_path, monkeypatch):
+    out, effective, *_ = _paths(tmp_path)
+    event = threading.Event()
+    terminated: list[int] = []
+
+    class _FakeProc:
+        pid = 424242
+
+        def poll(self):
+            Path(out).write_text("partial", encoding="utf-8")
+            Path(effective).write_text("http://example.invalid/", encoding="utf-8")
+            event.set()
+            return None
+
+    monkeypatch.setattr(pipeline, "_terminate_process_tree", lambda proc: terminated.append(proc.pid))
+    monkeypatch.setattr(
+        pipeline, "subprocess",
+        types.SimpleNamespace(Popen=lambda *a, **k: _FakeProc(), CREATE_NEW_PROCESS_GROUP=0),
+    )
+    with pytest.raises(pipeline.PipelineCancelled):
+        pipeline._browser_once(
+            "fetch", "https://example.invalid/", str(out), str(effective),
+            timeout=5, cancel_event=event, deadline=None,
+        )
+    assert terminated == [424242]
+    assert not out.exists() and not effective.exists()
+
+
+def test_browser_deadline_exhaustion_raises_timeout_and_cleans_output(tmp_path, monkeypatch):
+    out, effective, *_ = _paths(tmp_path)
+    monkeypatch.setattr(pipeline, "_terminate_process_tree", lambda proc: None)
+
+    class _FakeProc:
+        pid = 424243
+
+        def poll(self):
+            Path(out).write_text("partial", encoding="utf-8")
+            Path(effective).write_text("http://example.invalid/", encoding="utf-8")
+            return None
+
+    monkeypatch.setattr(
+        pipeline, "subprocess",
+        types.SimpleNamespace(Popen=lambda *a, **k: _FakeProc(), CREATE_NEW_PROCESS_GROUP=0),
+    )
+    with pytest.raises(pipeline.PipelineTimeout):
+        pipeline._browser_once(
+            "fetch", "https://example.invalid/", str(out), str(effective),
+            timeout=5, cancel_event=None, deadline=time.monotonic() + 0.01,
+        )
+    assert not out.exists() and not effective.exists()
+
+
+def test_mcp_do_fetch_file_uses_in_process_pipeline(local_server):
+    import mcp_server
+
+    result = mcp_server._do_fetch_file(local_server + "/article", "get", True, 5)
+    assert result["success"] is True
+    assert result["method"] == "python-http"
+    assert "Smart3W in-process fetch" in result["content"]
+    assert result["published_at"].startswith("2026-01-02T03:04:05")
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_type", "expected_code"),
+    [
+        (pipeline.PipelineTimeout("budget exhausted"), "FetchTimeoutError", "FETCH_TIMEOUT"),
+        (pipeline.PipelineCancelled("cancelled"), "FetchCancelledError", "FETCH_CANCELLED"),
+        (pipeline.PipelineError("robots deny", "ROBOTS_BLOCKED"), "FetchError", "ROBOTS_BLOCKED"),
+    ],
+)
+def test_mcp_maps_pipeline_errors(monkeypatch, error, expected_type, expected_code):
+    import mcp_server
+
+    def fake_fetch(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(pipeline, "fetch_to_file", fake_fetch)
+    expected_cls = getattr(mcp_server, expected_type)
+    with pytest.raises(expected_cls) as excinfo:
+        mcp_server._do_fetch_file("https://example.invalid/", "get", True, 5)
+    if expected_type == "FetchError":
+        assert getattr(excinfo.value, "error_code", "") == expected_code

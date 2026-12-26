@@ -370,15 +370,20 @@ def _fetch_with_curl(
     if_none_match: str = "",
     if_modified_since: str = "",
     http_meta_path: str | None = None,
+    robots_checker: object | None = None,
+    accept_html: bool | None = None,
 ) -> str:
     """curl 引擎：与 httpx 引擎共用同一套逐跳 URL 策略和 robots 检查。"""
     timeout = max(1, int(timeout))
     max_redirects = max(0, int(max_redirects))
-    checker = RobotsChecker() if respect_robots and RobotsChecker is not None else None
+    checker = robots_checker if robots_checker is not None else (
+        RobotsChecker() if respect_robots and RobotsChecker is not None else None
+    )
     max_bytes = _max_download_bytes()
     etag_header = _clean_conditional_header(if_none_match, "If-None-Match")
     modified_header = _clean_conditional_header(if_modified_since, "If-Modified-Since")
-    accept = HTML_ACCEPT if env_flag("SMART3W_ACCEPT_HTML", False) else MARKDOWN_ACCEPT
+    use_html = env_flag("SMART3W_ACCEPT_HTML", False) if accept_html is None else bool(accept_html)
+    accept = HTML_ACCEPT if use_html else MARKDOWN_ACCEPT
     current = url
     for hop in range(max_redirects + 1):
         blocked = _url_policy_error(current)
@@ -516,6 +521,8 @@ def fetch_url(
     if_none_match: str = "",
     if_modified_since: str = "",
     http_meta_path: str | None = None,
+    robots_checker: object | None = None,
+    accept_html: bool | None = None,
 ) -> str:
     """抓取 URL，返回最终响应的 Content-Type；失败抛异常。
 
@@ -538,6 +545,8 @@ def fetch_url(
             if_none_match=if_none_match,
             if_modified_since=if_modified_since,
             http_meta_path=http_meta_path,
+            robots_checker=robots_checker,
+            accept_html=accept_html,
         )
     return _fetch_with_httpx(
         url,
@@ -551,6 +560,8 @@ def fetch_url(
         if_none_match=if_none_match,
         if_modified_since=if_modified_since,
         http_meta_path=http_meta_path,
+        robots_checker=robots_checker,
+        accept_html=accept_html,
     )
 
 
@@ -567,6 +578,8 @@ def _fetch_with_httpx(
     if_none_match: str = "",
     if_modified_since: str = "",
     http_meta_path: str | None = None,
+    robots_checker: object | None = None,
+    accept_html: bool | None = None,
 ) -> str:
     """抓取 URL，返回最终响应的 Content-Type；失败抛异常。
 
@@ -584,10 +597,13 @@ def _fetch_with_httpx(
     timeout = max(1, int(timeout))
     deadline = time.monotonic() + timeout
     max_redirects = max(0, int(max_redirects))
-    checker = RobotsChecker() if respect_robots and RobotsChecker is not None else None
+    checker = robots_checker if robots_checker is not None else (
+        RobotsChecker() if respect_robots and RobotsChecker is not None else None
+    )
+    use_html = env_flag("SMART3W_ACCEPT_HTML", False) if accept_html is None else bool(accept_html)
     headers = {
         "User-Agent": user_agent,
-        "Accept": HTML_ACCEPT if env_flag("SMART3W_ACCEPT_HTML", False) else MARKDOWN_ACCEPT,
+        "Accept": HTML_ACCEPT if use_html else MARKDOWN_ACCEPT,
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         "Cache-Control": "no-cache",
     }

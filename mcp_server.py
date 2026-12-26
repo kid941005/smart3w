@@ -60,6 +60,7 @@ from smart3w_discovery import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv
     path_allowed,
     same_site,
 )
+from smart3w_executors import isolate_mcp_tool
 from smart3w_fetch_cache import PersistentFetchCache, clear_persistent_fetch_cache
 from smart3w_fetch_utils import (
     DEFAULT_CACHE_SIZE,
@@ -489,6 +490,9 @@ def _run_fetch(
         stderr_handle.close()
 
 
+_RUN_FETCH_LEGACY = _run_fetch
+
+
 def _read_effective_url(path: str) -> str | None:
     """读取抓取侧车文件中的最终 URL（由 fetch.sh --effective-url 写入）；缺失或为空返回 None。"""
     try:
@@ -545,45 +549,90 @@ def _do_fetch_file(
     http_meta_path = f"{out_path}.http.json"
 
     try:
-        args = [
-            mode, url, out_path,
-            "--timeout", str(timeout), "--retry", str(FETCH_RETRY),
-            "--effective-url", effective_path,
-            "--meta-out", meta_path,
-            "--http-meta", http_meta_path,
-        ]
-        if not compress:
-            args.append("--no-compress")
-        if accept_html:
-            args.append("--accept-html")
-        conditional_env: dict[str, str] = {}
-        if conditional:
-            if_none_match = _safe_cache_validator(conditional.get("if_none_match"))
-            if_modified_since = _safe_cache_validator(conditional.get("if_modified_since"))
-            # 经环境变量而不是 argv 传递：Windows MSYS 会改写 argv 中包含双引号的
-            # ETag（如 "v1"），导致服务端收不到合法的 If-None-Match。
-            if if_none_match:
-                conditional_env["SMART3W_HTTP_IF_NONE_MATCH"] = if_none_match
-            if if_modified_since:
-                conditional_env["SMART3W_HTTP_IF_MODIFIED_SINCE"] = if_modified_since
-
-        run_kwargs: dict[str, Any] = {"respect_robots": respect_robots}
-        if cancel_event is not None:
-            run_kwargs["cancel_event"] = cancel_event
-        if conditional_env:
-            run_kwargs["extra_env"] = conditional_env
-        subprocess_timeout = _fetch_subprocess_timeout(timeout, mode, deadline)
-        if subprocess_timeout <= 0:
-            raise FetchTimeoutError(f"抓取超时（>{timeout}s）")
-        try:
-            log = _run_fetch(
-                args,
-                subprocess_timeout,
-                **run_kwargs,
+        if _run_fetch is _RUN_FETCH_LEGACY:
+            # 生产路径：HTTP/解析/压缩在进程内完成，只有浏览器策略派生 scrapling 子进程。
+            from smart3w_fetch_pipeline import (
+                PipelineCancelled,
+                PipelineError,
+                PipelineTimeout,
+                fetch_to_file,
             )
-        except FetchTimeoutError as exc:
-            # 对外报告用户设置的超时，而不是内部放大的子进程超时
-            raise FetchTimeoutError(f"抓取超时（>{timeout}s）") from exc
+
+            conditional_clean = {
+                "if_none_match": _safe_cache_validator((conditional or {}).get("if_none_match")),
+                "if_modified_since": _safe_cache_validator((conditional or {}).get("if_modified_since")),
+            }
+            try:
+                pipeline_result = fetch_to_file(
+                    url,
+                    mode,
+                    out_path,
+                    compress=compress,
+                    timeout=timeout,
+                    max_attempts=FETCH_RETRY,
+                    respect_robots=respect_robots,
+                    accept_html=accept_html,
+                    conditional=conditional_clean,
+                    effective_path=effective_path,
+                    meta_path=meta_path,
+                    http_meta_path=http_meta_path,
+                    cancel_event=cancel_event,
+                    deadline=deadline,
+                    robots_checker=ROBOTS_CHECKER if respect_robots else None,
+                )
+            except PipelineCancelled as exc:
+                raise FetchCancelledError(str(exc)) from exc
+            except PipelineTimeout as exc:
+                raise FetchTimeoutError(str(exc)) from exc
+            except PipelineError as exc:
+                code = getattr(exc, "error_code", "FETCH_FAILED")
+                if code == "FETCH_UNAVAILABLE":
+                    raise FetchUnavailableError(str(exc)) from exc
+                wrapped = FetchError(str(exc))
+                wrapped.error_code = code
+                raise wrapped from exc
+            log = str(pipeline_result.get("log") or "")
+        else:
+            # 兼容既有测试/扩展点：monkeypatch _run_fetch 时沿用外部 fetch.sh 路径。
+            args = [
+                mode, url, out_path,
+                "--timeout", str(timeout), "--retry", str(FETCH_RETRY),
+                "--effective-url", effective_path,
+                "--meta-out", meta_path,
+                "--http-meta", http_meta_path,
+            ]
+            if not compress:
+                args.append("--no-compress")
+            if accept_html:
+                args.append("--accept-html")
+            conditional_env: dict[str, str] = {}
+            if conditional:
+                if_none_match = _safe_cache_validator(conditional.get("if_none_match"))
+                if_modified_since = _safe_cache_validator(conditional.get("if_modified_since"))
+                # 经环境变量而不是 argv 传递：Windows MSYS 会改写 argv 中包含双引号的
+                # ETag（如 "v1"），导致服务端收不到合法的 If-None-Match。
+                if if_none_match:
+                    conditional_env["SMART3W_HTTP_IF_NONE_MATCH"] = if_none_match
+                if if_modified_since:
+                    conditional_env["SMART3W_HTTP_IF_MODIFIED_SINCE"] = if_modified_since
+
+            run_kwargs: dict[str, Any] = {"respect_robots": respect_robots}
+            if cancel_event is not None:
+                run_kwargs["cancel_event"] = cancel_event
+            if conditional_env:
+                run_kwargs["extra_env"] = conditional_env
+            subprocess_timeout = _fetch_subprocess_timeout(timeout, mode, deadline)
+            if subprocess_timeout <= 0:
+                raise FetchTimeoutError(f"抓取超时（>{timeout}s）")
+            try:
+                log = _run_fetch(
+                    args,
+                    subprocess_timeout,
+                    **run_kwargs,
+                )
+            except FetchTimeoutError as exc:
+                # 对外报告用户设置的超时，而不是内部放大的子进程超时
+                raise FetchTimeoutError(f"抓取超时（>{timeout}s）") from exc
         method = None
         match = re.search(r"方法:\s*([^\s|]+)", log)
         if match:
@@ -1232,7 +1281,7 @@ for _tool in (
     smart3w_sitemap,
     smart3w_doctor,
 ):
-    mcp.tool()(wrap_mcp_tool(_tool))
+    mcp.tool()(isolate_mcp_tool(wrap_mcp_tool(_tool)))
 
 
 # ---------------------------------------------------------------------------

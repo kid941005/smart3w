@@ -151,8 +151,10 @@ def test_store_persists_safe_state_across_restart_and_expiry(tmp_path):
     assert "last_success_at" in json.loads(raw_first)["providers"]["deepseek"][key_id]
     error = sp.ProviderError("upstream failed", status=500, provider_message="internal secret sk-plain-secret")
     store.record_failure("deepseek", key_id, error)
-    raw = path.read_text(encoding="utf-8")
-    assert "sk-plain-secret" not in raw and "internal secret" not in raw
+    # 第二次变更先追加到 journal；快照与日志都不得泄露异常原文或密钥。
+    for state_file in path.parent.glob("state.json*"):
+        raw = state_file.read_text(encoding="utf-8")
+        assert "sk-plain-secret" not in raw and "internal secret" not in raw
     assert not list(path.parent.glob("*.tmp"))
     clock.now = 1010.0
     reloaded = health.ProviderHealthStore(str(path), clock=clock)
@@ -163,6 +165,7 @@ def test_store_persists_safe_state_across_restart_and_expiry(tmp_path):
     clock.now = 1031.0
     assert reloaded.cooldown_info("deepseek", key_id) is None
     reloaded.record_failure("deepseek", key_id, sp.ProviderError("bad request", status=400))
+    reloaded.close()
     entry = json.loads(path.read_text(encoding="utf-8"))["providers"]["deepseek"][key_id]
     assert "cooldown_until" not in entry and "category" not in entry and entry["consecutive_failures"] == 2
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 import urllib.parse
+from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 
@@ -342,24 +344,72 @@ def _build_rank_reason(
     )
 
 
-def _fingerprint(result: dict) -> str:
-    text = " ".join(
+def _fingerprint_source(result: dict) -> str:
+    return " ".join(
         str(result.get(key) or "")
         for key in ("title", "snippet", "summary")
     )
-    return " ".join(sorted(_terms(text)))
+
+
+def _fingerprint(result: dict) -> str:
+    return " ".join(sorted(_terms(_fingerprint_source(result))))
+
+
+@dataclass(frozen=True, slots=True)
+class _NearDuplicateFeatures:
+    source: str
+    fingerprint: str
+    char_counts: Counter[str]
+
+
+def _near_duplicate_features(result: dict) -> _NearDuplicateFeatures:
+    fingerprint = _fingerprint(result)
+    return _NearDuplicateFeatures(
+        source=_fingerprint_source(result),
+        fingerprint=fingerprint,
+        char_counts=Counter(fingerprint),
+    )
+
+
+def _fingerprints_near(left: _NearDuplicateFeatures, right: _NearDuplicateFeatures) -> bool:
+    if len(left.fingerprint) < 20 or len(right.fingerprint) < 20:
+        return False
+    if left.fingerprint == right.fingerprint:
+        return True
+    # SequenceMatcher.ratio() 不会超过两边字符多重集可重合的上界；先低成本排除。
+    if len(left.char_counts) <= len(right.char_counts):
+        overlap = sum(
+            min(count, right.char_counts.get(char, 0))
+            for char, count in left.char_counts.items()
+        )
+    else:
+        overlap = sum(
+            min(count, left.char_counts.get(char, 0))
+            for char, count in right.char_counts.items()
+        )
+    if 2.0 * overlap / (len(left.fingerprint) + len(right.fingerprint)) < 0.9:
+        return False
+    return SequenceMatcher(None, left.fingerprint, right.fingerprint).ratio() >= 0.9
 
 
 def _near_duplicate(left: dict, right: dict) -> bool:
     if left.get("url") and left.get("url") == right.get("url"):
         return True
-    left_text = _fingerprint(left)
-    right_text = _fingerprint(right)
-    if len(left_text) < 20 or len(right_text) < 20:
-        return False
-    if left_text == right_text:
-        return True
-    return SequenceMatcher(None, left_text, right_text).ratio() >= 0.9
+    return _fingerprints_near(
+        _near_duplicate_features(left),
+        _near_duplicate_features(right),
+    )
+
+
+def _settle_provider_fields(result: dict) -> None:
+    """Apply the provider-field rounding a second rank_result pass would apply."""
+    provider_info = _provider_signal(result)
+    if provider_info is None:
+        return
+    provider, provider_score, provider_signal = provider_info
+    result["provider_score"] = round(provider_score, 4)
+    result["provider_signal"] = round(provider_signal, 4)
+    result["quality"] = _provider_quality(provider, provider_score)
 
 
 def _merge_duplicate(target: dict, extra: dict) -> None:
@@ -446,14 +496,41 @@ def dedupe_results(results: list[dict], query: str, intent: str = "") -> list[di
     for item in items:
         rank_result(item, query, intent)
     merged: list[dict] = []
+    features: list[_NearDuplicateFeatures | None] = []
+    needs_rerank: list[bool] = []
     for item in items:
-        duplicate = next((existing for existing in merged if _near_duplicate(existing, item)), None)
-        if duplicate is None:
+        item_url = item.get("url")
+        item_features: _NearDuplicateFeatures | None = None
+        duplicate_index: int | None = None
+        for index, existing in enumerate(merged):
+            if existing.get("url") and existing.get("url") == item_url:
+                duplicate_index = index
+                break
+            if item_features is None:
+                item_features = _near_duplicate_features(item)
+            existing_features = features[index]
+            if existing_features is None:
+                existing_features = _near_duplicate_features(existing)
+                features[index] = existing_features
+            if _fingerprints_near(existing_features, item_features):
+                duplicate_index = index
+                break
+        if duplicate_index is None:
             merged.append(item)
+            features.append(item_features)
+            needs_rerank.append(False)
+            continue
+        duplicate = merged[duplicate_index]
+        _merge_duplicate(duplicate, item)
+        needs_rerank[duplicate_index] = True
+        duplicate_features = features[duplicate_index]
+        if duplicate_features is not None and _fingerprint_source(duplicate) != duplicate_features.source:
+            features[duplicate_index] = None
+    for index, item in enumerate(merged):
+        if needs_rerank[index]:
+            rank_result(item, query, intent)
         else:
-            _merge_duplicate(duplicate, item)
-    for item in merged:
-        rank_result(item, query, intent)
+            _settle_provider_fields(item)
     return merged
 
 
