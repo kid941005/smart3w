@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import sys
 import threading
 import time
@@ -63,6 +64,11 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/csv":
             self._send(200, b"name,score\nAlice,10\nBob,20\n", "text/csv; charset=utf-8")
+            return
+        if self.path == "/csv-big":
+            # 大引号字段触发 Python csv 默认字段上限；非法 UTF-8 迫使 Rust 后端回退。
+            body = b'name,value\nbi,"' + b"x" * 140000 + b'\xff"\n'
+            self._send(200, body, "text/csv; charset=utf-8")
             return
         if self.path == "/shell":
             self._send(200, b"<html><body><div id=root>Loading...</div><script>load()</script></body></html>", "text/html")
@@ -384,3 +390,201 @@ def test_mcp_maps_pipeline_errors(monkeypatch, error, expected_type, expected_co
         mcp_server._do_fetch_file("https://example.invalid/", "get", True, 5)
     if expected_type == "FetchError":
         assert getattr(excinfo.value, "error_code", "") == expected_code
+
+
+BROWSER_ARTICLE_HTML = (
+    '<!doctype html><html><head><meta charset="utf-8"><title>Browser Article</title>'
+    '<meta property="article:published_time" content="2026-01-04T05:06:07Z">'
+    '</head><body><nav>Home | Menu</nav><article><h1>Rendered Heading</h1>'
+    '<p>The first rendered paragraph carries enough meaningful text for verification.</p>'
+    '<p>The second rendered paragraph stays separate after browser postprocessing.</p>'
+    '<ul><li>First item</li><li>Second item</li></ul></article></body></html>'
+)
+
+
+def _install_convertor_popen(monkeypatch, output_args):
+    """用真实 scrapling Convertor 模拟浏览器子进程，但不启动浏览器。"""
+    from scrapling.core.shell import Convertor
+    from scrapling.parser import Selector
+
+    class _Completed:
+        def poll(self):
+            return 0
+
+    def fake_popen(argv, **kwargs):
+        output = argv[4]
+        output_args.append(output)
+        # 真实 Convertor 根据后缀写 Markdown 或原始 HTML；修复前这里收到 .md。
+        Convertor.write_content_to_file(Selector(BROWSER_ARTICLE_HTML), output)
+        return _Completed()
+
+    monkeypatch.setattr(
+        pipeline,
+        "subprocess",
+        types.SimpleNamespace(Popen=fake_popen, CREATE_NEW_PROCESS_GROUP=0),
+    )
+
+
+def test_browser_html_is_postprocessed_before_markdown_output(tmp_path, monkeypatch):
+    output_args = []
+    _install_convertor_popen(monkeypatch, output_args)
+    out, effective, meta, http_meta = _paths(tmp_path)
+
+    result = pipeline.fetch_to_file(
+        "https://example.com/browser-article", "fetch", str(out), compress=True, timeout=5,
+        max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+        http_meta_path=str(http_meta),
+    )
+
+    assert result["method"] == "scrapling-http"
+    assert output_args == [str(out) + ".scrapling.html"]
+    assert not Path(output_args[0]).exists()
+    assert not effective.exists()
+    content = out.read_text(encoding="utf-8")
+    assert "- First item" in content and "- Second item" in content
+    assert "\\* First item" not in content
+    assert content.count("The first rendered paragraph") == 1
+    assert "压缩失败" not in result["log"]
+    metadata = json.loads(meta.read_text(encoding="utf-8"))
+    assert metadata["published_at"] == "2026-01-04T05:06:07Z"
+    assert metadata["published_at_source"] == "meta:article:published_time"
+
+
+def test_browser_without_compression_returns_raw_html(tmp_path, monkeypatch):
+    output_args = []
+    _install_convertor_popen(monkeypatch, output_args)
+    out, effective, meta, http_meta = _paths(tmp_path)
+
+    result = pipeline.fetch_to_file(
+        "https://example.com/browser-article", "fetch", str(out), compress=False, timeout=5,
+        max_attempts=1, effective_path=str(effective), meta_path=str(meta),
+        http_meta_path=str(http_meta),
+    )
+
+    raw = out.read_text(encoding="utf-8")
+    assert result["method"] == "scrapling-http"
+    assert output_args[0].endswith(".html")
+    assert raw.lstrip().lower().startswith("<html")
+    assert "<h1>Rendered Heading</h1>" in raw and "<li>First item</li>" in raw
+
+
+def test_mcp_csv_parser_limit_is_wrapped_as_fetch_error(local_server, monkeypatch):
+    import mcp_server
+    import smart3w_document as document
+
+    monkeypatch.setattr(document, "_extract_with_rust", lambda *_args, **_kwargs: None)
+    with pytest.raises(mcp_server.FetchError) as excinfo:
+        mcp_server._do_fetch_file(local_server + "/csv-big", "get", True, 5)
+    assert "文档解析失败" in str(excinfo.value)
+    assert "CSV 解析失败" in str(excinfo.value)
+    assert "field larger than field limit" in str(excinfo.value)
+
+
+def test_unexpected_document_parser_exception_is_wrapped(tmp_path, monkeypatch):
+    out = tmp_path / "data.csv"
+    out.write_text("a,b\n1,2\n", encoding="utf-8")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("parser implementation bug")
+
+    monkeypatch.setattr(pipeline, "extract_document_file", broken)
+    with pytest.raises(pipeline.PipelineError) as excinfo:
+        pipeline._postprocess("https://example.com/data.csv", str(out), str(tmp_path / "meta.json"), "text/csv", compress=True, log=[])
+    assert excinfo.value.error_code == "FETCH_FAILED"
+    assert "RuntimeError" in str(excinfo.value)
+    assert "parser implementation bug" not in str(excinfo.value)
+
+
+def test_browser_dependency_failure_is_retried_not_misreported_as_ssrf(tmp_path, monkeypatch):
+    out, effective, *_ = _paths(tmp_path)
+    calls = []
+
+    def fake_browser_once(kind, url, out_path, effective_path, **_kwargs):
+        calls.append(kind)
+        return 1, "scrapling 不可用: missing browser dependency"
+
+    monkeypatch.setattr(pipeline, "_browser_once", fake_browser_once)
+    monkeypatch.setenv("SMART3W_RETRY_BASE_MS", "0")
+    with pytest.raises(pipeline.PipelineError) as excinfo:
+        pipeline.fetch_to_file(
+            "https://example.com/shell", "fetch", str(out), compress=True, timeout=5,
+            max_attempts=2, effective_path=str(effective), meta_path=str(tmp_path / "meta.json"),
+            http_meta_path=str(tmp_path / "http.json"),
+        )
+    assert len(calls) == 2
+    assert excinfo.value.error_code == "FETCH_FAILED"
+    assert "scrapling 不可用" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("reason", "detail", "expected"),
+    [
+        ("policy", "主机不在允许列表: https://robots.example/page", "SSRF_BLOCKED"),
+        ("robots", "robots.txt 禁止抓取: https://example.com/page", "ROBOTS_BLOCKED"),
+    ],
+)
+def test_http_block_classification_uses_structured_reason(tmp_path, monkeypatch, reason, detail, expected):
+    class _Blocked(Exception):
+        def __init__(self, message, *, reason="policy"):
+            super().__init__(message)
+            self.reason = reason
+
+    class _FakeEngine:
+        BlockedURLError = _Blocked
+
+        class HTTPNotModified(Exception):
+            pass
+
+        class HTTPXUnavailable(Exception):
+            pass
+
+        @staticmethod
+        def fetch_url(*_args, **_kwargs):
+            raise _Blocked(detail, reason=reason)
+
+    monkeypatch.setattr(pipeline, "_engine", lambda: _FakeEngine)
+    with pytest.raises(pipeline.PipelineError) as excinfo:
+        pipeline._http_via(
+            "python", "https://robots.example/page", str(tmp_path / "out.html"),
+            str(tmp_path / "effective.txt"), str(tmp_path / "http.json"), timeout=5,
+            max_attempts=1, accept_html=False, conditional={}, cancel_event=None,
+            deadline=None, robots_checker=None,
+        )
+    assert excinfo.value.error_code == expected
+    assert detail in str(excinfo.value)
+
+
+def test_posix_process_tree_escalates_to_sigkill_on_group_timeout(monkeypatch):
+    events = []
+
+    class _FakeProc:
+        pid = 424244
+        killed = False
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            if not self.killed:
+                raise pipeline.subprocess.TimeoutExpired("fake-browser", timeout)
+            events.append(("reaped", self.pid))
+            return 0
+
+        def kill(self):
+            events.append(("proc.kill", self.pid))
+            self.killed = True
+
+    def fake_killpg(pgid, sig):
+        events.append(("killpg", pgid, sig))
+
+    monkeypatch.setattr(pipeline.os, "name", "posix")
+    monkeypatch.setattr(pipeline.os, "getpgid", lambda pid: 5500, raising=False)
+    monkeypatch.setattr(pipeline.os, "killpg", fake_killpg, raising=False)
+    # 测试可在 Windows 上模拟 POSIX 清理分支；SIGKILL 仅在 POSIX 上真实存在。
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+    pipeline._terminate_process_tree(_FakeProc())
+
+    term = ("killpg", 5500, signal.SIGTERM)
+    kill = ("killpg", 5500, signal.SIGKILL)
+    fallback = ("proc.kill", 424244)
+    assert events.index(term) < events.index(kill) < events.index(fallback) < events.index(("reaped", 424244))

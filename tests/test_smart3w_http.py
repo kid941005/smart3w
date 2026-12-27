@@ -129,6 +129,34 @@ def test_redirect_to_private_address_is_blocked(local_server, tmp_path, monkeypa
     assert not output.exists()
 
 
+def test_blocked_url_reason_distinguishes_policy_and_robots(local_server, tmp_path, monkeypatch):
+    # 错误文本里即使含 robots 字样（例如主机名 robots.example），仍是普通策略拒绝。
+    real_policy_check = smart3w_http._url_policy_error
+    monkeypatch.setattr(smart3w_http, "_url_policy_error", lambda url: f"主机不在允许列表: {url}")
+    with pytest.raises(smart3w_http.BlockedURLError) as policy_exc:
+        smart3w_http.fetch_url(
+            "https://robots.example/page", str(tmp_path / "policy.html"), engine="curl"
+        )
+    assert policy_exc.value.reason == "policy"
+    monkeypatch.setattr(smart3w_http, "_url_policy_error", real_policy_check)
+
+    class _DenyAll:
+        def allows(self, _url):
+            return False
+
+    with pytest.raises(smart3w_http.BlockedURLError) as robots_exc:
+        smart3w_http.fetch_url(
+            local_server + "/final", str(tmp_path / "robots.html"), robots_checker=_DenyAll(), engine="curl"
+        )
+    assert robots_exc.value.reason == "robots"
+
+
+def test_redirect_limit_is_a_structured_block_reason(local_server, tmp_path):
+    with pytest.raises(smart3w_http.BlockedURLError) as excinfo:
+        smart3w_http.fetch_url(local_server + "/start", str(tmp_path / "redirect.html"), max_redirects=0)
+    assert excinfo.value.reason == "redirect_limit"
+
+
 def test_direct_private_url_is_blocked(tmp_path, monkeypatch):
     monkeypatch.delenv("SMART3W_ALLOW_PRIVATE_IPS", raising=False)
     with pytest.raises(smart3w_http.BlockedURLError):

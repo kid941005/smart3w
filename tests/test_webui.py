@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -605,6 +606,43 @@ def test_add_key_masks_secret_supports_multiple_and_rejects_duplicates(make_ui, 
     state = response.json()["state"]
     assert _provider(state, "firecrawl")["key_count"] == 1 and _provider(state, "firecrawl")["available"] is True
     assert _provider(state, "exa")["key_count"] == 2 and _provider(state, "tavily")["key_count"] == 0
+
+
+def test_concurrent_duplicate_key_additions_only_one_succeeds(make_ui, ui_env, monkeypatch):
+    env = _logged_in(make_ui)
+    client = env.client
+    key = "tavily-concurrent-secret-000000000001"
+    workers = 8
+    barrier = threading.Barrier(workers)
+
+    original_key_entries = ui.provider_key_entries
+
+    def stale_key_entries(_name, **kwargs):
+        # 只干预添加接口的外层判空；随后 build_ui_state 读取真实状态。
+        if kwargs:
+            return original_key_entries(_name, **kwargs)
+        # 强制所有请求都通过外层判空，再一起进入真正的配置写入。
+        barrier.wait(timeout=10)
+        return []
+
+    monkeypatch.setattr(ui, "provider_key_entries", stale_key_entries)
+
+    def add_one(_index):
+        response = client.post("/ui/api/providers/tavily/keys", json={"key": key}, headers=CSRF)
+        return response.status_code, response.json()
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(add_one, range(workers)))
+
+    statuses = sorted(status for status, _body in results)
+    assert statuses == [200] + [409] * (workers - 1)
+    duplicates = [body for status, body in results if status == 409]
+    assert all(body["error_code"] == "KEY_DUPLICATE" for body in duplicates)
+    assert all(key not in json.dumps(body, ensure_ascii=False) for _status, body in results)
+    state = client.get("/ui/api/state").json()
+    assert _provider(state, "tavily")["key_count"] == 1
+    saved = json.loads(ui_env.read_text(encoding="utf-8"))
+    assert saved["keys"]["tavily"] == [key]
 
 
 def test_add_key_validation_and_error_codes(make_ui):

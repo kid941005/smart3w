@@ -62,6 +62,10 @@ class ProviderKeyNotFound(ProviderConfigError):
     """要移除的 WebUI 密钥不存在。"""
 
 
+class ProviderKeyDuplicate(ProviderConfigError):
+    """要求拒绝重复时，密钥已保存在配置中。"""
+
+
 def canonical_provider(value: object) -> str:
     if not isinstance(value, str):
         return ""
@@ -404,14 +408,22 @@ def effective_searxng_instance(explicit: str = "") -> str:
     return env_value or DEFAULT_SEARXNG_INSTANCE
 
 
-def add_provider_key(name: object, key: object) -> dict[str, Any]:
+def add_provider_key(
+    name: object,
+    key: object,
+    *,
+    reject_duplicate: bool = False,
+) -> dict[str, Any]:
     canonical = _require_provider(name, external=True)
     cleaned = validate_api_key(key)
 
     def mutate(config: dict[str, Any]) -> None:
         keys = config["keys"].setdefault(canonical, [])
-        if cleaned not in keys:
-            keys.append(cleaned)
+        if cleaned in keys:
+            if reject_duplicate:
+                raise ProviderKeyDuplicate("该 API Key 已存在（环境变量或 WebUI 配置），无需重复添加")
+            return
+        keys.append(cleaned)
 
     return _mutate(mutate)
 

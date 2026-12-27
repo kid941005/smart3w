@@ -331,6 +331,49 @@ def test_provider_health_group_commit_coalesces_fsync_and_blocks_until_durable(t
         assert reloaded.status("p", [f"k{i}"])["keys"][0].get("last_success_at") is not None
 
 
+def test_provider_health_fsync_failure_seals_journal_and_compaction_recovers(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    journal = Path(str(path) + health.JOURNAL_SUFFIX)
+    store = health.ProviderHealthStore(str(path), clock=_Clock(1000.0))
+    store.record_success("p", "seed")
+
+    real_fsync = health.os.fsync
+
+    def failing_fsync(fd):
+        raise OSError(5, "simulated persistent disk I/O error")
+
+    # 持续 fsync 失败：第一轮确认失败后不得继续向日志追加；每个后续事件只尝试快照。
+    monkeypatch.setattr(health.os, "fsync", failing_fsync)
+    for i in range(300):
+        store.record_success("p", f"k{i}")
+    assert store._journal_clean is False
+    sealed = journal.read_bytes()
+    assert sealed.count(b"\n") == 1
+    assert len(sealed) < health.MAX_JOURNAL_FILE_BYTES
+    assert not list(tmp_path.glob("*.tmp"))
+    # 写盘持续失败并不影响进程内冷却/健康状态可用。
+    assert store.status("p")["configured_keys"] == 301
+    assert store._providers["p"]["k299"]["last_success_at"] == 1000.0
+
+    # 存储恢复后，下次事件先写全量快照并清除旧日志；此前仅在内存中的状态也一并落盘。
+    monkeypatch.setattr(health.os, "fsync", real_fsync)
+    store.record_success("p", "recovered")
+    assert store._journal_clean is True
+    assert not journal.exists()
+    snapshot = json.loads(path.read_text(encoding="utf-8"))
+    assert snapshot["generation"] == 2
+    assert len(snapshot["providers"]["p"]) == 302
+    assert snapshot["providers"]["p"]["recovered"]["last_success_at"] == 1000.0
+
+    # 恢复后增量日志重新生效，新实例能回放到恢复后的全部状态。
+    store.record_success("p", "after")
+    assert journal.read_text(encoding="utf-8").count("\n") == 1
+    reloaded = health.ProviderHealthStore(str(path), clock=_Clock(1000.0))
+    assert len(reloaded._providers["p"]) == 303
+    assert reloaded._providers["p"]["k299"]["last_success_at"] == 1000.0
+    assert reloaded._providers["p"]["after"]["last_success_at"] == 1000.0
+
+
 # ---------------------------------------------------------------------------
 # Fetch cache metrics journal
 # ---------------------------------------------------------------------------

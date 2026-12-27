@@ -142,3 +142,19 @@ def test_schedule_websocket_close_delegates_to_underlying_loop():
     plain = SimpleNamespace(close=lambda code, reason: fallback.append((code, reason)))
     se._schedule_websocket_close(plain, 1008, "blocked")
     assert fallback == [(1008, "blocked")]
+
+
+def test_missing_scrapling_dependency_is_generic_failure_not_policy_rejection(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(se, "url_policy_error", lambda url: None)
+    monkeypatch.setitem(sys.modules, "scrapling", None)
+    rc = se.main(["fetch", "https://example.com/article", str(tmp_path / "article.html")])
+    assert rc == 1
+    assert "scrapling 不可用" in capsys.readouterr().err
+    assert not (tmp_path / "article.html").exists()
+
+
+def test_first_hop_policy_rejection_keeps_exit_code_two(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(se, "url_policy_error", lambda url: "blocked private address")
+    rc = se.main(["fetch", "http://127.0.0.1/admin", str(tmp_path / "article.html")])
+    assert rc == 2
+    assert "未通过策略校验" in capsys.readouterr().err

@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.26.1-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.26.2-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -145,7 +145,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.26.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.26.2 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -943,6 +943,13 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.26.2
+
+- **浏览器抓取与进程清理**：MCP 进程内抓取管线的浏览器阶段先让 scrapling 写原始 HTML 暂存文件，再统一执行正文压缩、元数据提取与文档识别；修复直接把 `.md` 交给 scrapling 导致 Markdown 被二次转换/转义、标题层级与列表异常及部分元数据丢失。POSIX 下取消或超时终止浏览器子进程树时，宽限期后升级为向整个进程组发送 `SIGKILL`，避免只结束组长而留下渲染子进程。缺失 scrapling 依赖改为普通失败退出码，触发正常重试，不再被误判为不可重试的 SSRF/策略拒绝；首跳策略拒绝仍返回退出码 2。
+- **错误分类与解析边界**：HTTP 抓取器的 `BlockedURLError` 携带结构化 `reason`（策略、robots、重定向上限），抓取管线据此映射 `SSRF_BLOCKED` / `ROBOTS_BLOCKED`，主机名或错误文本含 `robots` 不会被误分类。CSV 解析器抛出的 `csv.Error` 转为 `DocumentError`；文档解析器意外异常在 MCP 管线上边界转为 `PipelineError`，只保留异常类型，避免解析器异常穿透与内部错误文本泄漏。
+- **健康日志与密钥配置并发**：`ProviderHealthStore` 在日志 fsync 失败后封印追加日志，持续磁盘错误时不再无限增长，后续事件先尝试原子快照并在成功后恢复增量持久化。WebUI 添加 API Key 的判重和追加合入 provider 配置的同一把锁，修复并发重复添加导致同一 Key 被写入多次；仅一个请求成功，其余返回 HTTP 409 `KEY_DUPLICATE`。
+- **验证**：全量 Python 测试 `1468 passed, 4 skipped`（1 条 Starlette/anyio、2 条 lxml 第三方弃用警告）；`ruff check .`、`mypy`（46 个源文件）、`compileall`、`uv lock --check`、`uv build` 与 `git diff --check` 通过。
 
 ### 2.26.1
 

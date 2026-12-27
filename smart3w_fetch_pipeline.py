@@ -195,7 +195,8 @@ def _http_via(
             return "not_modified", method, ""
         except engine.BlockedURLError as exc:
             detail = str(exc)
-            code = "ROBOTS_BLOCKED" if "robots" in detail.lower() else "SSRF_BLOCKED"
+            # 只信引擎的结构化拒绝原因；白名单错误文本可能包含含 robots 的主机名。
+            code = "ROBOTS_BLOCKED" if getattr(exc, "reason", "") == "robots" else "SSRF_BLOCKED"
             raise PipelineError(f"URL 被安全策略拒绝: {detail}", code) from exc
         except engine.HTTPXUnavailable as exc:
             return "unavailable", method, str(exc)
@@ -211,6 +212,8 @@ def _http_via(
 def _terminate_process_tree(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
         return
+    killpg = None
+    pgid: int | None = None
     if os.name == "nt":
         try:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=5)
@@ -223,7 +226,8 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
             killpg = getattr(os, "killpg", None)
             getpgid = getattr(os, "getpgid", None)
             if killpg is not None and getpgid is not None:
-                killpg(getpgid(proc.pid), signal.SIGTERM)
+                pgid = getpgid(proc.pid)
+                killpg(pgid, signal.SIGTERM)
         except (ProcessLookupError, PermissionError, OSError):
             try:
                 proc.terminate()
@@ -232,6 +236,14 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
     try:
         proc.wait(timeout=2)
     except subprocess.TimeoutExpired:
+        # 仅杀组长可能留下浏览器/渲染进程等其他同组进程；宽限期后强制清理整个进程组。
+        if pgid is not None and killpg is not None:
+            try:
+                sigkill = getattr(signal, "SIGKILL", None)
+                if sigkill is not None:
+                    killpg(pgid, sigkill)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
         try:
             proc.kill()
         except OSError:
@@ -260,7 +272,11 @@ def _browser_once(
     cancel_event: threading.Event | None,
     deadline: float | None,
 ) -> tuple[int, str]:
-    args = [sys.executable, str(SCRIPT_DIR / "scrapling_extract.py"), kind, url, out_path]
+    # scrapling 按输出后缀选择格式：.md 输出 Markdown，.html 才保留原始 DOM。
+    # 后处理（元数据、文档识别、正文压缩）面向 HTML，所以子进程始终写 HTML
+    # 暂存文件，成功后再原子替换到调用方指定的 out_path。
+    browser_output = out_path + ".scrapling.html"
+    args = [sys.executable, str(SCRIPT_DIR / "scrapling_extract.py"), kind, url, browser_output]
     if effective_path:
         args.extend(["--effective-url", effective_path])
     proxy = (os.getenv("SMART3W_PROXY_URL") or "").strip()
@@ -271,6 +287,7 @@ def _browser_once(
         args.extend(["--headless", "--solve-cloudflare"])
     _raise_if_stopped(cancel_event, deadline)
     Path(out_path).unlink(missing_ok=True)
+    Path(browser_output).unlink(missing_ok=True)
     if effective_path:
         Path(effective_path).unlink(missing_ok=True)
     popen_kwargs: dict[str, Any] = {}
@@ -278,39 +295,51 @@ def _browser_once(
         popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         popen_kwargs["start_new_session"] = True
-    with tempfile.TemporaryFile() as stdout_handle, tempfile.TemporaryFile() as stderr_handle:
-        try:
-            proc = subprocess.Popen(args, stdout=stdout_handle, stderr=stderr_handle, env=_browser_env(), **popen_kwargs)
-        except OSError as exc:
-            return 1, f"无法启动浏览器抓取器: {exc}"
-        wall_deadline = time.monotonic() + max(1, int(timeout)) + 30
-        if deadline is not None:
-            wall_deadline = min(wall_deadline, deadline)
-        while True:
-            rc = proc.poll()
-            if rc is not None:
-                break
-            if cancel_event is not None and cancel_event.is_set():
-                _terminate_process_tree(proc)
-                Path(out_path).unlink(missing_ok=True)
-                if effective_path:
-                    Path(effective_path).unlink(missing_ok=True)
-                raise PipelineCancelled()
-            if time.monotonic() >= wall_deadline:
-                _terminate_process_tree(proc)
-                Path(out_path).unlink(missing_ok=True)
-                if effective_path:
-                    Path(effective_path).unlink(missing_ok=True)
-                if deadline is not None and time.monotonic() >= deadline:
-                    raise PipelineTimeout("请求预算已耗尽，抓取已停止")
-                return 1, "浏览器抓取超时"
-            time.sleep(0.05)
-        stderr_handle.seek(0)
-        detail = stderr_handle.read(65536).decode("utf-8", errors="replace").strip()
-        stdout_handle.seek(0)
-        if not detail:
-            detail = stdout_handle.read(65536).decode("utf-8", errors="replace").strip()
-        return int(rc), detail
+    try:
+        with tempfile.TemporaryFile() as stdout_handle, tempfile.TemporaryFile() as stderr_handle:
+            try:
+                proc = subprocess.Popen(args, stdout=stdout_handle, stderr=stderr_handle, env=_browser_env(), **popen_kwargs)
+            except OSError as exc:
+                return 1, f"无法启动浏览器抓取器: {exc}"
+            wall_deadline = time.monotonic() + max(1, int(timeout)) + 30
+            if deadline is not None:
+                wall_deadline = min(wall_deadline, deadline)
+            while True:
+                rc = proc.poll()
+                if rc is not None:
+                    break
+                if cancel_event is not None and cancel_event.is_set():
+                    _terminate_process_tree(proc)
+                    Path(out_path).unlink(missing_ok=True)
+                    if effective_path:
+                        Path(effective_path).unlink(missing_ok=True)
+                    raise PipelineCancelled()
+                if time.monotonic() >= wall_deadline:
+                    _terminate_process_tree(proc)
+                    Path(out_path).unlink(missing_ok=True)
+                    if effective_path:
+                        Path(effective_path).unlink(missing_ok=True)
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise PipelineTimeout("请求预算已耗尽，抓取已停止")
+                    return 1, "浏览器抓取超时"
+                time.sleep(0.05)
+            stderr_handle.seek(0)
+            detail = stderr_handle.read(65536).decode("utf-8", errors="replace").strip()
+            stdout_handle.seek(0)
+            if not detail:
+                detail = stdout_handle.read(65536).decode("utf-8", errors="replace").strip()
+            if int(rc) == 0:
+                staged = Path(browser_output)
+                try:
+                    if staged.is_file() and staged.stat().st_size > 0:
+                        os.replace(staged, out_path)
+                    else:
+                        return 1, detail or "浏览器未写出 HTML 内容"
+                except OSError as exc:
+                    return 1, f"保存浏览器渲染结果失败: {exc}"
+            return int(rc), detail
+    finally:
+        Path(browser_output).unlink(missing_ok=True)
 
 
 def _verify_browser_effective(effective_path: str) -> None:
@@ -490,6 +519,8 @@ def _postprocess(
             parsed = None
         except DocumentError as exc:
             raise PipelineError(f"文档解析失败: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - 解析器异常不得穿透 MCP 工具边界
+            raise PipelineError(f"文档解析失败: {type(exc).__name__}") from exc
         if parsed is not None:
             markdown = parsed.get("markdown") or ""
             _write_atomic_text(out_path, markdown)

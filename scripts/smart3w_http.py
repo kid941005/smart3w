@@ -56,6 +56,11 @@ HTML_ACCEPT = "text/html, application/xhtml+xml, */*;q=0.8"
 class BlockedURLError(RuntimeError):
     """URL 被 allowlist、SSRF 或 robots 规则拒绝。"""
 
+    def __init__(self, message: str, *, reason: str = "policy") -> None:
+        super().__init__(message)
+        # 调用方不能靠错误文本猜分类（例如白名单拒绝信息中可能含 “robots” 字样）。
+        self.reason = reason
+
 
 class OutboundPinningError(RuntimeError):
     """直连请求无法固定到策略校验时解析出的 IP，拒绝退回未固定的系统 DNS。"""
@@ -388,9 +393,9 @@ def _fetch_with_curl(
     for hop in range(max_redirects + 1):
         blocked = _url_policy_error(current)
         if blocked:
-            raise BlockedURLError(blocked)
+            raise BlockedURLError(blocked, reason="policy")
         if checker is not None and not checker.allows(current):
-            raise BlockedURLError(f"robots.txt 禁止抓取: {current}")
+            raise BlockedURLError(f"robots.txt 禁止抓取: {current}", reason="robots")
         if not output and not validate_only:
             raise ValueError("output 不能为空")
         output_path = Path(output) if output else None
@@ -483,7 +488,7 @@ def _fetch_with_curl(
             if not location:
                 raise RuntimeError(f"重定向缺少 Location: {current}")
             if hop >= max_redirects:
-                raise BlockedURLError(f"重定向次数超过上限 {max_redirects}")
+                raise BlockedURLError(f"重定向次数超过上限 {max_redirects}", reason="redirect_limit")
             current = urllib.parse.urljoin(current, location)
             continue
         if not code.startswith("2"):
@@ -504,7 +509,7 @@ def _fetch_with_curl(
         os.replace(part_path, part_path[: -len(".part")])
         _write_effective(effective_url_path, current)
         return headers.get("content-type", "")
-    raise BlockedURLError(f"重定向次数超过上限 {max_redirects}")
+    raise BlockedURLError(f"重定向次数超过上限 {max_redirects}", reason="redirect_limit")
 
 
 def fetch_url(
@@ -592,7 +597,7 @@ def _fetch_with_httpx(
         # 保持原有优先级：先用策略拒绝非法 URL，再提示缺少 httpx。
         blocked = _url_policy_error(url)
         if blocked:
-            raise BlockedURLError(blocked)
+            raise BlockedURLError(blocked, reason="policy")
         raise HTTPXUnavailable("httpx 未安装，无法使用 Python HTTP 抓取")
     timeout = max(1, int(timeout))
     deadline = time.monotonic() + timeout
@@ -633,9 +638,9 @@ def _fetch_with_httpx(
             # SMART3W_DNS_PIN=0 时也沿用旧的未固定直连行为（opt-out）。
             blocked = _url_policy_error(current)
         if blocked:
-            raise BlockedURLError(blocked)
+            raise BlockedURLError(blocked, reason="policy")
         if checker is not None and not checker.allows(current):
-            raise BlockedURLError(f"robots.txt 禁止抓取: {current}")
+            raise BlockedURLError(f"robots.txt 禁止抓取: {current}", reason="robots")
 
         # 每跳单独建客户端：重定向可能改变 host，NO_PROXY/代理选择要随之变化；
         # trust_env=False 避免 httpx 解析 NO_PROXY 中的 [::1] 时报 Invalid port。
@@ -703,7 +708,7 @@ def _fetch_with_httpx(
                 _write_effective(effective_url_path, str(response.url))
                 return response.headers.get("content-type", "")
 
-    raise BlockedURLError(f"重定向次数超过上限 {max_redirects}")
+    raise BlockedURLError(f"重定向次数超过上限 {max_redirects}", reason="redirect_limit")
 
 
 def main(argv: list[str] | None = None) -> int:

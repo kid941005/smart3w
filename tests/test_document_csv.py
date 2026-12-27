@@ -10,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import smart3w_document as document  # noqa: E402
 from smart3w_document import DocumentError, detect_kind, extract_document_file  # noqa: E402
 
 
@@ -66,6 +67,15 @@ def test_csv_column_limit_rejects_wide_table(tmp_path):
     path.write_text(header + "\n", encoding="utf-8")
     with pytest.raises(DocumentError, match="列数"):
         extract_document_file(path)
+
+
+def test_csv_parser_field_limit_is_reported_as_document_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(document, "_extract_with_rust", lambda *_args, **_kwargs: None)
+    path = tmp_path / "huge-field.csv"
+    path.write_bytes(b'name,value\nbi,"' + b"x" * 140000 + b'\xff"\n')
+    with pytest.raises(DocumentError, match="CSV 解析失败") as excinfo:
+        extract_document_file(path)
+    assert "field larger than field limit" in str(excinfo.value)
 
 
 def test_csv_output_truncates_at_text_limit(tmp_path, monkeypatch):

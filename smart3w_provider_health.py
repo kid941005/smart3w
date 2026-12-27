@@ -555,6 +555,10 @@ class ProviderHealthStore:
                     self._flushed_end = max(self._flushed_end, high)
                 else:
                     self._failed_end = max(self._failed_end, high)
+                    # fsync 失败后封住日志：在确认可落盘前不再追加，避免持续磁盘错误时
+                    # 日志无限增长。后续事件或 flush 会先尝试原子快照，成功即恢复持久化；
+                    # 快照也失败时仅保留进程内状态，日志大小停在失败前的已写入范围。
+                    self._journal_clean = False
                 if (
                     ok
                     and self._journal_clean

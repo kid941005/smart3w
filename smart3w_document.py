@@ -2033,20 +2033,23 @@ def _csv_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
     rows: list[list[str]] = []
     cell_count = 0
     truncated = False
-    for record in _csv.reader(io.StringIO(text)):
-        if len(rows) >= max_rows:
-            truncated = True
-            break
-        if len(record) > max_cols:
-            raise DocumentError(f"CSV 列数过多（{len(record)} > {max_cols}）")
-        values = [value.replace("|", "\\|").replace("\n", "<br>") for value in record]
-        while values and not values[-1]:
-            values.pop()
-        if any(values):
-            cell_count += len(values)
-            if cell_count > max_cells:
-                raise DocumentError(f"CSV 单元格过多（超过 {max_cells}）")
-            rows.append(values)
+    try:
+        for record in _csv.reader(io.StringIO(text)):
+            if len(rows) >= max_rows:
+                truncated = True
+                break
+            if len(record) > max_cols:
+                raise DocumentError(f"CSV 列数过多（{len(record)} > {max_cols}）")
+            values = [value.replace("|", "\\|").replace("\n", "<br>") for value in record]
+            while values and not values[-1]:
+                values.pop()
+            if any(values):
+                cell_count += len(values)
+                if cell_count > max_cells:
+                    raise DocumentError(f"CSV 单元格过多（超过 {max_cells}）")
+                rows.append(values)
+    except _csv.Error as exc:
+        raise DocumentError(f"CSV 解析失败: {exc}") from exc
     if not rows:
         raise DocumentError("CSV 未提取到内容")
     width = max(len(row) for row in rows)

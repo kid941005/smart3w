@@ -7,7 +7,7 @@
 按 smart3w_url_utils.url_policy_error 校验，命中内网/保留地址或非法 scheme 时
 直接 abort；WebSocket 连接同样先校验 wss/ws 目标再决定是否放行。
 
-退出码：0=成功；1=抓取失败；2=参数/环境错误（含首跳 URL 未通过策略）。
+退出码：0=成功；1=抓取失败或 scrapling/浏览器依赖不可用（可重试）；2=调用参数错误或首跳 URL 未通过策略。
 """
 
 from __future__ import annotations
@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         from scrapling.fetchers import DynamicFetcher, StealthyFetcher
     except Exception as exc:  # noqa: BLE001
         print(f"scrapling 不可用: {exc}", file=sys.stderr)
-        return 2
+        return 1
 
     request_guard, websocket_guard = _make_guards()
 

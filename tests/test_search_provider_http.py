@@ -141,6 +141,9 @@ def _clean_provider_client_pool():
 
 
 def test_provider_client_is_reused_with_per_request_timeout(monkeypatch):
+    # 本机可能配置 HTTP(S)_PROXY；该用例验证显式直连的客户端参数，需隔离宿主代理环境。
+    for name in ("SMART3W_PROXY_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
     records = _install_pool_client(monkeypatch)
     headers = {"Authorization": "Bearer key-one", "Content-Type": "application/json"}
     status, _ = sp._request_text("POST", "https://api.example.com/search", headers=headers, json_body={"q": "a"}, timeout=5)
@@ -155,7 +158,7 @@ def test_provider_client_is_reused_with_per_request_timeout(monkeypatch):
     assert client.kwargs["trust_env"] is False
     assert client.kwargs["proxy"] is None
     assert records["streams"][0]["timeout"] == 5
-    assert 0 < records["streams"][1]["timeout"] <= 0.25
+    assert 0 < records["streams"][1]["timeout"] <= 0.25 + 1e-9
     assert records["streams"][0]["headers"] == headers
     assert records["streams"][1]["json"] == {"q": "b"}
     assert records["closed"] == []

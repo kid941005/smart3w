@@ -30,6 +30,7 @@ from smart3w_provider_config import (
     PROVIDER_NAMES,
     SEARXNG,
     ProviderConfigError,
+    ProviderKeyDuplicate,
     ProviderKeyNotFound,
     add_provider_key,
     canonical_provider,
@@ -278,6 +279,8 @@ def _api(handler: Callable[[Request], Awaitable[Response]]) -> Callable[[Request
             return _error_response(exc.status, exc.error_code, exc.message)
         except ProviderKeyNotFound as exc:
             return _error_response(404, "KEY_NOT_FOUND", str(exc))
+        except ProviderKeyDuplicate as exc:
+            return _error_response(409, "KEY_DUPLICATE", str(exc))
         except RuntimeSettingsError as exc:
             return _error_response(400, "INVALID_ARGUMENT", str(exc))
         except ProviderConfigError as exc:
@@ -682,7 +685,8 @@ def _make_routes(
             existing = provider_key_entries(name)
             if any(item.get("fingerprint") == fingerprint for item in existing):
                 raise _HTTPProblem(409, "KEY_DUPLICATE", "该 API Key 已存在（环境变量或 WebUI 配置），无需重复添加")
-            add_provider_key(name, cleaned)
+            # 判重与追加必须在 provider config 同一把锁内，不能让并发请求先判空再依次写入。
+            add_provider_key(name, cleaned, reject_duplicate=True)
 
         state = await _mutate_and_build_state(version, add_key)
         return JSONResponse({"success": True, "state": state})

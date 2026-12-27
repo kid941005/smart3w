@@ -54,7 +54,8 @@ def test_provider_request_clamps_timeout_to_shared_deadline_and_resets(monkeypat
     assert status == 200
     assert text == '{"ok": true}'
     assert captured["url"] == "https://api.example.test/search"
-    assert 0 < captured["timeout"] <= 0.3
+    # deadline - time.monotonic() 可能因浮点舍入比最初增加的预算多约 1e-13 秒。
+    assert 0 < captured["timeout"] <= 0.3 + 1e-9
     assert sp._PROVIDER_DEADLINE.get() is None
 
 
