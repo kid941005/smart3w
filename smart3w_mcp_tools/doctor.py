@@ -25,14 +25,25 @@ def _check_search_health() -> dict[str, object]:
     return summary
 
 
-def smart3w_doctor(check_search: bool = False) -> dict[str, object]:
+_DOCTOR_FORMATS = ("json", "text")
+
+
+def smart3w_doctor(check_search: bool = False, format: str = "json") -> dict[str, object]:
     """Check if smart3w dependencies are installed and functional.
 
+    Args:
+        check_search: 是否顺带执行一次真实搜索健康检查（默认 False）。
+        format: "json"（默认，保持原有结构）或 "text"（返回脱敏纯文本诊断）。
+
     Returns:
-        dict: {success, output, rust?} 或 {success: False, error, error_code}
+        dict: {success, output, providers, cache, rust?, search?}；format="text" 时为
+        {success: True, format: "text", diagnostics: 文本}；参数非法或本地依赖检查失败时为
+        {success: False, error, error_code}。
     """
     if not isinstance(check_search, bool):
         return {"success": False, "error": "check_search 必须是布尔值", "error_code": "INVALID_ARGUMENT"}
+    if not isinstance(format, str) or format not in _DOCTOR_FORMATS:
+        return {"success": False, "error": 'format 必须是 "json" 或 "text"', "error_code": "INVALID_ARGUMENT"}
     args = ["doctor"]
     if check_search:
         args.append("--check-search")
@@ -42,7 +53,10 @@ def smart3w_doctor(check_search: bool = False) -> dict[str, object]:
         return {"success": False, "error": str(exc), "error_code": exc.error_code}
     result: dict[str, object] = {"success": True, "output": output.strip()}
     # 只读健康快照：API key 数量、按 key 的冷却分类与剩余时间；不发起额外请求。
-    result["providers"] = srv.provider_health_status()
+    try:
+        result["providers"] = srv.provider_health_status()
+    except Exception as exc:  # pragma: no cover - 观测诊断不能拖垮 doctor
+        result["providers"] = {"error": type(exc).__name__}
     try:
         from smart3w_cache_metrics import snapshot as cache_metrics_snapshot
 
@@ -60,4 +74,18 @@ def smart3w_doctor(check_search: bool = False) -> dict[str, object]:
         result["rust"] = smart3w_rust.doctor()
     except Exception as exc:  # pragma: no cover - 诊断信息不应导致工具失败
         result["rust"] = {"available": False, "error": str(exc)}
+    try:
+        from smart3w_activity import activity_snapshot
+
+        result["activity"] = activity_snapshot(limit=5)
+    except Exception as exc:  # pragma: no cover - 观测诊断不能拖垮 doctor
+        result["activity"] = {"error": type(exc).__name__}
+    if format == "text":
+        try:
+            from smart3w_diagnostics import build_diagnostics_text
+
+            diagnostics = build_diagnostics_text(result, check_search=check_search)
+        except Exception as exc:  # pragma: no cover - 诊断文本生成不应导致工具失败
+            return {"success": True, "format": "text", "diagnostics": f"Smart3W diagnostics unavailable (errorType: {type(exc).__name__})\n"}
+        return {"success": True, "format": "text", "diagnostics": diagnostics}
     return result

@@ -1,3 +1,4 @@
+from .cache_search import smart3w_cache_search
 from .crawl import smart3w_crawl
 from .doctor import smart3w_doctor
 from .extract import smart3w_extract
@@ -20,4 +21,5 @@ __all__ = [
     "smart3w_sitemap",
     "smart3w_scholar",
     "smart3w_doctor",
+    "smart3w_cache_search",
 ]

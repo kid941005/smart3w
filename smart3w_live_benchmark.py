@@ -41,6 +41,7 @@ from smart3w_eval import normalize_qrels, normalize_result_url, score_ranking, s
 from smart3w_fusion import run_fusion
 from smart3w_page_quality import assess_page_quality
 from smart3w_query import parse_query
+from smart3w_redact import redact_secrets, sanitize_error
 from smart3w_search_providers import KEYLESS_PROVIDERS, PROVIDERS
 from smart3w_version import __version__
 
@@ -76,33 +77,6 @@ _PRIVACY_NOTE = (
     "隐私：报告不包含页面正文、Cookie、请求头或 token；仅含公开 URL、内容 SHA256、"
     "UTF-8 字节数、指标、方法、延迟与脱敏错误摘要。fixture 仅保存公开页面脱敏截断摘录。"
 )
-
-_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(r"(?i)(\b(?:authorization|proxy-authorization)\s*[:=]\s*)(?:bearer\s+)?[^\s\"';,]+"),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{6,}"),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(r"(?i)(\b(?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]+"),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(
-            r"(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|"
-            r"token|secret|password|passwd|session(?:id)?)\s*[:=]\s*)[^\s\"'&;,]+"
-        ),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(r"\b(?:sk|pk|tvly|fc|exa|anysearch|brave|ds|ak)[-_][A-Za-z0-9_-]{8,}\b"),
-        "[REDACTED]",
-    ),
-)
-
 
 @dataclass
 class FetchAttempt:
@@ -208,37 +182,6 @@ def _display_url(url: str) -> str:
         return urlunsplit((parts.scheme.lower() or "https", host, parts.path or "/", "", ""))
     except ValueError:
         return ""
-
-
-def _redact_url_queries(text: str) -> str:
-    return re.sub(
-        r"(?i)(https?://[^\s)\]\"'<>?]+)\?[^\s)\]\"'<>]+",
-        r"\1?[REDACTED]",
-        text,
-    )
-
-
-def redact_secrets(text: str) -> str:
-    """脱敏文本中的鉴权头、Cookie、token/key 样式串与 URL 查询串。"""
-    cleaned = str(text)
-    cleaned = re.sub(
-        r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@",
-        r"\1[REDACTED]@",
-        cleaned,
-    )
-    for pattern, replacement in _REDACTION_PATTERNS:
-        cleaned = pattern.sub(replacement, cleaned)
-    return _redact_url_queries(cleaned)
-
-
-def sanitize_error(value: object, limit: int = 280) -> str:
-    if not value:
-        return ""
-    cleaned = redact_secrets(str(value))
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    if len(cleaned) > limit:
-        return cleaned[: limit - 1].rstrip() + "…"
-    return cleaned
 
 
 def sanitize_fixture_excerpt(text: str, limit: int = 4000) -> str:

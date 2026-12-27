@@ -477,13 +477,28 @@ class PersistentFetchCache:
     def _state(self) -> _PathState:
         return _state_for_path(self.path)
 
-    def _acquire(self) -> tuple[_PathState, int, str] | None:
-        """先拿进程内线程锁再拿跨进程文件锁；失败/超时记 pending 并返回 None，不抛异常。"""
+    def _acquire(
+        self,
+        *,
+        record_timeout: bool = True,
+        reason: list[str] | None = None,
+    ) -> tuple[_PathState, int, str] | None:
+        """先拿进程内线程锁再拿跨进程文件锁；失败/超时记 pending 并返回 None，不抛异常。
+
+        ``record_timeout=False`` 时不写 pending 指标（供只读快照使用）；``reason`` 可选列表
+        用于回传失败类别 ``busy`` / ``unavailable``。
+        """
+        def _mark(kind_name: str) -> None:
+            if reason is not None:
+                reason.append(kind_name)
+
         state = self._state()
         timeout = self.lock_timeout
         deadline = time.monotonic() + timeout
         if not state.thread_lock.acquire(timeout=timeout if timeout > 0 else 0):
-            state.add_pending({"lock_timeouts": 1})
+            if record_timeout:
+                state.add_pending({"lock_timeouts": 1})
+            _mark("busy")
             _logger.warning("抓取持久缓存进程内锁等待超时，已按未命中/不写处理")
             return None
         fd = -1
@@ -506,12 +521,15 @@ class PersistentFetchCache:
         except _LockTimedOut:
             _logger.warning("抓取持久缓存文件锁等待超时，已按未命中/不写处理")
             self._close_fd(fd, kind, unlock=False)
-            state.add_pending({"lock_timeouts": 1})
+            if record_timeout:
+                state.add_pending({"lock_timeouts": 1})
+            _mark("busy")
             state.thread_lock.release()
             return None
         except Exception as exc:
             _logger.warning("抓取持久缓存加锁失败，已忽略: %s", type(exc).__name__)
             self._close_fd(fd, kind, unlock=False)
+            _mark("unavailable")
             state.thread_lock.release()
             return None
 
@@ -578,6 +596,86 @@ class PersistentFetchCache:
             return None
         finally:
             self._release(state, fd, kind)
+
+    @staticmethod
+    def _snapshot_error(error_code: str, error: str) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "error_code": error_code,
+            "error": error,
+            "entries": {},
+            "corrupt": 0,
+            "exists": True,
+            "expired": 0,
+        }
+
+    def snapshot(self, *, now: float | None = None) -> dict[str, Any]:
+        """只读快照：锁内读取缓存文件并返回未过期合法条目的副本。
+
+        不写 entries、指标、journal 或版本号；缓存文件不存在时直接返回空快照，不创建
+        目录或锁文件。锁忙返回 ``CACHE_BUSY``，文件损坏/不可读/加锁失败返回
+        ``CACHE_UNAVAILABLE``；所有失败都以字典返回，不向调用方抛异常。
+        """
+        try:
+            exists = self.path.exists()
+        except OSError as exc:
+            return self._snapshot_error("CACHE_UNAVAILABLE", f"持久抓取缓存不可访问: {type(exc).__name__}")
+        if not exists:
+            return {"ok": True, "entries": {}, "corrupt": 0, "exists": False, "expired": 0}
+        reason: list[str] = []
+        try:
+            acquired = self._acquire(record_timeout=False, reason=reason)
+        except Exception as exc:
+            return self._snapshot_error("CACHE_UNAVAILABLE", f"持久抓取缓存加锁失败: {type(exc).__name__}")
+        if acquired is None:
+            if reason and reason[-1] == "busy":
+                return self._snapshot_error("CACHE_BUSY", "持久抓取缓存正被其他请求占用")
+            return self._snapshot_error("CACHE_UNAVAILABLE", "持久抓取缓存暂时不可读")
+        state, fd, kind = acquired
+        try:
+            try:
+                raw = self.path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return {"ok": True, "entries": {}, "corrupt": 0, "exists": False, "expired": 0}
+            except UnicodeError:
+                return self._snapshot_error("CACHE_UNAVAILABLE", "持久抓取缓存编码损坏")
+            except OSError as exc:
+                return self._snapshot_error("CACHE_UNAVAILABLE", f"持久抓取缓存不可读: {type(exc).__name__}")
+            try:
+                data = json.loads(raw)
+            except (ValueError, RecursionError):
+                return self._snapshot_error("CACHE_UNAVAILABLE", "持久抓取缓存文件损坏（不是有效 JSON）")
+            if not isinstance(data, dict) or data.get("version") != PERSISTENCE_VERSION:
+                return self._snapshot_error("CACHE_UNAVAILABLE", "持久抓取缓存文件损坏（版本不匹配）")
+            raw_entries = data.get("entries")
+            if not isinstance(raw_entries, dict):
+                return self._snapshot_error("CACHE_UNAVAILABLE", "持久抓取缓存文件损坏（条目结构异常）")
+            current = time.time() if now is None else float(now)
+            entries: dict[str, Any] = {}
+            corrupt = 0
+            expired = 0
+            for key, entry in raw_entries.items():
+                if not isinstance(key, str) or not _valid_entry(entry):
+                    corrupt += 1
+                    continue
+                stored_at = float(entry["stored_at"])
+                if current - stored_at > MAX_PERSIST_AGE_SECONDS:
+                    expired += 1
+                    continue
+                entries[key] = entry
+            return {"ok": True, "entries": entries, "corrupt": corrupt, "exists": True, "expired": expired}
+        except Exception as exc:
+            return self._snapshot_error("CACHE_UNAVAILABLE", f"读取持久抓取缓存失败: {type(exc).__name__}")
+        finally:
+            self._release(state, fd, kind)
+
+    def snapshot_entries(self, *, now: float | None = None) -> dict[str, Any]:
+        """只读快照的便捷入口：返回可用 entries 副本；锁忙/损坏/缺失时返回空字典。"""
+        snap = self.snapshot(now=now)
+        entries = snap.get("entries")
+        if snap.get("ok") and isinstance(entries, dict):
+            return entries
+        return {}
 
     def put(self, cache_key: object, result: dict[str, Any], *, now: float | None = None) -> bool:
         """合并写入一个成功结果；失败仅告警/计数并返回 False，不向抓取调用方抛异常。"""

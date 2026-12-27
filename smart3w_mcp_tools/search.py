@@ -1,12 +1,15 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
 import copy
+import functools
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import cast
 
+from smart3w_activity import activity_call, record_engine
 from smart3w_mcp_tools._server import srv
 from smart3w_provider_config import effective_searxng_instance, search_routing_signature
+from smart3w_result_meta import attach_result_meta
 from smart3w_runtime_settings import get_runtime_setting
 from smart3w_time_capabilities import validate_time_range
 
@@ -166,7 +169,66 @@ def _search_from_cache(cached_entry: tuple[object, float], read_top: int, conten
     data = _clone_search_data(cast(dict, cached))
     data["cached"] = True
     data["cache_age_seconds"] = round(age, 1)
+    _record_reused_engine(data, phase="cache")
     return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data
+
+
+def _record_reused_engine(data: object, *, phase: str) -> None:
+    """缓存命中/单飞跟随复用结果时，按原结果 provider 记一条 cached engine。"""
+    try:
+        if not isinstance(data, dict):
+            record_engine(
+                "unknown",
+                status="failed",
+                result_count=0,
+                latency_ms=0,
+                error_code="INVALID_RESPONSE",
+                category="invalid_response",
+                cached=True,
+                phase=phase,
+            )
+            return
+        success = bool(data.get("success"))
+        raw_count = data.get("result_count")
+        if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count < 0:
+            raw_results = data.get("results")
+            raw_count = len(raw_results) if isinstance(raw_results, list) else 0
+        if success:
+            status = "ok" if raw_count > 0 else "empty"
+            error_code = ""
+        else:
+            status = "failed"
+            error_code = data.get("error_code") or "SEARCH_FAILED"
+        raw_provider = data.get("provider") or data.get("engine") or "unknown"
+        provider = raw_provider if isinstance(raw_provider, str) and raw_provider else "unknown"
+        record_engine(
+            provider,
+            status=status,
+            result_count=raw_count,
+            latency_ms=0,
+            error_code=error_code,
+            cached=True,
+            phase=phase,
+        )
+    except Exception:
+        return
+
+
+def _record_follower_failure(error_code: str, category: str) -> None:
+    """单飞跟随失败/超时记录一条 engine 摘要（不保存原始错误文本）。"""
+    try:
+        record_engine(
+            "singleflight",
+            status="failed",
+            result_count=0,
+            latency_ms=0,
+            error_code=error_code,
+            category=category,
+            cached=False,
+            phase="singleflight",
+        )
+    except Exception:
+        return
 
 
 def _cache_search_result(cache_key: object, data: dict, time_range: str) -> None:
@@ -254,7 +316,7 @@ def _run_search_flight(
     return outcome
 
 
-def smart3w_search(
+def _smart3w_search_impl(
     query: str,
     count: int | None = None,
     language: str = "",
@@ -527,12 +589,67 @@ def smart3w_search(
                 flight.event.wait(remaining)
         outcome = flight.outcome if flight.event.is_set() else None
         if outcome is None:
+            _record_follower_failure("SINGLEFLIGHT_TIMEOUT", "timeout")
             return _search_failure(query, "搜索失败: 等待同键在途搜索超时")
 
     kind, payload = outcome
     if kind == "error":
+        if not leader:
+            _record_follower_failure("SINGLEFLIGHT_FAILED", "unknown")
         return _search_failure(query, str(payload))
     if not isinstance(payload, dict):
+        if not leader:
+            _record_follower_failure("INVALID_RESPONSE", "invalid_response")
         return _search_failure(query, "搜索服务返回了非对象 JSON")
     data = _clone_search_data(payload)
+    if not leader:
+        _record_reused_engine(data, phase="singleflight")
     return srv._attach_search_content(data, read_top, content_max_chars) if read_top else data
+
+
+@functools.wraps(_smart3w_search_impl)
+def smart3w_search(
+    query: str,
+    count: int | None = None,
+    language: str = "",
+    time_range: str = "",
+    categories: str = "",
+    safesearch: int = 0,
+    engines: str = "",
+    read_top: int | None = None,
+    content_max_chars: int = 5000,
+    provider: str = "",
+    fallback: str = "",
+    intent: str = "",
+    need_content: bool = False,
+    include_raw: bool = False,
+    fusion_mode: str = "balanced",
+) -> dict[str, object]:
+    started = time.perf_counter()
+    with activity_call(query, owner="mcp") as activity:
+        result = _smart3w_search_impl(
+            query,
+            count=count,
+            language=language,
+            time_range=time_range,
+            categories=categories,
+            safesearch=safesearch,
+            engines=engines,
+            read_top=read_top,
+            content_max_chars=content_max_chars,
+            provider=provider,
+            fallback=fallback,
+            intent=intent,
+            need_content=need_content,
+            include_raw=include_raw,
+            fusion_mode=fusion_mode,
+        )
+        activity.finish_from_result(result)
+    latency_ms = (time.perf_counter() - started) * 1000.0
+    return attach_result_meta(result, latency_ms=latency_ms)
+
+
+# functools.wraps 会复制被包装函数的名称；MCP 以函数 __name__ 注册工具，
+# 必须显式恢复公开工具名，否则会注册成 _smart3w_search_impl。
+smart3w_search.__name__ = "smart3w_search"
+smart3w_search.__qualname__ = "smart3w_search"

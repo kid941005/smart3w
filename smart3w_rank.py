@@ -8,6 +8,7 @@ summary/content/published_at/engines/providers 字段计算多语言相关性、
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import urllib.parse
 from collections import Counter
@@ -81,6 +82,120 @@ def domain_of(url: str) -> str:
     except ValueError:
         return ""
     return host[4:] if host.startswith("www.") else host
+
+
+# 内置常见多标签公共后缀表（非完整 Public Suffix List）。未收录的公共后缀
+# 与私有后缀（如 github.io）回退为最后两个标签，作为已知局限在文档中说明。
+_MULTI_LABEL_PUBLIC_SUFFIXES = frozenset({
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk", "ltd.uk", "plc.uk", "sch.uk",
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn", "mil.cn",
+    "com.hk", "org.hk", "net.hk", "edu.hk", "gov.hk", "idv.hk",
+    "com.tw", "org.tw", "net.tw", "edu.tw", "gov.tw", "idv.tw",
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp", "ed.jp", "gr.jp", "lg.jp", "ad.jp",
+    "co.kr", "ne.kr", "or.kr", "ac.kr", "go.kr", "re.kr", "pe.kr",
+    "com.au", "net.au", "org.au", "edu.au", "gov.au", "asn.au", "id.au",
+    "co.nz", "net.nz", "org.nz", "govt.nz", "ac.nz", "school.nz",
+    "com.sg", "org.sg", "net.sg", "edu.sg", "gov.sg", "per.sg",
+    "com.br", "net.br", "org.br", "gov.br", "edu.br", "mil.br", "art.br", "blog.br", "ind.br", "inf.br", "tv.br",
+    "co.in", "net.in", "org.in", "gov.in", "ac.in", "edu.in", "res.in", "firm.in", "gen.in", "ind.in",
+    "com.mx", "org.mx", "gob.mx", "edu.mx", "net.mx",
+    "co.za", "org.za", "net.za", "gov.za", "ac.za", "edu.za", "web.za",
+    "co.id", "or.id", "ac.id", "go.id", "web.id", "my.id", "biz.id", "sch.id",
+    "co.th", "ac.th", "go.th", "in.th", "or.th", "mi.th", "net.th",
+    "com.my", "net.my", "org.my", "gov.my", "edu.my",
+    "com.ph", "net.ph", "org.ph", "gov.ph", "edu.ph",
+    "com.vn", "net.vn", "org.vn", "edu.vn", "gov.vn", "info.vn", "biz.vn",
+    "com.tr", "net.tr", "org.tr", "gov.tr", "edu.tr", "gen.tr", "biz.tr", "info.tr",
+    "co.il", "org.il", "net.il", "ac.il", "gov.il", "muni.il",
+    "com.ar", "net.ar", "org.ar", "gov.ar", "edu.ar", "gob.ar",
+    "com.co", "net.co", "org.co", "gov.co", "edu.co",
+    "com.pe", "net.pe", "org.pe", "gob.pe", "edu.pe",
+    "com.ua", "net.ua", "org.ua", "gov.ua", "edu.ua", "in.ua",
+    "com.pl", "net.pl", "org.pl", "info.pl", "biz.pl",
+    "co.at", "or.at", "ac.at", "gv.at",
+    "com.es", "nom.es", "org.es", "gob.es", "edu.es",
+    "com.pt", "org.pt", "gov.pt", "edu.pt",
+    "com.gr", "net.gr", "org.gr", "edu.gr", "gov.gr",
+    "com.ro", "org.ro",
+    "com.bd", "net.bd", "org.bd", "edu.bd", "gov.bd",
+    "com.pk", "net.pk", "org.pk", "edu.pk", "gov.pk",
+    "com.np", "net.np", "org.np", "edu.np", "gov.np",
+    "com.lk", "net.lk", "org.lk", "edu.lk", "gov.lk",
+    "com.kh", "net.kh", "org.kh", "edu.kh", "gov.kh",
+    "com.mm", "net.mm", "org.mm", "edu.mm", "gov.mm",
+    "com.eg", "com.sa", "com.qa", "com.kw", "com.bh", "com.om", "com.jo",
+    "co.ke", "co.tz", "co.ug", "co.zw", "co.bw", "com.ng",
+    "com.ve", "com.uy", "com.ec", "com.bo", "com.py", "com.gt", "com.do",
+})
+
+
+def _extract_hostname(value: str) -> str:
+    """从 URL（也兼容裸主机/带端口主机）中提取主机名；非法输入返回空串。"""
+    raw = value.strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        host = parsed.hostname
+    except ValueError:
+        return ""
+    if host is not None:
+        return host
+    if "://" in raw or raw.startswith("//") or "@" in raw:
+        return ""
+    candidate = raw.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if not candidate or any(ch.isspace() for ch in candidate):
+        return ""
+    if candidate.startswith("["):
+        end = candidate.find("]")
+        if end < 0:
+            return ""
+        rest = candidate[end + 1 :]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return ""
+        return candidate[1:end]
+    if candidate.count(":") == 1:
+        name, _, port = candidate.partition(":")
+        return name if name and port.isdigit() else ""
+    return candidate
+
+
+def registrable_domain(url: str) -> str:
+    """返回 URL 的 eTLD+1（可注册域），供来源多样性计数使用。
+
+    使用内置常见多标签公共后缀表（co.uk/com.cn/com.au/co.jp/co.kr 等）；
+    未收录的公共后缀或私有后缀（如 github.io）回退为最后两个标签，因此
+    粒度可能比完整 Public Suffix List 更粗。IP 字面量、localhost 与单标签
+    主机返回规范化主机本身；非法输入返回空字符串。"""
+    if not isinstance(url, str):
+        return ""
+    host = _extract_hostname(url)
+    if not host:
+        return ""
+    value = host.strip().strip("[]")
+    if "%" in value and ":" in value:
+        value = value.split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        pass
+    else:
+        return addr.compressed
+    value = value.lower().rstrip(".")
+    if not value or any(ch.isspace() for ch in value):
+        return ""
+    labels = value.split(".")
+    if any(not label for label in labels):
+        return ""
+    if len(labels) == 1:
+        return labels[0]
+    if labels[-1].isdigit():
+        # 形如非法 IPv4 的数字主机名，不当作可注册域截断
+        return value
+    for index in range(len(labels) - 1):
+        if ".".join(labels[index:]) in _MULTI_LABEL_PUBLIC_SUFFIXES:
+            return value if index == 0 else ".".join(labels[index - 1 :])
+    return ".".join(labels[-2:])
 
 
 def _path_segments(url: str) -> tuple[str, ...]:
@@ -542,7 +657,7 @@ def select_diverse(results: list[dict], count: int, max_per_domain: int = 2) -> 
     overflow: list[dict] = []
     per_domain: dict[str, int] = {}
     for item in results:
-        domain = domain_of(str(item.get("url") or ""))
+        domain = registrable_domain(str(item.get("url") or ""))
         if domain and per_domain.get(domain, 0) >= max_per_domain:
             overflow.append(item)
             continue

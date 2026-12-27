@@ -9,6 +9,7 @@ from __future__ import annotations
 import atexit
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -39,11 +40,18 @@ from smart3w_provider_config import (
 )
 from smart3w_provider_health import (
     KEY_SCOPED_CATEGORIES,
+    RATE_LIMIT,
     ProviderHealthStore,
     classify_provider_error,
     get_provider_health_store,
     key_fingerprint,
     parse_retry_after,
+)
+from smart3w_provider_meta import (
+    KEYLESS_PROVIDERS,
+    NEED_CONTENT_PROVIDER_ORDER,
+    get_provider_meta,
+    require_provider_meta,
 )
 from smart3w_query import ParsedQuery, parse_query
 from smart3w_quota_ledger import record_quota_usage
@@ -73,10 +81,10 @@ DOUBAO_SEARCH_URL = "https://open.feedcoopapi.com/search_api/web_search"
 ANYSEARCH_SEARCH_URL = "https://api.anysearch.com/v1/search"
 # 匿名连接使用独立的稳定指纹，不占用也不冒充任何真实 API key 的健康记录。
 KEYLESS_KEY_ID = "<anonymous>"
-KEYLESS_PROVIDERS = frozenset({"tavily", "firecrawl", "anysearch", "exa"})
 EXA_SNIPPET_TEXT_CHARS = 1_500
 MAX_PROVIDER_RESPONSE_BYTES = 4 * 1024 * 1024
 DEFAULT_PROVIDER_TIMEOUT = 20
+MAX_PROVIDER_TIMEOUT = 120.0
 MAX_RESULT_TITLE_CHARS = 500
 MAX_RESULT_SNIPPET_CHARS = 1_000
 MAX_RESULT_SUMMARY_CHARS = 2_000
@@ -95,6 +103,28 @@ MAX_ANYSEARCH_RESULTS = 10
 # 每次 search_external 调用可通过上下文设置单调截止时间，使同请求内的 HTTP
 # 超时、多 key 轮换与多源并发请求共享同一份总预算。
 _PROVIDER_DEADLINE: ContextVar[float | None] = ContextVar("smart3w_provider_deadline", default=None)
+# 单次 provider 尝试的截止时间；与共享总预算分别记录，才能区分“本次尝试超时”
+# 和“整次搜索总预算耗尽”，前者只影响当前 provider，后者应立即停止回退。
+_PROVIDER_ATTEMPT_DEADLINE: ContextVar[float | None] = ContextVar("smart3w_provider_attempt_deadline", default=None)
+
+
+def provider_timeout_seconds(provider: str) -> float:
+    """读取 provider 的单次尝试超时（秒）；非法或非正值回退默认 20 秒并限制上限。
+
+    环境变量名为 ``SMART3W_PROVIDER_TIMEOUT_<PROVIDER>``，例如
+    ``SMART3W_PROVIDER_TIMEOUT_DEEPSEEK=8``、``SMART3W_PROVIDER_TIMEOUT_SEARXNG=12``。
+    """
+    normalized = re.sub(r"[^A-Za-z0-9]+", "_", str(provider or "").strip()).strip("_").upper()
+    raw = (os.environ.get(f"SMART3W_PROVIDER_TIMEOUT_{normalized}") or "").strip() if normalized else ""
+    if not raw:
+        return float(DEFAULT_PROVIDER_TIMEOUT)
+    try:
+        value = float(raw)
+    except ValueError:
+        return float(DEFAULT_PROVIDER_TIMEOUT)
+    if not math.isfinite(value) or value <= 0:
+        return float(DEFAULT_PROVIDER_TIMEOUT)
+    return min(value, MAX_PROVIDER_TIMEOUT)
 
 
 @contextmanager
@@ -105,6 +135,27 @@ def provider_search_deadline(deadline: float | None) -> Iterator[None]:
         yield
     finally:
         _PROVIDER_DEADLINE.reset(token)
+
+
+@contextmanager
+def provider_attempt_budget(name: str, outer_deadline: float | None = None) -> Iterator[float]:
+    """为单个 provider 尝试设置超时上下文，返回实际生效的单调截止时间。
+
+    尝试超时 = min(当前时间 + provider 单次超时, 外层共享总预算)。
+    外层预算优先保留为共享截止时间，供多 key 轮换和下游请求继续共享。
+    """
+    existing = _PROVIDER_DEADLINE.get()
+    budgets = [value for value in (existing, outer_deadline) if value is not None]
+    budget = min(budgets) if budgets else None
+    attempt = time.monotonic() + provider_timeout_seconds(name)
+    effective = attempt if budget is None else min(budget, attempt)
+    budget_token = _PROVIDER_DEADLINE.set(budget)
+    attempt_token = _PROVIDER_ATTEMPT_DEADLINE.set(attempt)
+    try:
+        yield effective
+    finally:
+        _PROVIDER_ATTEMPT_DEADLINE.reset(attempt_token)
+        _PROVIDER_DEADLINE.reset(budget_token)
 ANYSEARCH_AUTH_ERROR_CODES = frozenset(
     {"401", "403", "unauthorized", "forbidden", "invalid_api_key", "authentication_error"}
 )
@@ -198,6 +249,20 @@ class SearchProvider:
     multi_key_envs: tuple[str, ...] = ()
     base_url = ""
     keyless_capable = False
+    access_modes: tuple[str, ...] = ()
+    time_capable = False
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """按 provider name 从 smart3w_provider_meta 注入密钥环境变量与访问档等声明。"""
+        super().__init_subclass__(**kwargs)
+        meta = get_provider_meta(getattr(cls, "name", ""))
+        if meta is None:
+            return
+        cls.key_envs = meta.key_envs
+        cls.multi_key_envs = meta.multi_key_envs
+        cls.keyless_capable = meta.keyless
+        cls.access_modes = meta.access_modes
+        cls.time_capable = meta.time_capable
 
     def available(self) -> bool:
         return bool(self.api_key()) or bool(self.keyless_capable)
@@ -278,27 +343,60 @@ def provider_anonymous_fingerprint(name: str) -> str:
 
 def provider_keyless_capable(name: str) -> bool:
     """公开 API：provider 是否支持无 key 的匿名访问档。"""
-    normalized = str(name or "").strip().lower()
-    provider = PROVIDERS.get(normalized)
-    if provider is not None:
-        return bool(provider.keyless_capable)
-    return normalized in KEYLESS_PROVIDERS
+    meta = get_provider_meta(name)
+    return bool(meta is not None and meta.keyless)
 
 
 def provider_access_modes(name: str) -> list[str]:
     """公开 API：provider 支持的访问档位；dual-tier 同时列出 anonymous 与 authenticated。"""
+    meta = get_provider_meta(name)
+    return list(meta.access_modes) if meta is not None else []
+
+
+def provider_cooling_info(
+    name: str,
+    health: ProviderHealthStore | None = None,
+    *,
+    prefer_keyless: bool = False,
+    access_mode: str | None = None,
+) -> dict[str, Any] | None:
+    """返回 provider 当前访问档位是否处于冷却，供路由/融合选源提前避开。
+
+    与 search_external 的档位判定一致：显式 access_mode 优先；否则 keyless
+    provider 在 prefer_keyless 或没有配置密钥时看匿名指纹，其余有密钥时看全部
+    密钥指纹。只读，不修改健康状态，也不返回任何密钥。"""
     normalized = str(name or "").strip().lower()
-    if normalized == "searxng":
-        return ["anonymous"]
+    store = health if health is not None else get_provider_health_store()
+    if normalized == SEARXNG:
+        return store.cooldown_info(normalized, anonymous_fingerprint(normalized))
     provider = PROVIDERS.get(normalized)
     if provider is None:
-        return []
-    modes: list[str] = []
-    if provider.keyless_capable:
-        modes.append("anonymous")
-    if provider.key_envs or provider.multi_key_envs:
-        modes.append("authenticated")
-    return modes
+        return None
+    keys = provider.api_keys()
+    mode = str(access_mode or "").strip().lower()
+    if mode not in ("anonymous", "authenticated"):
+        if provider.keyless_capable and (prefer_keyless or not keys):
+            mode = "anonymous"
+        elif keys:
+            mode = "authenticated"
+        elif provider.keyless_capable:
+            mode = "anonymous"
+        else:
+            return None
+    if mode == "anonymous":
+        if not provider.keyless_capable:
+            return None
+        return store.cooldown_info(normalized, anonymous_fingerprint(normalized))
+    if not keys:
+        return None
+    key_ids = [key_fingerprint(normalized, key) for key in keys]
+    if store.candidate_keys(normalized, key_ids):
+        return None
+    return store.cooling_summary(normalized, key_ids) or {
+        "category": RATE_LIMIT,
+        "retry_after_seconds": 1.0,
+        "cooldown_until": None,
+    }
 
 
 ERROR_BODY_READ_LIMIT = 16 * 1024
@@ -519,17 +617,35 @@ def _request_text(
     # 与抓取路径共用同一套选择逻辑：SMART3W_PROXY_URL 优先于标准代理变量，
     # NO_PROXY 命中则直连。关闭 trust_env 避免 httpx 重复解析方括号 IPv6 的 NO_PROXY。
     proxy = proxy_for_url(url)
-    deadline = _PROVIDER_DEADLINE.get()
-    effective_timeout: float = float(timeout)
-    if deadline is not None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ProviderError(
-                "provider 请求超出本次搜索总时间预算",
+    budget_deadline = _PROVIDER_DEADLINE.get()
+    attempt_deadline = _PROVIDER_ATTEMPT_DEADLINE.get()
+    deadlines = [value for value in (budget_deadline, attempt_deadline) if value is not None]
+    deadline = min(deadlines) if deadlines else None
+    # 截止时间同时受总预算与单次尝试约束时，由更早到期的那个决定错误语义。
+    budget_limited = budget_deadline is not None and (
+        attempt_deadline is None or budget_deadline <= attempt_deadline
+    )
+
+    def deadline_error(reading: bool = False) -> ProviderError:
+        if budget_limited:
+            return ProviderError(
+                "provider 响应读取超出本次搜索总时间预算" if reading else "provider 请求超出本次搜索总时间预算",
                 code="SEARCH_BUDGET_EXCEEDED",
                 retryable=False,
                 category="timeout",
             )
+        return ProviderError(
+            "provider 响应读取超过单次尝试超时" if reading else "provider 请求超过单次尝试超时",
+            code="PROVIDER_TIMEOUT",
+            retryable=True,
+            category="timeout",
+        )
+
+    effective_timeout: float = float(timeout)
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise deadline_error()
         if effective_timeout <= 0:
             effective_timeout = remaining
         else:
@@ -567,12 +683,7 @@ def _request_text(
                 total = 0
                 for chunk in response.iter_bytes():
                     if deadline is not None and time.monotonic() >= deadline:
-                        raise ProviderError(
-                            "provider 响应读取超出本次搜索总时间预算",
-                            code="SEARCH_BUDGET_EXCEEDED",
-                            retryable=False,
-                            category="timeout",
-                        )
+                        raise deadline_error(reading=True)
                     total += len(chunk)
                     if total > MAX_PROVIDER_RESPONSE_BYTES:
                         raise ProviderError(
@@ -585,12 +696,7 @@ def _request_text(
         raise
     except httpx.TimeoutException as exc:
         if deadline is not None and time.monotonic() >= deadline - 0.05:
-            raise ProviderError(
-                "provider 请求超出本次搜索总时间预算",
-                code="SEARCH_BUDGET_EXCEEDED",
-                retryable=False,
-                category="timeout",
-            ) from exc
+            raise deadline_error() from exc
         raise ProviderError("provider 请求超时", code="TIMEOUT", retryable=True) from exc
     except httpx.HTTPError as exc:
         raise ProviderError("provider 网络错误", code="NETWORK_ERROR", retryable=True) from exc
@@ -724,8 +830,6 @@ def _authority_value(value: object) -> int | None:
 
 class DeepSeekProvider(SearchProvider):
     name = "deepseek"
-    key_envs = ("SMART3W_DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY")
-    multi_key_envs = ("SMART3W_DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEYS")
     base_url = DEEPSEEK_SEARCH_URL
 
     def search(
@@ -781,10 +885,7 @@ class DeepSeekProvider(SearchProvider):
 
 class TavilyProvider(SearchProvider):
     name = "tavily"
-    key_envs = ("SMART3W_TAVILY_API_KEY", "TAVILY_API_KEY")
-    multi_key_envs = ("SMART3W_TAVILY_API_KEYS", "TAVILY_API_KEYS")
     base_url = TAVILY_SEARCH_URL
-    keyless_capable = True
 
     def search(
         self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
@@ -841,8 +942,6 @@ class TavilyProvider(SearchProvider):
 
 class BraveProvider(SearchProvider):
     name = "brave"
-    key_envs = ("SMART3W_BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY", "BRAVE_API_KEY")
-    multi_key_envs = ("SMART3W_BRAVE_API_KEYS", "BRAVE_SEARCH_API_KEYS", "BRAVE_API_KEYS")
     base_url = BRAVE_SEARCH_URL
 
     def search(
@@ -1072,10 +1171,7 @@ def _parse_exa_mcp_rows(text: str, need_content: bool) -> list[SearchResult]:
 
 class ExaProvider(SearchProvider):
     name = "exa"
-    key_envs = ("SMART3W_EXA_API_KEY", "EXA_API_KEY")
-    multi_key_envs = ("SMART3W_EXA_API_KEYS", "EXA_API_KEYS")
     base_url = EXA_SEARCH_URL
-    keyless_capable = True
 
     def search(
         self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
@@ -1168,10 +1264,7 @@ class ExaProvider(SearchProvider):
 
 class FirecrawlProvider(SearchProvider):
     name = "firecrawl"
-    key_envs = ("SMART3W_FIRECRAWL_API_KEY", "FIRECRAWL_API_KEY")
-    multi_key_envs = ("SMART3W_FIRECRAWL_API_KEYS", "FIRECRAWL_API_KEYS")
     base_url = FIRECRAWL_SEARCH_URL
-    keyless_capable = True
 
     def search(
         self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
@@ -1287,18 +1380,6 @@ def _raise_yuanbao_error(error: dict[str, Any]) -> None:
 
 class YuanbaoProvider(SearchProvider):
     name = "yuanbao"
-    key_envs = (
-        "SMART3W_YUANBAO_API_KEY",
-        "YUANBAO_API_KEY",
-        "YUANBAO_SEARCH_API_KEY",
-        "TENCENT_YUANBAO_API_KEY",
-    )
-    multi_key_envs = (
-        "SMART3W_YUANBAO_API_KEYS",
-        "YUANBAO_API_KEYS",
-        "YUANBAO_SEARCH_API_KEYS",
-        "TENCENT_YUANBAO_API_KEYS",
-    )
     base_url = YUANBAO_SEARCH_URL
 
     def search(
@@ -1440,20 +1521,6 @@ class DoubaoProvider(SearchProvider):
     """火山引擎豆包联网搜索（web_search）。"""
 
     name = "doubao"
-    key_envs = (
-        "SMART3W_DOUBAO_API_KEY",
-        "DOUBAO_API_KEY",
-        "DOUBAO_SEARCH_API_KEY",
-        "VOLCENGINE_SEARCH_API_KEY",
-        "VOLCENGINE_API_KEY",
-    )
-    multi_key_envs = (
-        "SMART3W_DOUBAO_API_KEYS",
-        "DOUBAO_API_KEYS",
-        "DOUBAO_SEARCH_API_KEYS",
-        "VOLCENGINE_SEARCH_API_KEYS",
-        "VOLCENGINE_API_KEYS",
-    )
     base_url = DOUBAO_SEARCH_URL
 
     def search(
@@ -1587,20 +1654,7 @@ class AnySearchProvider(SearchProvider):
     """AnySearch 聚合搜索；当前接口只返回标题、链接与摘要，不包含正文。"""
 
     name = "anysearch"
-    key_envs = (
-        "SMART3W_ANYSEARCH_API_KEY",
-        "ANYSEARCH_API_KEY",
-        "ANY_SEARCH_API_KEY",
-        "ANYSEARCH_SEARCH_API_KEY",
-    )
-    multi_key_envs = (
-        "SMART3W_ANYSEARCH_API_KEYS",
-        "ANYSEARCH_API_KEYS",
-        "ANY_SEARCH_API_KEYS",
-        "ANYSEARCH_SEARCH_API_KEYS",
-    )
     base_url = ANYSEARCH_SEARCH_URL
-    keyless_capable = True
 
     def search(
         self, query, parsed, count, language, time_range, need_content, intent="", api_key="", prefer_keyless=False
@@ -1660,15 +1714,18 @@ class AnySearchProvider(SearchProvider):
         return rows
 
 
+_PROVIDER_CLASSES: dict[str, type[SearchProvider]] = {
+    "deepseek": DeepSeekProvider,
+    "tavily": TavilyProvider,
+    "brave": BraveProvider,
+    "exa": ExaProvider,
+    "firecrawl": FirecrawlProvider,
+    "yuanbao": YuanbaoProvider,
+    "doubao": DoubaoProvider,
+    "anysearch": AnySearchProvider,
+}
 PROVIDERS: dict[str, SearchProvider] = {
-    "deepseek": DeepSeekProvider(),
-    "tavily": TavilyProvider(),
-    "brave": BraveProvider(),
-    "exa": ExaProvider(),
-    "firecrawl": FirecrawlProvider(),
-    "yuanbao": YuanbaoProvider(),
-    "doubao": DoubaoProvider(),
-    "anysearch": AnySearchProvider(),
+    name: _PROVIDER_CLASSES[name]() for name in EXTERNAL_PROVIDER_ORDER
 }
 
 
@@ -1677,13 +1734,14 @@ def provider_names() -> list[str]:
 
 
 def provider_status() -> list[dict[str, Any]]:
+    searxng_meta = require_provider_meta(SEARXNG)
     return [
         {
-            "name": "searxng",
+            "name": SEARXNG,
             "available": True,
-            "keyless": False,
-            "access_modes": ["anonymous"],
-            "key_env": [],
+            "keyless": searxng_meta.keyless,
+            "access_modes": list(searxng_meta.access_modes),
+            "key_env": list(searxng_meta.key_envs),
             "base_url": effective_searxng_instance(),
         },
         *[PROVIDERS[name].status() for name in EXTERNAL_PROVIDER_ORDER],
@@ -1747,23 +1805,13 @@ def _auto_chain(
     time_range: str = "",
 ) -> list[str]:
     if engines.strip() or categories.strip():
-        return ["searxng", *EXTERNAL_PROVIDER_ORDER]
+        return [SEARXNG, *EXTERNAL_PROVIDER_ORDER]
     if parsed.sites or parsed.exclude_sites or parsed.language or parsed.after or parsed.before:
-        chain = [*EXTERNAL_PROVIDER_ORDER, "searxng"]
+        chain = [*EXTERNAL_PROVIDER_ORDER, SEARXNG]
     elif need_content:
-        chain = [
-            "deepseek",
-            "tavily",
-            "exa",
-            "firecrawl",
-            "yuanbao",
-            "doubao",
-            "anysearch",
-            "searxng",
-            "brave",
-        ]
+        chain = list(NEED_CONTENT_PROVIDER_ORDER)
     else:
-        chain = [*EXTERNAL_PROVIDER_ORDER, "searxng"]
+        chain = [*EXTERNAL_PROVIDER_ORDER, SEARXNG]
     if time_window(parsed, time_range) is not None:
         # auto 且无显式引擎/分类约束时，把有时间过滤能力的 provider 排在前面（同档保持原顺序）。
         return rank_chain_by_time(chain, parsed, time_range)
@@ -2086,7 +2134,7 @@ def test_provider_connection(
     return result
 
 
-def search_external(
+def _search_external_impl(
     name: str,
     query: str,
     parsed: ParsedQuery,
@@ -2220,3 +2268,28 @@ def search_external(
     if last_error is not None:
         raise last_error
     raise ProviderError(f"{name} 没有可用的 API key", code="MISSING_KEY", retryable=False, category="auth")
+
+
+def search_external(
+    name: str,
+    query: str,
+    parsed: ParsedQuery,
+    count: int,
+    language: str,
+    time_range: str,
+    need_content: bool,
+    intent: str = "",
+    health: ProviderHealthStore | None = None,
+    prefer_keyless: bool = False,
+) -> list[dict[str, Any]]:
+    """按 provider 单次尝试超时调用搜索；档位与多 key 轮换语义见 _search_external_impl。"""
+    if _PROVIDER_ATTEMPT_DEADLINE.get() is not None:
+        return _search_external_impl(
+            name, query, parsed, count, language, time_range, need_content,
+            intent=intent, health=health, prefer_keyless=prefer_keyless,
+        )
+    with provider_attempt_budget(name):
+        return _search_external_impl(
+            name, query, parsed, count, language, time_range, need_content,
+            intent=intent, health=health, prefer_keyless=prefer_keyless,
+        )

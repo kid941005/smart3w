@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from smart3w_dates import normalize_published_at
+from smart3w_provider_meta import PROVIDER_ORDER
 from smart3w_query import ParsedQuery
 
 TIME_RANGE_DAYS: dict[str, int] = {"day": 1, "week": 7, "month": 30, "year": 365}
@@ -38,9 +39,7 @@ FIRECRAWL_TBS = {"day": "qdr:d", "week": "qdr:w", "month": "qdr:m", "year": "qdr
 YUANBAO_FRESHNESS = {"day": "d1", "week": "d7", "month": "m1", "year": "y1"}
 BRAVE_FRESHNESS = {"day": "pd", "week": "pw", "month": "pm", "year": "py"}
 DOUBAO_TIME_RANGES = {"day": "OneDay", "week": "OneWeek", "month": "OneMonth", "year": "OneYear"}
-PROVIDER_TIME_NAMES = frozenset(
-    {"searxng", "deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch"}
-)
+PROVIDER_TIME_NAMES = frozenset(PROVIDER_ORDER)
 
 
 def _utc(value: datetime | None) -> datetime | None:

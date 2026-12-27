@@ -6,34 +6,41 @@ CLI 包装层共同调用，避免“MCP → bash → Python”的重复子进�
 """
 
 import json
+import math
 import os
 import re
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
 import xml.etree.ElementTree as ET
+from typing import TypedDict
 
+from smart3w_activity import ActivityCall, activity_call, current_activity, record_engine
 from smart3w_dates import normalize_published_at
 from smart3w_fusion import (
     FUSION_PROVIDER_LIMITS,
     get_fusion_budget_seconds,
+    merge_fusion_rows,
     run_fusion,
     select_fusion_providers,
 )
 from smart3w_provider_config import DEFAULT_SEARXNG_INSTANCE, effective_searxng_instance
-from smart3w_provider_health import classify_provider_error
+from smart3w_provider_health import classify_provider_error, get_provider_health_store
 from smart3w_query import parse_query
 from smart3w_rank import finalize_results
+from smart3w_result_meta import attach_result_meta
 from smart3w_search_providers import (
     PROVIDERS,
     ProviderError,
     free_provider_chain,
+    provider_attempt_budget,
+    provider_cooling_info,
     provider_keyless_capable,
-    provider_search_deadline,
     resolve_chain,
     resolve_requested_provider,
     search_external,
@@ -1081,6 +1088,38 @@ def _has_direct_answer(data):
     return False
 
 
+def _record_engine_activity(
+    provider: str,
+    *,
+    started: float,
+    status: str,
+    result_count: int = 0,
+    error: BaseException | object | None = None,
+    error_code: object = "",
+    category: object = "",
+    cached: bool = False,
+    phase: str = "initial",
+    activity: ActivityCall | None = None,
+) -> None:
+    """安全写入一条 provider 尝试摘要；任何记录异常都不影响搜索主流程。"""
+    try:
+        latency_ms = max(0, int(round((time.perf_counter() - started) * 1000.0)))
+        record_engine(
+            provider,
+            status=status,
+            result_count=result_count,
+            latency_ms=latency_ms,
+            error=error,
+            error_code=error_code,
+            category=category,
+            cached=cached,
+            phase=phase,
+            activity=activity,
+        )
+    except Exception:
+        return
+
+
 def _search_searxng(query, count=10, instance=None, language="", time_range="",
                    categories="", safesearch=0, engines="", deadline=None,
                    include_raw=False):
@@ -1345,7 +1384,94 @@ def _time_filter_metadata(
     }
 
 
-def search_web(query, count=10, instance=None, language="", time_range="",
+_LOW_QUALITY_SEVERE_FLAGS = frozenset({"empty", "template", "promotional", "keyword_stuffing"})
+_LOW_QUALITY_DEFAULT_THRESHOLD = 0.5
+
+
+def _low_quality_threshold() -> float:
+    """单源结果质量阈值；环境变量仅接受 (0, 1] 内的有限数值，否则回退默认值。"""
+    raw = os.environ.get("SMART3W_SEARCH_LOW_QUALITY_THRESHOLD", "").strip()
+    if not raw:
+        return _LOW_QUALITY_DEFAULT_THRESHOLD
+    try:
+        value = float(raw)
+    except ValueError:
+        return _LOW_QUALITY_DEFAULT_THRESHOLD
+    if not math.isfinite(value) or value <= 0 or value > 1:
+        return _LOW_QUALITY_DEFAULT_THRESHOLD
+    return value
+
+
+class _SearchQuality(TypedDict):
+    average_score: float
+    low_quality: bool
+    flags: list[str]
+    low_confidence: bool
+
+
+class _ProviderAttempt(TypedDict, total=False):
+    provider: str
+    result_count: int
+    average_score: float
+    low_quality: bool
+    accepted: bool
+    flags: list[str]
+    fallback_selected: bool
+
+
+class _BestLowCandidate(TypedDict):
+    provider: str
+    rows: dict[str, dict]
+    results: list[dict]
+    average_score: float
+    result_count: int
+    attempt: _ProviderAttempt
+
+
+class _FusionTopUp(TypedDict):
+    attempted: list[str]
+    skipped_cooling: list[dict[str, object]]
+    stop_reason: str
+
+
+def _assess_search_quality(results: list[dict], threshold: float) -> _SearchQuality:
+    """按结果自带的 search_quality 评估本次候选；缺失质量信息按中性 0.5 计。"""
+    if not results:
+        return {"average_score": 0.0, "low_quality": True, "flags": [], "low_confidence": True}
+    scores: list[float] = []
+    flags: set[str] = set()
+    severe = 0
+    for item in results:
+        quality = item.get("search_quality") if isinstance(item, dict) else None
+        if not isinstance(quality, dict):
+            quality = {}
+        raw_score = quality.get("score")
+        score = 0.5
+        if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+            score = float(raw_score)
+        elif isinstance(raw_score, str):
+            try:
+                score = float(raw_score)
+            except ValueError:
+                score = 0.5
+        if not math.isfinite(score):
+            score = 0.5
+        scores.append(max(0.0, min(1.0, score)))
+        item_flags = [str(flag) for flag in (quality.get("flags") or []) if flag]
+        flags.update(item_flags)
+        if any(flag in _LOW_QUALITY_SEVERE_FLAGS for flag in item_flags):
+            severe += 1
+    average = round(sum(scores) / len(scores), 4)
+    low = average < threshold or (severe / len(scores)) >= 0.5
+    return {
+        "average_score": average,
+        "low_quality": low,
+        "flags": sorted(flags),
+        "low_confidence": low,
+    }
+
+
+def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                categories="", safesearch=0, engines="", provider="", fallback="",
                intent="", need_content=False, deadline=None, include_raw=False,
                fusion_mode="balanced"):
@@ -1363,6 +1489,7 @@ def search_web(query, count=10, instance=None, language="", time_range="",
     time_range 还支持自定义相对时长 <数字><h|d|w|mo|y>；时间过滤为近似或不支持时在
     time_filter 元数据中标记 degraded，不静默宣称已精确过滤。
     """
+    activity = current_activity()
     query = (query or "").strip() if isinstance(query, str) else ""
     out = {"success": False, "query": query, "results": [], "result_count": 0}
     if not query:
@@ -1434,7 +1561,33 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             chain = rank_chain_by_time(
                 chain, parsed, time_range, access_mode=fusion_modes
             )
-        chain = select_fusion_providers(chain, selected_fusion_mode)
+        full_chain = chain
+        health_store = get_provider_health_store()
+        chain = select_fusion_providers(
+            full_chain,
+            selected_fusion_mode,
+            health=health_store,
+            access_modes=fusion_modes,
+        )
+        fusion_cooling_skipped: list[dict[str, object]] = []
+        for name in full_chain:
+            if name in chain:
+                continue
+            info = provider_cooling_info(
+                name, health_store, access_mode=fusion_modes.get(name)
+            )
+            if info is None:
+                continue
+            retry_after = float(info.get("retry_after_seconds") or 0.0)
+            fusion_cooling_skipped.append({
+                "provider": name,
+                "category": str(info.get("category") or ""),
+                "retry_after_seconds": round(retry_after, 3),
+            })
+            skipped.append({
+                "provider": name,
+                "reason": f"冷却中（{info.get('category') or 'rate_limit'}），约 {round(retry_after)} 秒后重试",
+            })
     else:
         chain, skipped = resolve_chain(
             requested,
@@ -1481,23 +1634,71 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         # 融合等待预算同时作为各来源 HTTP 请求的截止时间；否则 run_fusion 已
         # 返回 timed_out 后，后台线程仍可能继续占用额度直到外层总预算。
         fusion_deadline = min(budget_deadline, time.monotonic() + fusion_budget_seconds)
+        raw_rows: dict[str, list[dict]] = {}
+        raw_lock = threading.Lock()
+        fusion_activity_lock = threading.Lock()
+        fusion_activity_recorded: set[str] = set()
 
-        def _call_fusion_provider(name: str):
+        def _record_fusion_attempt(
+            name: str,
+            *,
+            phase: str,
+            started: float,
+            status: str,
+            result_count: int = 0,
+            error: BaseException | object | None = None,
+            error_code: object = "",
+            category: object = "",
+        ) -> None:
+            if phase == "initial":
+                with fusion_activity_lock:
+                    if name in fusion_activity_recorded:
+                        return
+                    fusion_activity_recorded.add(name)
+            _record_engine_activity(
+                name,
+                started=started,
+                status=status,
+                result_count=result_count,
+                error=error,
+                error_code=error_code,
+                category=category,
+                phase=phase,
+                activity=activity,
+            )
+
+        def _call_fusion_provider(name: str, phase: str = "initial"):
             nonlocal first_searxng, searxng_unresponsive, searxng_error_code
             if name == "searxng":
-                data = _search_searxng(
-                    query, count, instance, language, searx_time, categories,
-                    safesearch, engines, deadline=fusion_deadline, include_raw=include_raw,
-                )
+                searx_started = time.perf_counter()
+                try:
+                    with provider_attempt_budget(name, outer_deadline=fusion_deadline) as attempt_deadline:
+                        data = _search_searxng(
+                            query, count, instance, language, searx_time, categories,
+                            safesearch, engines, deadline=attempt_deadline, include_raw=include_raw,
+                        )
+                except Exception as exc:
+                    _record_fusion_attempt(
+                        name, phase=phase, started=searx_started, status="failed", error=exc
+                    )
+                    raise
                 unresponsive = data.get("unresponsive_engines")
                 if isinstance(unresponsive, list) and unresponsive:
                     searxng_unresponsive = unresponsive
                 if not data.get("success"):
                     if data.get("error_code"):
                         searxng_error_code = str(data["error_code"])
+                    error_code = str(data.get("error_code") or "SEARXNG_FAILED")
+                    _record_fusion_attempt(
+                        name,
+                        phase=phase,
+                        started=searx_started,
+                        status="failed",
+                        error_code=error_code,
+                    )
                     raise ProviderError(
                         str(data.get("error") or "搜索失败"),
-                        code=str(data.get("error_code") or "SEARXNG_FAILED"),
+                        code=error_code,
                         retryable=True,
                     )
                 first_searxng = data
@@ -1513,13 +1714,55 @@ def search_web(query, count=10, instance=None, language="", time_range="",
                     row.setdefault("provider", "searxng")
                     row.setdefault("engine", "searxng")
                     rows.append(row)
-                return rows
-            with provider_search_deadline(fusion_deadline):
-                return search_external(
-                    name, query, parsed, external_count, language, time_range,
-                    need_content, intent=intent,
+                with raw_lock:
+                    raw_rows[name] = rows
+                _record_fusion_attempt(
+                    name,
+                    phase=phase,
+                    started=searx_started,
+                    status="ok" if rows else "empty",
+                    result_count=len(rows),
                 )
+                return rows
+            external_started = time.perf_counter()
+            try:
+                with provider_attempt_budget(name, outer_deadline=fusion_deadline):
+                    rows = search_external(
+                        name, query, parsed, external_count, language, time_range,
+                        need_content, intent=intent,
+                    )
+            except Exception as exc:
+                _record_fusion_attempt(
+                    name, phase=phase, started=external_started, status="failed", error=exc
+                )
+                raise
+            if rows is None:
+                _record_fusion_attempt(
+                    name, phase=phase, started=external_started, status="empty", result_count=0
+                )
+            elif isinstance(rows, (list, tuple)):
+                _record_fusion_attempt(
+                    name,
+                    phase=phase,
+                    started=external_started,
+                    status="ok" if len(rows) > 0 else "empty",
+                    result_count=len(rows),
+                )
+            else:
+                _record_fusion_attempt(
+                    name,
+                    phase=phase,
+                    started=external_started,
+                    status="failed",
+                    error_code="INVALID_RESPONSE",
+                    category="invalid_response",
+                )
+            with raw_lock:
+                raw_rows[name] = rows
+            return rows
 
+        fusion_started = time.monotonic()
+        fusion_max_results = count + external_count * len(full_chain)
         fused = run_fusion(
             chain,
             _call_fusion_provider,
@@ -1527,14 +1770,123 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             budget_seconds=fusion_budget_seconds,
             count=count,
             # 上限覆盖全部来源可能返回的行数，避免上层查询过滤前先被 count*2 裁掉。
-            max_results=count + external_count * len(chain),
+            max_results=fusion_max_results,
         )
         tried = list(fused.get("providers_tried") or chain)
         succeeded = list(fused.get("providers_succeeded") or [])
+        failures = list(fused.get("provider_failures") or [])
+        fusion_meta = dict(fused.get("fusion") or {})
+        timed_out_names = fusion_meta.get("timed_out")
+        if isinstance(timed_out_names, list):
+            for timed_out_name in timed_out_names:
+                if isinstance(timed_out_name, str):
+                    _record_fusion_attempt(
+                        timed_out_name,
+                        phase="initial",
+                        started=fusion_started,
+                        status="failed",
+                        error_code="TIMEOUT",
+                        category="timeout",
+                    )
+        top_up: _FusionTopUp = {
+            "attempted": [],
+            "skipped_cooling": [],
+            "stop_reason": "not_needed",
+        }
+        if fusion_meta.get("low_confidence"):
+            # 低置信时在融合预算内按原来源顺序串行补跑未试的健康来源，已返回的
+            # 结果始终保留；补到两个来源且有交叉印证，或预算/候选耗尽即停止。
+            attempted_names: list[str] = []
+            recomputed: list[dict] | None = None
+            # 初始批次已有来源超时说明共享融合预算已经耗尽，此时不再补跑：
+            # run_fusion 使用自己的计时起点，返回时共享 deadline 可能只剩极小的
+            # 正值（计时粒度），继续补跑会让低置信来源在预算外串行阻塞。
+            initial_timed_out = bool(fusion_meta.get("timed_out"))
+            top_up["stop_reason"] = (
+                "budget_exhausted" if initial_timed_out else "no_healthy_backup"
+            )
+            for name in ([] if initial_timed_out else full_chain):
+                if name in tried:
+                    continue
+                if fusion_deadline - time.monotonic() <= 0:
+                    top_up["stop_reason"] = "budget_exhausted"
+                    break
+                info = provider_cooling_info(
+                    name, health_store, access_mode=fusion_modes.get(name)
+                )
+                if info is not None:
+                    retry_after = float(info.get("retry_after_seconds") or 0.0)
+                    cooling_entry = {
+                        "provider": name,
+                        "category": str(info.get("category") or ""),
+                        "retry_after_seconds": round(retry_after, 3),
+                    }
+                    top_up["skipped_cooling"].append(cooling_entry)
+                    if not any(item.get("provider") == name for item in fusion_cooling_skipped):
+                        fusion_cooling_skipped.append(cooling_entry)
+                    continue
+                attempted_names.append(name)
+                tried.append(name)
+                attempt_modes[name] = fusion_modes.get(name) or _intended_search_access_mode(
+                    name, "priority"
+                )
+                rows: object = None
+                try:
+                    rows = _call_fusion_provider(name, "top_up")
+                except Exception as exc:  # 补跑失败不影响已聚合的结果
+                    failures.append({"provider": name, "error": str(exc)})
+                else:
+                    if rows is None:
+                        rows = []
+                    elif isinstance(rows, tuple):
+                        rows = list(rows)
+                    if isinstance(rows, list):
+                        with raw_lock:
+                            raw_rows[name] = rows
+                        succeeded.append(name)
+                    else:
+                        failures.append({"provider": name, "error": "来源返回了无效的结果结构"})
+                with raw_lock:
+                    snapshot = {p: list(raw_rows.get(p, [])) for p in succeeded if p in raw_rows}
+                recomputed = merge_fusion_rows(
+                    tried, snapshot, count=count, max_results=fusion_max_results
+                )
+                if len(succeeded) >= 2 and any(
+                    int(item.get("agreement_count") or 0) >= 2 for item in recomputed
+                ):
+                    top_up["stop_reason"] = "confidence_restored"
+                    break
+            top_up["attempted"] = attempted_names
+            if attempted_names and top_up["stop_reason"] == "no_healthy_backup":
+                top_up["stop_reason"] = "backups_exhausted"
+            final_results = (
+                recomputed if recomputed is not None else list(fused.get("results") or [])
+            )
+            fused["results"] = final_results
+            fused["success"] = bool(final_results)
+            fused["result_count"] = len(final_results)
+            fused["providers_tried"] = tried
+            fused["providers_succeeded"] = succeeded
+            fused["provider_failures"] = failures
+            fusion_meta.update({
+                "succeeded": list(succeeded),
+                "failed": [str(item.get("provider")) for item in failures],
+                "low_confidence": len(succeeded) < 2 or not any(
+                    int(item.get("agreement_count") or 0) >= 2 for item in final_results
+                ),
+                "result_count": len(final_results),
+                "elapsed_ms": int(round((time.monotonic() - fusion_started) * 1000)),
+                "cooling_skipped": fusion_cooling_skipped,
+                "top_up": top_up,
+            })
+            fused["fusion"] = fusion_meta
+        else:
+            fusion_meta["cooling_skipped"] = fusion_cooling_skipped
+            fusion_meta["top_up"] = top_up
+            fused["fusion"] = fusion_meta
         out["providers_tried"] = tried
         out["providers_succeeded"] = succeeded
-        out["fusion"] = dict(fused.get("fusion") or {})
-        failures = fused.get("provider_failures") or []
+        out["fusion"] = fusion_meta
         if failures:
             out["provider_failures"] = failures
         time_meta = _time_filter_metadata(
@@ -1596,23 +1948,109 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         return out
 
     prefer_keyless = requested == "free"
+    threshold = _low_quality_threshold()
+    provider_attempts: list[_ProviderAttempt] = []
+    best_low: _BestLowCandidate | None = None
     for name in chain:
         attempt_modes[name] = _intended_search_access_mode(name, requested)
         if name == "searxng":
             tried.append("searxng")
-            data = _search_searxng(
-                query, count, instance, language, searx_time, categories, safesearch, engines,
-                deadline=budget_deadline, include_raw=include_raw,
-            )
+            searx_started = time.perf_counter()
+            try:
+                with provider_attempt_budget(name, outer_deadline=budget_deadline) as attempt_deadline:
+                    data = _search_searxng(
+                        query, count, instance, language, searx_time, categories, safesearch, engines,
+                        deadline=attempt_deadline, include_raw=include_raw,
+                    )
+            except Exception as exc:
+                _record_engine_activity(
+                    "searxng", started=searx_started, status="failed", error=exc, activity=activity
+                )
+                raise
+            if isinstance(data, dict) and data.get("success"):
+                raw_searx_results = data.get("results")
+                searx_result_count = (
+                    len(raw_searx_results) if isinstance(raw_searx_results, list) else 0
+                )
+                _record_engine_activity(
+                    "searxng",
+                    started=searx_started,
+                    status="ok" if searx_result_count > 0 else "empty",
+                    result_count=searx_result_count,
+                    activity=activity,
+                )
+            else:
+                searx_code = (
+                    str(data.get("error_code") or "SEARXNG_FAILED")
+                    if isinstance(data, dict)
+                    else "SEARXNG_FAILED"
+                )
+                _record_engine_activity(
+                    "searxng",
+                    started=searx_started,
+                    status="failed",
+                    error_code=searx_code,
+                    activity=activity,
+                )
             if isinstance(data.get("unresponsive_engines"), list) and data["unresponsive_engines"]:
                 searxng_unresponsive = data["unresponsive_engines"]
             if data.get("success"):
                 first_searxng = data
+                attempt_merged: dict[str, dict] = {}
                 _merge_results(
-                    merged, data.get("results"), "searxng",
+                    attempt_merged, data.get("results"), "searxng",
                     include_raw=include_raw, normalized=True,
                 )
-                if merged or _has_direct_answer(data):
+                if attempt_merged:
+                    candidate_results = finalize_results(
+                        list(attempt_merged.values()), parsed, count, intent
+                    )
+                    quality = (
+                        _assess_search_quality(candidate_results, threshold)
+                        if candidate_results
+                        else {"average_score": 0.0, "low_quality": True, "flags": [], "low_confidence": True}
+                    )
+                    entry: _ProviderAttempt = {
+                        "provider": "searxng",
+                        "result_count": len(candidate_results),
+                        "average_score": quality["average_score"],
+                        "low_quality": bool(quality["low_quality"]),
+                        "accepted": not bool(quality["low_quality"]) and bool(candidate_results),
+                        "flags": quality["flags"],
+                    }
+                    provider_attempts.append(entry)
+                    if candidate_results and not quality["low_quality"]:
+                        merged = attempt_merged
+                        used_provider = "searxng"
+                        break
+                    if candidate_results:
+                        errors.append(
+                            f"searxng: 结果质量偏低（平均质量分 {quality['average_score']}）"
+                        )
+                        score = float(quality["average_score"])
+                        if (
+                            best_low is None
+                            or score > float(best_low["average_score"])
+                            or (
+                                score == float(best_low["average_score"])
+                                and len(candidate_results) > int(best_low["result_count"])
+                            )
+                        ):
+                            best_low = {
+                                "provider": "searxng",
+                                "rows": attempt_merged,
+                                "results": candidate_results,
+                                "average_score": score,
+                                "result_count": len(candidate_results),
+                                "attempt": entry,
+                            }
+                        continue
+                    if _has_direct_answer(data):
+                        used_provider = "searxng"
+                        break
+                    errors.append("searxng: 结果均被查询条件过滤")
+                    continue
+                if _has_direct_answer(data):
                     used_provider = "searxng"
                     break
                 errors.append("searxng: 无结果")
@@ -1623,14 +2061,18 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             continue
 
         tried.append(name)
+        provider_started = time.perf_counter()
         try:
-            with provider_search_deadline(budget_deadline):
+            with provider_attempt_budget(name, outer_deadline=budget_deadline):
                 rows = search_external(
                     name, query, parsed, external_count, language, time_range, need_content,
                     intent=intent,
                     prefer_keyless=bool(prefer_keyless and provider_keyless_capable(name)),
                 )
         except ProviderError as exc:
+            _record_engine_activity(
+                name, started=provider_started, status="failed", error=exc, activity=activity
+            )
             errors.append(f"{name}: {exc}")
             category = classify_provider_error(exc)
             failure: dict[str, object] = {
@@ -1665,13 +2107,95 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             if not exc.retryable and category not in ("quota", "bot_wall", "invalid_response"):
                 break
             continue
+        except Exception as exc:
+            _record_engine_activity(
+                name, started=provider_started, status="failed", error=exc, activity=activity
+            )
+            raise
+        else:
+            if rows is None:
+                _record_engine_activity(
+                    name,
+                    started=provider_started,
+                    status="empty",
+                    result_count=0,
+                    activity=activity,
+                )
+            elif isinstance(rows, (list, tuple)):
+                _record_engine_activity(
+                    name,
+                    started=provider_started,
+                    status="ok" if len(rows) > 0 else "empty",
+                    result_count=len(rows),
+                    activity=activity,
+                )
+            else:
+                _record_engine_activity(
+                    name,
+                    started=provider_started,
+                    status="failed",
+                    error_code="INVALID_RESPONSE",
+                    category="invalid_response",
+                    activity=activity,
+                )
         if rows:
-            _merge_results(merged, rows, name)
-            if merged:
+            attempt_merged = {}
+            _merge_results(attempt_merged, rows, name)
+            candidate_results = finalize_results(
+                list(attempt_merged.values()), parsed, count, intent
+            )
+            quality = (
+                _assess_search_quality(candidate_results, threshold)
+                if candidate_results
+                else {"average_score": 0.0, "low_quality": True, "flags": [], "low_confidence": True}
+            )
+            entry = _ProviderAttempt({
+                "provider": name,
+                "result_count": len(candidate_results),
+                "average_score": quality["average_score"],
+                "low_quality": bool(quality["low_quality"]),
+                "accepted": not bool(quality["low_quality"]) and bool(candidate_results),
+                "flags": quality["flags"],
+            })
+            provider_attempts.append(entry)
+            if candidate_results and not quality["low_quality"]:
+                merged = attempt_merged
                 used_provider = name
                 break
+            if candidate_results:
+                errors.append(f"{name}: 结果质量偏低（平均质量分 {quality['average_score']}）")
+                score = float(quality["average_score"])
+                if (
+                    best_low is None
+                    or score > float(best_low["average_score"])
+                    or (
+                        score == float(best_low["average_score"])
+                        and len(candidate_results) > int(best_low["result_count"])
+                    )
+                ):
+                    best_low = {
+                        "provider": name,
+                        "rows": attempt_merged,
+                        "results": candidate_results,
+                        "average_score": score,
+                        "result_count": len(candidate_results),
+                        "attempt": entry,
+                    }
+                continue
+            errors.append(f"{name}: 结果均被查询条件过滤")
+            continue
         errors.append(f"{name}: 无结果")
 
+    low_quality_final = False
+    if not used_provider and best_low is not None:
+        # 所有来源都低质时保留已评估的最佳候选，而不是把已有结果丢掉报错。
+        used_provider = str(best_low["provider"])
+        merged = best_low["rows"]
+        low_quality_final = True
+        selected_attempt = best_low.get("attempt")
+        if isinstance(selected_attempt, dict):
+            selected_attempt["accepted"] = True
+            selected_attempt["fallback_selected"] = True
     out["providers_tried"] = tried
     if provider_failures:
         out["provider_failures"] = provider_failures
@@ -1694,9 +2218,31 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         return out
 
     used_mode = attempt_modes.get(used_provider, "")
-    results = finalize_results(list(merged.values()), parsed, count, intent)
+    if low_quality_final and best_low is not None:
+        results = list(best_low["results"])
+    else:
+        results = finalize_results(list(merged.values()), parsed, count, intent)
     for item in results:
         item.setdefault("access_mode", used_mode)
+    if results:
+        final_quality = _assess_search_quality(results, threshold)
+    else:
+        final_quality = {
+            "average_score": 0.0,
+            "low_quality": False,
+            "flags": [],
+            "low_confidence": True,
+        }
+    low_quality = bool(low_quality_final or final_quality["low_quality"])
+    low_confidence = bool(low_quality or not results)
+    search_quality_meta = {
+        "threshold": threshold,
+        "average_score": final_quality["average_score"],
+        "low_quality": low_quality,
+        "low_confidence": low_confidence,
+        "flags": final_quality["flags"],
+        "provider_attempts": provider_attempts,
+    }
     out.update({
         "success": True,
         "provider": used_provider,
@@ -1704,6 +2250,8 @@ def search_web(query, count=10, instance=None, language="", time_range="",
         "results": results,
         "result_count": len(results),
         "access_mode": used_mode,
+        "search_quality": search_quality_meta,
+        "low_confidence": low_confidence,
         "params": {
             "language": language,
             "time_range": time_range,
@@ -1753,6 +2301,31 @@ def search_web(query, count=10, instance=None, language="", time_range="",
     if errors:
         out["log"] = "; ".join(errors)
     return out
+
+
+def search_web(query, count=10, instance=None, language="", time_range="",
+               categories="", safesearch=0, engines="", provider="", fallback="",
+               intent="", need_content=False, deadline=None, include_raw=False,
+               fusion_mode="balanced"):
+    """统一搜索入口；在原有结果上附加 resultMeta（含真实耗时与降级/质量信号）。"""
+    started = time.perf_counter()
+    if current_activity() is not None:
+        # 已由 MCP 顶层调用建立活动上下文：只补充 provider 尝试，不重复记 call。
+        result = _search_web_impl(
+            query, count, instance, language, time_range, categories, safesearch,
+            engines, provider, fallback, intent, need_content, deadline,
+            include_raw, fusion_mode,
+        )
+    else:
+        with activity_call(query, owner="core") as activity:
+            result = _search_web_impl(
+                query, count, instance, language, time_range, categories, safesearch,
+                engines, provider, fallback, intent, need_content, deadline,
+                include_raw, fusion_mode,
+            )
+            activity.finish_from_result(result)
+    latency_ms = (time.perf_counter() - started) * 1000.0
+    return attach_result_meta(result, latency_ms=latency_ms)
 
 
 def cmd_search(query, count, instance, language="", time_range="", categories="",

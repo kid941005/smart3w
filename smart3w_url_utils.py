@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import os
 import socket
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -302,36 +305,185 @@ def is_private_ip(ip: str) -> bool:
     return not (addr.is_global and not addr.is_multicast)
 
 
+DNS_CACHE_TTL_ENV = "SMART3W_DNS_CACHE_TTL"
+_DNS_CACHE_DEFAULT_TTL = 30.0
+_DNS_CACHE_MAX_ENTRIES = 1024
+
+# 进程内 DNS 解析缓存：只保存原始解析结果 (host -> IP 元组)，不保存任何
+# SSRF / allowlist / 白名单策略结论；每次 URL 策略检查仍会对返回的每个地址
+# 重新执行 is_private_ip 等校验。键包含当前 socket.getaddrinfo 实现对象，
+# 避免测试 monkeypatch getaddrinfo 后命中旧实现留下的缓存。
+_DNS_CACHE: dict[tuple[str, object], tuple[float, tuple[str, ...]]] = {}
+_DNS_INFLIGHT: dict[tuple[str, object], "_DnsLookup"] = {}
+_DNS_COND = threading.Condition(threading.Lock())
+
+
+class _DnsLookup:
+    """一次在途 DNS 解析（single-flight 共享给同 key 的并发调用方）。"""
+
+    __slots__ = ("event", "result", "error", "waiters")
+
+    def __init__(self) -> None:
+        self.event = threading.Event()
+        self.result: tuple[str, ...] = ()
+        self.error: BaseException | None = None
+        self.waiters = 0
+
+
+def _dns_cache_ttl() -> float:
+    """读取 SMART3W_DNS_CACHE_TTL（秒）；未设置/非法回退 30 秒，0 禁用缓存。"""
+    raw = os.environ.get(DNS_CACHE_TTL_ENV)
+    if raw is None:
+        return _DNS_CACHE_DEFAULT_TTL
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return _DNS_CACHE_DEFAULT_TTL
+    if not math.isfinite(value) or value < 0:
+        return _DNS_CACHE_DEFAULT_TTL
+    return value
+
+
+def _normalize_dns_host(host: str) -> str:
+    """规范化 DNS 查询主机：去空白/方括号/端口/尾点，小写，IP 取 compressed。"""
+    if not isinstance(host, str):
+        return ""
+    value = host.strip()
+    if not value:
+        return ""
+    if value.startswith("["):
+        end = value.find("]")
+        if end < 0:
+            return ""
+        rest = value[end + 1 :]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return ""
+        value = value[1:end]
+    elif value.count(":") == 1:
+        name, _, port = value.partition(":")
+        if name and port.isdigit():
+            value = name
+    value = value.strip()
+    if not value:
+        return ""
+    zone = ""
+    if "%" in value and ":" in value:
+        value, _, zone = value.partition("%")
+        zone = zone.lower()
+    try:
+        canonical = ipaddress.ip_address(value).compressed
+    except ValueError:
+        canonical = value.lower().rstrip(".")
+    return f"{canonical}%{zone}" if zone else canonical
+
+
+def clear_dns_cache() -> None:
+    """清空进程内 DNS 解析缓存与在途记录，供测试或运行期清理使用。"""
+    with _DNS_COND:
+        _DNS_CACHE.clear()
+        _DNS_INFLIGHT.clear()
+        _DNS_COND.notify_all()
+
+
+def _dns_lookup_worker(
+    key: tuple[str, object], host: str, flight: _DnsLookup, ttl: float
+) -> None:
+    """在 daemon 线程中执行一次 getaddrinfo，并把结果写入缓存/共享给等待方。"""
+    ips: tuple[str, ...] = ()
+    error: BaseException | None = None
+    try:
+        infos = socket.getaddrinfo(host, None)
+        collected: list[str] = []
+        for info in infos:
+            ip = str(info[4][0]).split("%", 1)[0]
+            if ip not in collected:
+                collected.append(ip)
+        ips = tuple(collected)
+    except BaseException as exc:  # noqa: BLE001 - 异常共享给等待方，由公共 API 统一转为空列表
+        error = exc
+    with _DNS_COND:
+        # 只有仍是当前在途查询的结果才写入缓存：调用方超时或 clear_dns_cache
+        # 之后旧线程迟到返回的结果不应回填/覆盖较新的缓存条目。
+        if error is None and ips and ttl > 0 and _DNS_INFLIGHT.get(key) is flight:
+            if len(_DNS_CACHE) >= _DNS_CACHE_MAX_ENTRIES and key not in _DNS_CACHE:
+                oldest = min(_DNS_CACHE, key=lambda item: _DNS_CACHE[item][0])
+                _DNS_CACHE.pop(oldest, None)
+            _DNS_CACHE[key] = (time.monotonic(), ips)
+        flight.result = ips
+        flight.error = error
+        if _DNS_INFLIGHT.get(key) is flight:
+            del _DNS_INFLIGHT[key]
+        flight.event.set()
+        _DNS_COND.notify_all()
+
+
 def resolve_target_ips(host: str) -> list[str]:
-    """解析主机名到 IP 列表；解析失败或超时返回空列表。"""
+    """解析主机名到 IP 列表；解析失败或超时返回空列表。
+
+    结果按规范化主机名做进程内缓存：默认 TTL 30 秒，可用环境变量
+    SMART3W_DNS_CACHE_TTL 调整（秒）；非法/负值回退默认 30 秒，0 表示禁用
+    缓存（每次都重新解析，但仍合并同 host 的并发在途查询）。同一主机名的
+    并发调用通过 single-flight 共享一次 socket.getaddrinfo 调用；解析失败或
+    返回空结果不写入缓存，后续调用可重试。缓存只保存原始解析地址元组，
+    不缓存任何 URL/SSRF/allowlist 策略结论，策略检查仍逐地址重新校验。
+    """
+    normalized = _normalize_dns_host(host)
+    if not normalized:
+        return []
     try:
         timeout = max(0.1, float(os.environ.get("SMART3W_DNS_TIMEOUT", "5")))
     except (TypeError, ValueError):
         timeout = 5.0
-    result: list[list[str]] = []
-
-    def _resolve() -> None:
+    ttl = _dns_cache_ttl()
+    key = (normalized, socket.getaddrinfo)
+    leader = False
+    with _DNS_COND:
+        if ttl > 0:
+            entry = _DNS_CACHE.get(key)
+            if entry is not None:
+                stored_at, cached_ips = entry
+                if time.monotonic() - stored_at <= ttl:
+                    return list(cached_ips)
+                _DNS_CACHE.pop(key, None)
+        flight = _DNS_INFLIGHT.get(key)
+        if flight is None:
+            flight = _DnsLookup()
+            _DNS_INFLIGHT[key] = flight
+            leader = True
+        else:
+            flight.waiters += 1
+            _DNS_COND.notify_all()
+    if leader:
+        # getaddrinfo 没有超时参数；放进 daemon 线程等待，避免单次抓取被 DNS 卡死
+        thread = threading.Thread(
+            target=_dns_lookup_worker,
+            args=(key, normalized, flight, ttl),
+            daemon=True,
+        )
         try:
-            infos = socket.getaddrinfo(host, None)
-        except Exception:
-            result.append([])
-            return
-        ips: list[str] = []
-        for info in infos:
-            ip = str(info[4][0]).split("%", 1)[0]
-            if ip not in ips:
-                ips.append(ip)
-        result.append(ips)
-
-    # getaddrinfo 没有超时参数；放进 daemon 线程等待，避免单次抓取被 DNS 卡死
-    import threading
-
-    thread = threading.Thread(target=_resolve, daemon=True)
-    thread.start()
-    thread.join(timeout)
-    if thread.is_alive() or not result:
-        return []
-    return result[0]
+            thread.start()
+        except BaseException:
+            with _DNS_COND:
+                if _DNS_INFLIGHT.get(key) is flight:
+                    del _DNS_INFLIGHT[key]
+                flight.error = RuntimeError("DNS 解析线程启动失败")
+                flight.event.set()
+                _DNS_COND.notify_all()
+            raise
+    completed = flight.event.wait(timeout)
+    if not completed:
+        # 超时后解除在途条目，允许后续调用重新发起解析（旧线程完成后仍可填充缓存）
+        with _DNS_COND:
+            if not flight.event.is_set():
+                if _DNS_INFLIGHT.get(key) is flight:
+                    del _DNS_INFLIGHT[key]
+                    _DNS_COND.notify_all()
+                return []
+    if flight.error is not None:
+        if isinstance(flight.error, Exception):
+            return []
+        raise flight.error
+    return list(flight.result)
 
 
 class UrlPolicyResult(NamedTuple):

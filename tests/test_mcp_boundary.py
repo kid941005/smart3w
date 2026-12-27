@@ -167,12 +167,14 @@ def test_registered_mcp_tool_wraps_content_but_direct_call_remains_raw(monkeypat
     assert "untrusted-web-content" in result.content[0].text
 
 
-def test_registered_tools_keep_all_ten_schemas() -> None:
+def test_registered_tools_keep_all_eleven_schemas() -> None:
     import mcp_server
 
     tools = asyncio.run(mcp_server.mcp.list_tools())
-    assert len(tools) == 10
+    assert len(tools) == 11
     by_name = {tool.name: tool for tool in tools}
     assert "query" in by_name["smart3w_search"].input_schema["properties"]
     assert "url" in by_name["smart3w_fetch"].input_schema["properties"]
     assert "provider" in by_name["smart3w_search"].input_schema["properties"]
+    assert "smart3w_cache_search" in by_name
+    assert {"query", "limit", "max_snippet_chars"} <= set(by_name["smart3w_cache_search"].input_schema["properties"])

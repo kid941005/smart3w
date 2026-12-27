@@ -21,6 +21,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
+from smart3w_activity import activity_snapshot
 from smart3w_auth import OWNER_LOCAL, AuthRateLimiter, TokenRegistry, reset_owner, set_owner
 from smart3w_cache_metrics import snapshot as cache_metrics_snapshot
 from smart3w_fetch_cache import PersistentFetchCache
@@ -44,6 +45,7 @@ from smart3w_provider_config import (
     set_provider_order,
     set_searxng_instance,
 )
+from smart3w_provider_meta import provider_display_meta
 from smart3w_provider_usage import query_all_usage
 from smart3w_quota_ledger import local_quota_state
 from smart3w_runtime_settings import (
@@ -71,71 +73,8 @@ UI_COOKIE_PATH = "/ui"
 MAX_JSON_BODY = 64 * 1024
 MAX_LOGIN_BODY = 8 * 1024
 
-PROVIDER_META: dict[str, dict[str, str]] = {
-    "searxng": {
-        "label": "SearXNG",
-        "description": "自托管元搜索，无需 API Key；默认的免费搜索来源。",
-        "docs_url": "https://docs.searxng.org/",
-        "accent": "teal",
-        "monogram": "SX",
-    },
-    "deepseek": {
-        "label": "DeepSeek Search",
-        "description": "DeepSeek tools/search 接口，支持时效与查询改写。",
-        "docs_url": "https://api-docs.deepseek.com/",
-        "accent": "blue",
-        "monogram": "DS",
-    },
-    "tavily": {
-        "label": "Tavily",
-        "description": "面向 AI Agent 的搜索 API，支持正文、摘要与域名过滤。",
-        "docs_url": "https://docs.tavily.com/",
-        "accent": "violet",
-        "monogram": "TV",
-    },
-    "brave": {
-        "label": "Brave Search",
-        "description": "独立网页索引，支持时效、语言与站点过滤。",
-        "docs_url": "https://api-dashboard.search.brave.com/app/documentation/web-search",
-        "accent": "amber",
-        "monogram": "BR",
-    },
-    "exa": {
-        "label": "Exa",
-        "description": "面向研究与语义检索的搜索 API，可选返回正文。",
-        "docs_url": "https://docs.exa.ai/",
-        "accent": "cyan",
-        "monogram": "EX",
-    },
-    "firecrawl": {
-        "label": "Firecrawl",
-        "description": "网页搜索与抓取，可按需同时返回页面正文。",
-        "docs_url": "https://docs.firecrawl.dev/",
-        "accent": "orange",
-        "monogram": "FC",
-    },
-    "yuanbao": {
-        "label": "元宝搜索（腾讯云）",
-        "description": "腾讯云元宝搜索 SearchPro API，支持时效与站点范围。",
-        "docs_url": "https://cloud.tencent.com/document/api/1806/121811",
-        "accent": "red",
-        "monogram": "YB",
-    },
-    "doubao": {
-        "label": "豆包搜索（火山引擎）",
-        "description": "火山引擎 URL 联网搜索 API，每账号每月含免费额度。",
-        "docs_url": "https://www.volcengine.com/docs/87788/2112893",
-        "accent": "orange",
-        "monogram": "DB",
-    },
-    "anysearch": {
-        "label": "AnySearch",
-        "description": "AnySearch 网页搜索 API，按免费/套餐额度调用。",
-        "docs_url": "https://www.anysearch.com/",
-        "accent": "violet",
-        "monogram": "AS",
-    },
-}
+PROVIDER_META: dict[str, dict[str, str]] = provider_display_meta()
+# 旧形状展示元数据（label/description/docs_url/accent/monogram），由 smart3w_provider_meta 派生。
 
 
 class WebUISessionStore:
@@ -432,6 +371,7 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
         "runtime": runtime_settings_state(),
         "local_quota": local_quota_state(),
         "cache_metrics": _cache_metrics_state(),
+        "activity": activity_snapshot(limit=20),
         "providers": providers,
     }
 

@@ -19,11 +19,9 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from smart3w_provider_health import key_fingerprint
+from smart3w_provider_meta import EXTERNAL_PROVIDER_ORDER, PROVIDER_NAMES, SEARXNG
 from smart3w_runtime_settings import RuntimeSettingsError, normalize_runtime_settings
 
-SEARXNG = "searxng"
-EXTERNAL_PROVIDER_ORDER = ("deepseek", "tavily", "brave", "exa", "firecrawl", "yuanbao", "doubao", "anysearch")
-PROVIDER_NAMES = (SEARXNG, *EXTERNAL_PROVIDER_ORDER)
 DEFAULT_FREE_PROVIDERS = (SEARXNG,)
 DEFAULT_SEARXNG_INSTANCE = "https://searxng.example.com:59826"
 MAX_SEARXNG_INSTANCE_CHARS = 2048

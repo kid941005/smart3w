@@ -57,6 +57,9 @@ from typing import Any
 
 import httpx
 
+from smart3w_provider_config import PROVIDER_ALIASES
+from smart3w_provider_meta import PROVIDER_METAS, SEARXNG
+
 __all__ = [
     "PROVIDER_USAGE_META",
     "usage_providers",
@@ -75,96 +78,25 @@ _ENDPOINTS: dict[str, str] = {
 }
 
 _ALIASES: dict[str, str] = {
-    "searx": "searxng",
-    "searxng": "searxng",
-    "deepseek-search": "deepseek",
+    SEARXNG: SEARXNG,
+    **PROVIDER_ALIASES,
+    # 以下为额度查询历史兼容别名（provider_config 别名表之外的补充）。
     "deepseek_search": "deepseek",
-    "brave-search": "brave",
     "brave_search": "brave",
     "brave-search-api": "brave",
-    "exa-search": "exa",
     "exa_search": "exa",
-    "firecrawl-search": "firecrawl",
     "firecrawl_search": "firecrawl",
-    "yuanbao-search": "yuanbao",
     "yuanbao_search": "yuanbao",
-    "tencent-yuanbao": "yuanbao",
     "tencent_yuanbao": "yuanbao",
-    "doubao-search": "doubao",
     "doubao_search": "doubao",
-    "volcengine": "doubao",
-    "volcengine-search": "doubao",
     "volcengine-search-api": "doubao",
-    "volcengine-doubao": "doubao",
-    "any-search": "anysearch",
-    "any_search": "anysearch",
 }
 
+# 密钥环境变量候选由 smart3w_provider_meta 派生：key_envs 在前、multi_key_envs 在后。
 _KEY_ENV_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "deepseek": (
-        "SMART3W_DEEPSEEK_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "SMART3W_DEEPSEEK_API_KEYS",
-        "DEEPSEEK_API_KEYS",
-    ),
-    "tavily": (
-        "SMART3W_TAVILY_API_KEY",
-        "TAVILY_API_KEY",
-        "SMART3W_TAVILY_API_KEYS",
-        "TAVILY_API_KEYS",
-    ),
-    "brave": (
-        "SMART3W_BRAVE_API_KEY",
-        "BRAVE_SEARCH_API_KEY",
-        "BRAVE_API_KEY",
-        "SMART3W_BRAVE_API_KEYS",
-        "BRAVE_SEARCH_API_KEYS",
-        "BRAVE_API_KEYS",
-    ),
-    "exa": (
-        "SMART3W_EXA_API_KEY",
-        "EXA_API_KEY",
-        "SMART3W_EXA_API_KEYS",
-        "EXA_API_KEYS",
-    ),
-    "firecrawl": (
-        "SMART3W_FIRECRAWL_API_KEY",
-        "FIRECRAWL_API_KEY",
-        "SMART3W_FIRECRAWL_API_KEYS",
-        "FIRECRAWL_API_KEYS",
-    ),
-    "yuanbao": (
-        "SMART3W_YUANBAO_API_KEY",
-        "YUANBAO_API_KEY",
-        "YUANBAO_SEARCH_API_KEY",
-        "TENCENT_YUANBAO_API_KEY",
-        "SMART3W_YUANBAO_API_KEYS",
-        "YUANBAO_API_KEYS",
-        "YUANBAO_SEARCH_API_KEYS",
-        "TENCENT_YUANBAO_API_KEYS",
-    ),
-    "doubao": (
-        "SMART3W_DOUBAO_API_KEY",
-        "DOUBAO_API_KEY",
-        "DOUBAO_SEARCH_API_KEY",
-        "VOLCENGINE_SEARCH_API_KEY",
-        "VOLCENGINE_API_KEY",
-        "SMART3W_DOUBAO_API_KEYS",
-        "DOUBAO_API_KEYS",
-        "DOUBAO_SEARCH_API_KEYS",
-        "VOLCENGINE_SEARCH_API_KEYS",
-        "VOLCENGINE_API_KEYS",
-    ),
-    "anysearch": (
-        "SMART3W_ANYSEARCH_API_KEY",
-        "ANYSEARCH_API_KEY",
-        "ANY_SEARCH_API_KEY",
-        "ANYSEARCH_SEARCH_API_KEY",
-        "SMART3W_ANYSEARCH_API_KEYS",
-        "ANYSEARCH_API_KEYS",
-        "ANY_SEARCH_API_KEYS",
-        "ANYSEARCH_SEARCH_API_KEYS",
-    ),
+    name: (*meta.key_envs, *meta.multi_key_envs)
+    for name, meta in PROVIDER_METAS.items()
+    if name != SEARXNG
 }
 
 PROVIDER_USAGE_META: dict[str, dict[str, Any]] = {

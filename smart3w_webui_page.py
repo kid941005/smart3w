@@ -371,6 +371,15 @@ a{color:inherit}
 .cache-metric-value{margin-top:4px;font-family:Georgia,"Noto Serif SC",serif;font-size:24px;line-height:1.25;color:var(--ink);font-weight:600}
 .cache-metric-detail{margin-top:4px;font-size:11px;line-height:1.65;color:#777267;overflow-wrap:anywhere}
 .cache-metrics-events{margin:0;font-size:11px;line-height:1.75;color:#777267;overflow-wrap:anywhere}
+.activity-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.activity-item{padding:10px 12px;border:1px solid rgba(190,184,171,.68);border-radius:10px;background:rgba(255,255,255,.64);font-size:11.5px;line-height:1.65;color:#625e55;overflow-wrap:anywhere}
+.activity-item[data-status="failed"]{border-color:#ecbfb8;background:var(--danger-soft);color:#7f2a22}
+.activity-item[data-status="cached"]{background:rgba(232,241,233,.7)}
+.activity-head{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
+.activity-name{font-weight:700;color:var(--ink)}
+.activity-status{font-weight:700}
+.activity-meta{margin-top:2px;color:#777267}
+.activity-empty{margin:0;font-size:12px;color:var(--muted)}
 .runtime-panel,.quota-panel{padding:20px 22px;border:1px solid rgba(190,184,171,.75);border-radius:18px;background:rgba(255,253,248,.88);box-shadow:0 14px 36px -28px rgba(35,43,36,.4)}
 .runtime-intro{margin:0 0 14px;font-size:12.5px;line-height:1.75;color:var(--muted)}
 .panel-intro{margin:0 0 13px;font-size:12.5px;line-height:1.75;color:var(--muted)}
@@ -632,6 +641,22 @@ a{color:inherit}
         <p class="quota-toolbar-note">进程内比例由当前服务进程累计；启用持久共享缓存（SMART3W_FETCH_CACHE_FILE）后，磁盘查找/淘汰/损坏等计数由共享指标文件跨进程累计。刷新页面或当前离线状态不会自动重置。</p>
       </div>
     </section>
+    <section class="quota-section" aria-labelledby="activity-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow dark">SEARCH ACTIVITY</p>
+          <h2 id="activity-title">搜索活动轨迹</h2>
+          <p class="section-sub">只读查看最近的搜索调用与引擎尝试，区分成功、无结果、失败与缓存命中；仅保留脱敏后的查询摘要、耗时与结果数，不记录正文或凭据。</p>
+        </div>
+      </div>
+      <div class="quota-panel">
+        <p id="activity-summary" class="panel-intro">正在读取搜索活动…</p>
+        <div id="activity-grid" class="cache-metrics-grid" aria-live="polite"></div>
+        <ul id="activity-list" class="activity-list" aria-live="polite"></ul>
+        <p id="activity-events" class="cache-metrics-events"></p>
+        <p class="quota-toolbar-note">活动轨迹保存在当前进程的有界环形缓冲中，重启后归零；设置 SMART3W_ACTIVITY_LOG 后可额外落盘脱敏摘要。此处仅展示只读快照，刷新页面或离线状态不会重置计数。</p>
+      </div>
+    </section>
     <footer class="page-foot">
       <span>Smart3W <span id="foot-version"></span> · 配置保存后即时生效</span>
       <span>API 密钥仅保存在服务端 · 界面只显示掩码与指纹</span>
@@ -674,6 +699,10 @@ a{color:inherit}
   var cacheMetricsGrid = document.getElementById('cache-metrics-grid');
   var cacheMetricsSummary = document.getElementById('cache-metrics-summary');
   var cacheMetricsEvents = document.getElementById('cache-metrics-events');
+  var activityGrid = document.getElementById('activity-grid');
+  var activitySummary = document.getElementById('activity-summary');
+  var activityList = document.getElementById('activity-list');
+  var activityEvents = document.getElementById('activity-events');
 
   var ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -1051,6 +1080,53 @@ a{color:inherit}
     if (cacheMetricsSummary) cacheMetricsSummary.textContent = m.persistent_cache_enabled ? "持久共享缓存已启用：存储计数跨进程持久化；进程内请求指标在重启后归零。" : "当前使用进程内 TTLCache；启用 SMART3W_FETCH_CACHE_FILE 后可跨重启并在多 worker 间共享磁盘缓存。";
   }
 
+  function renderActivity(activity) {
+    if (!activityGrid || !activityList) return;
+    var a = activity || {};
+    var totals = a.totals || {};
+    var statuses = totals.byStatus || {};
+    var byProvider = totals.byProvider || {};
+    function count(value) { return typeof value === "number" && isFinite(value) ? value.toLocaleString("en-US") : "0"; }
+    var statusLabel = { ok: "成功", empty: "无结果", failed: "失败", cached: "缓存命中" };
+    var statusText = function (s) { return statusLabel[s] || String(s || "未知"); };
+    var cards = [
+      ["搜索调用", count(totals.calls), "成功 " + count(statuses.ok) + " · 缓存命中 " + count(statuses.cached) + " · 无结果 " + count(statuses.empty) + " · 失败 " + count(statuses.failed)],
+      ["引擎尝试", count(totals.engines), "按 provider 尝试次数累计，包含失败回退、融合并发与预算内补跑"],
+      ["最近缓冲", count(a.storedCount) + " / " + count(a.capacity), "已淘汰 " + count(a.droppedCount) + " 条 · 当前" + (a.enabled === false ? "未启用记录" : "仅保留最近记录")]
+    ];
+    activityGrid.innerHTML = cards.map(function (c) {
+      return '<div class="cache-metric"><div class="cache-metric-label">' + esc(c[0]) + '</div><div class="cache-metric-value">' + esc(c[1]) + '</div><div class="cache-metric-detail">' + esc(c[2]) + '</div></div>';
+    }).join("");
+    if (activitySummary) activitySummary.textContent = a.enabled === false ? "搜索活动记录当前已关闭。" : "最近 " + count((a.recent || []).length) + " 条调用/引擎事件（最新在前），统计自当前进程启动或上次重置起累计。";
+    var providerKeys = Object.keys(byProvider).sort();
+    if (activityEvents) activityEvents.textContent = providerKeys.length ? "按 provider 状态：" + providerKeys.map(function (k) {
+      var row = byProvider[k] || {};
+      return k + "（成功 " + count(row.ok) + " · 无结果 " + count(row.empty) + " · 失败 " + count(row.failed) + " · 缓存 " + count(row.cached) + "）";
+    }).join(" · ") : "";
+    var recent = (a.recent || []).slice().sort(function (x, y) { return (Number(y.timestamp) || 0) - (Number(x.timestamp) || 0); });
+    if (!recent.length) {
+      activityList.innerHTML = '<li class="activity-empty">暂无搜索活动。调用 smart3w_search 或发起任意搜索后，这里会出现脱敏摘要。</li>';
+      return;
+    }
+    activityList.innerHTML = recent.map(function (item) {
+      var r = item || {};
+      var isEngine = r.kind === "engine";
+      var status = String(r.status || "unknown");
+      var name = isEngine ? ("引擎 " + String(r.name || r.provider || "未知")) : ("搜索调用" + (r.owner ? " · " + String(r.owner) : ""));
+      var statusOut = statusText(status);
+      var parts = [];
+      if (typeof r.latencyMs === "number" && isFinite(r.latencyMs)) parts.push(Math.round(r.latencyMs) + " ms");
+      if (typeof r.resultCount === "number" && isFinite(r.resultCount)) parts.push("结果 " + count(r.resultCount));
+      if (isEngine && r.phase) parts.push("阶段 " + String(r.phase));
+      if (r.category) parts.push(categoryLabel(String(r.category)));
+      if (r.errorCode) parts.push(String(r.errorCode));
+      if (r.cached === true) parts.push("cached");
+      var meta = [formatQuotaTime(r.timestamp)].concat(parts).join(" · ");
+      var query = !isEngine && r.queryPreview ? ('<div class="activity-meta">查询摘要：' + esc(String(r.queryPreview)) + '</div>') : "";
+      return '<li class="activity-item" data-status="' + esc(status) + '"><div class="activity-head"><span class="activity-name">' + esc(name) + '</span><span class="activity-status">' + esc(statusOut) + '</span></div>' + query + '<div class="activity-meta">' + esc(meta) + '</div></li>';
+    }).join("");
+  }
+
   function quotaOfficialStateLabel(status) {
     return {
       ok: "已查询",
@@ -1426,6 +1502,7 @@ a{color:inherit}
     renderRuntime(data);
     renderQuota();
     renderCacheMetrics(data.cache_metrics);
+    renderActivity(data.activity);
     providerList.innerHTML = providers.map(function (p, index) { return renderProvider(p, index, data); }).join('');
     bindDrag();
   }

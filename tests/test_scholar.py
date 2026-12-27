@@ -882,7 +882,7 @@ def test_fetch_sh_routes_scholar_to_cli():
     assert proc.stdout.strip() == f"smart3w-scholar {__version__}"
 
 
-def test_mcp_server_exposes_ten_tools_including_scholar():
+def test_mcp_server_exposes_eleven_tools_including_scholar():
     import anyio
 
     import mcp_server
@@ -892,7 +892,7 @@ def test_mcp_server_exposes_ten_tools_including_scholar():
 
     tools = anyio.run(collect)
     names = [tool.name for tool in tools]
-    assert len(tools) == 10 and "smart3w_scholar" in names
+    assert len(tools) == 11 and "smart3w_scholar" in names and "smart3w_cache_search" in names
     target = next(tool for tool in tools if tool.name == "smart3w_scholar")
     schema = target.input_schema
     assert set(schema["properties"]) == {

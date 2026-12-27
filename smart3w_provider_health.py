@@ -183,7 +183,7 @@ def classify_provider_error(error: BaseException | object) -> str:
     provider_code = str(getattr(error, "provider_code", "") or "")
     provider_message = str(getattr(error, "provider_message", "") or "")
     text = f"{provider_code} {provider_message}".strip().lower()
-    if code == "TIMEOUT":
+    if code in ("TIMEOUT", "PROVIDER_TIMEOUT"):
         return TIMEOUT
     if code == "NETWORK_ERROR":
         return NETWORK
@@ -218,6 +218,10 @@ def classify_provider_error(error: BaseException | object) -> str:
 
 def cooldown_seconds_for(error: BaseException | object, category: str | None = None) -> float:
     """计算失败后应冷却的秒数；显式 Retry-After 优先并被钳制到安全范围。"""
+    # 单次尝试达到自身超时上限不代表 provider 整体不可用：只记录失败事实，
+    # 不写入冷却，让本次请求可立即回退到下一个 provider，也不影响后续请求。
+    if str(getattr(error, "code", "") or "").upper() == "PROVIDER_TIMEOUT":
+        return 0.0
     kind = category or classify_provider_error(error)
     base = DEFAULT_COOLDOWNS.get(kind, 0.0)
     if base <= 0:

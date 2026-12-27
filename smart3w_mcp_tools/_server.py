@@ -26,5 +26,13 @@ class _ServerProxy:
     def __getattr__(self, name: str) -> Any:
         return getattr(_target(), name)
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        # 写入/还原直接落到入口模块，避免测试或运行期补丁在代理实例上留下
+        # 同名静态属性，遮蔽入口模块后续的 monkeypatch/重载。
+        setattr(_target(), name, value)
+
+    def __delattr__(self, name: str) -> None:
+        delattr(_target(), name)
+
 
 srv = _ServerProxy()

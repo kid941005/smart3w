@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ from typing import Any
 from smart3w_dates import extract_page_metadata
 from smart3w_document import DocumentError, NotADocument, extract_document_file
 from smart3w_page_quality import assess_page_quality
+from smart3w_redact import redact_secrets
 from smart3w_url_utils import url_policy_error
 
 SCRIPT_DIR = Path(__file__).resolve().parent / "scripts"
@@ -41,7 +43,7 @@ class PipelineError(RuntimeError):
     """进程内抓取失败；error_code 与 MCP FetchError 子类保持一致。"""
 
     def __init__(self, message: str, error_code: str = "FETCH_FAILED") -> None:
-        super().__init__(message)
+        super().__init__(redact_secrets(message))
         self.error_code = error_code
 
 
@@ -194,14 +196,14 @@ def _http_via(
         except engine.HTTPNotModified:
             return "not_modified", method, ""
         except engine.BlockedURLError as exc:
-            detail = str(exc)
+            detail = redact_secrets(str(exc))
             # 只信引擎的结构化拒绝原因；白名单错误文本可能包含含 robots 的主机名。
             code = "ROBOTS_BLOCKED" if getattr(exc, "reason", "") == "robots" else "SSRF_BLOCKED"
             raise PipelineError(f"URL 被安全策略拒绝: {detail}", code) from exc
         except engine.HTTPXUnavailable as exc:
-            return "unavailable", method, str(exc)
+            return "unavailable", method, redact_secrets(str(exc))
         except Exception as exc:  # noqa: BLE001 - 单个引擎失败按既有降级链继续
-            last_error = str(exc) or type(exc).__name__
+            last_error = redact_secrets(str(exc)) or type(exc).__name__
             if _is_timeout_error(exc):
                 last_error = f"抓取超时: {last_error}"
         if attempt < max_attempts:
@@ -254,12 +256,101 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
             pass
 
 
-def _browser_env() -> dict[str, str]:
-    env = dict(os.environ)
-    for key in ("SMART3W_AUTH_TOKEN", "SMART3W_AUTH_TOKENS"):
-        env.pop(key, None)
+# 子进程环境白名单：只传递运行必需项与抓取/浏览器明确需要的配置，
+# 避免把任意 *_API_KEY/*_TOKEN/*_SECRET 或 MCP 鉴权凭据下发给 curl/scrapling/Chrome。
+_SENSITIVE_ENV_NAME_RE = re.compile(
+    r"(?i)(?:_API_?KEY|APIKEY|_ACCESS_KEY|_PRIVATE_KEY|TOKEN|SECRET|BEARER|PASSWORD|PASSWD)"
+)
+_FORBIDDEN_ENV_NAMES = frozenset({
+    "SMART3W_AUTH_TOKEN",
+    "SMART3W_AUTH_TOKENS",
+    "SMART3W_PROVIDER_CONFIG_FILE",
+})
+_CHILD_ENV_EXACT = frozenset({
+    # OS / shell / 临时目录 / 用户目录
+    "PATH", "PATHEXT", "SystemRoot", "SystemDrive", "windir", "ComSpec", "OS",
+    "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+    "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+    "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "PUBLIC",
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL", "PROCESSOR_REVISION",
+    # Linux/桌面浏览器运行所需
+    "USER", "LOGNAME", "SHELL", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS",
+    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "FONTCONFIG_PATH",
+    # locale / 时区
+    "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_TIME",
+    "LC_NUMERIC", "LC_MONETARY", "LC_COLLATE", "TZ",
+    # Python / 虚拟环境
+    "VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT", "CONDA_PREFIX", "CONDA_DEFAULT_ENV",
+    "PYTHONIOENCODING",
+    # 代理 / 证书
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    # Playwright / 浏览器
+    "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
+    "SMART3W_CHROME_PATH",
+})
+_CHILD_ENV_UPPER_EXACT = frozenset(key.upper() for key in _CHILD_ENV_EXACT)
+_CHILD_ENV_PREFIXES = ("PYTHON", "LC_", "PLAYWRIGHT_")
+# 仅传递抓取/浏览器确实需要的 SMART3W_* 配置；不包含任何凭据或 MCP 服务配置。
+_CHILD_ENV_SMART3W = frozenset({
+    "SMART3W_PYTHON", "SMART3W_PROXY_URL", "SMART3W_SSL_VERIFY",
+    "SMART3W_ALLOW_PRIVATE_IPS", "SMART3W_ALLOW_UNRESOLVED", "SMART3W_ALLOWED_HOSTS",
+    "SMART3W_TRUST_PROXY_DNS", "SMART3W_DNS_PIN", "SMART3W_DNS_TIMEOUT",
+    "SMART3W_DNS_CACHE_TTL",
+    "SMART3W_MAX_DOWNLOAD_BYTES", "SMART3W_MAX_REDIRECTS",
+    "SMART3W_RETRY_BASE_MS", "SMART3W_RETRY_MAX_MS", "SMART3W_RETRY_AFTER_MAX_MS",
+    "SMART3W_RESPECT_ROBOTS", "SMART3W_ACCEPT_HTML", "SMART3W_TMP_DIR",
+    "SMART3W_USER_AGENT", "SMART3W_CHROME", "SMART3W_CHROME_PATH",
+    "SEARXNG_INSTANCE",
+})
+
+
+def is_sensitive_env_name(name: str) -> bool:
+    """判断环境变量名是否像凭据，绝不能下发给子进程。"""
+    upper = str(name).upper()
+    if upper in _FORBIDDEN_ENV_NAMES:
+        return True
+    return _SENSITIVE_ENV_NAME_RE.search(upper) is not None
+
+
+def merge_child_env(base: dict[str, str], extra: dict[str, str] | None) -> dict[str, str]:
+    """合并显式覆盖项；即使调用方误传敏感键名也会被过滤。"""
+    if not extra:
+        return base
+    for key, value in extra.items():
+        if not isinstance(key, str) or value is None:
+            continue
+        if is_sensitive_env_name(key):
+            continue
+        base[key] = str(value)
+    return base
+
+
+def build_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """按白名单构造抓取/浏览器子进程环境，并过滤任何敏感凭据变量。"""
+    env: dict[str, str] = {}
+    for key, value in os.environ.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            continue
+        if is_sensitive_env_name(key):
+            continue
+        upper = key.upper()
+        if (
+            upper in _CHILD_ENV_UPPER_EXACT
+            or upper in _CHILD_ENV_SMART3W
+            or upper.startswith(_CHILD_ENV_PREFIXES)
+        ):
+            env[key] = value
     env.setdefault("PYTHONIOENCODING", "utf-8")
-    return env
+    return merge_child_env(env, extra)
+
+
+def _browser_env() -> dict[str, str]:
+    return build_child_env()
 
 
 def _browser_once(
@@ -300,7 +391,7 @@ def _browser_once(
             try:
                 proc = subprocess.Popen(args, stdout=stdout_handle, stderr=stderr_handle, env=_browser_env(), **popen_kwargs)
             except OSError as exc:
-                return 1, f"无法启动浏览器抓取器: {exc}"
+                return 1, redact_secrets(f"无法启动浏览器抓取器: {exc}")
             wall_deadline = time.monotonic() + max(1, int(timeout)) + 30
             if deadline is not None:
                 wall_deadline = min(wall_deadline, deadline)
@@ -334,10 +425,10 @@ def _browser_once(
                     if staged.is_file() and staged.stat().st_size > 0:
                         os.replace(staged, out_path)
                     else:
-                        return 1, detail or "浏览器未写出 HTML 内容"
+                        return 1, redact_secrets(detail) or "浏览器未写出 HTML 内容"
                 except OSError as exc:
-                    return 1, f"保存浏览器渲染结果失败: {exc}"
-            return int(rc), detail
+                    return 1, redact_secrets(f"保存浏览器渲染结果失败: {exc}")
+            return int(rc), redact_secrets(detail)
     finally:
         Path(browser_output).unlink(missing_ok=True)
 
@@ -351,7 +442,7 @@ def _verify_browser_effective(effective_path: str) -> None:
         return
     error = url_policy_error(effective)
     if error:
-        raise PipelineError(f"最终 URL 被安全策略拒绝: {error}", "SSRF_BLOCKED")
+        raise PipelineError(f"最终 URL 被安全策略拒绝: {redact_secrets(error)}", "SSRF_BLOCKED")
 
 
 def _browser_render(
@@ -391,7 +482,7 @@ def _browser_render(
         last_error = detail or (f"浏览器返回空内容 (exit {rc})" if rc == 0 else f"浏览器抓取失败 (exit {rc})")
         if attempt < max_attempts:
             _sleep_backoff(attempt + 1, "", cancel_event, deadline, base_override_ms=1000)
-    return False, last_error
+    return False, redact_secrets(last_error)
 
 
 def _try_browser_upgrade(
@@ -547,7 +638,7 @@ def _postprocess(
         if ok and Path(compressed_path).is_file() and Path(compressed_path).stat().st_size > 0:
             os.replace(compressed_path, out_path)
     except Exception as exc:  # noqa: BLE001 - 压缩失败回退原始内容
-        log.append(f"压缩失败，保留原始内容: {exc}")
+        log.append(f"压缩失败，保留原始内容: {redact_secrets(str(exc))}")
     finally:
         Path(compressed_path).unlink(missing_ok=True)
 
@@ -639,7 +730,7 @@ def fetch_to_file(
                         if backup_effective is not None and effective_path:
                             Path(effective_path).write_text(backup_effective, encoding="utf-8")
                         method, content_type = original_method, original_type
-                        log.append(f"浏览器未得到更高质量的页面，保留原 {method} 结果: {browser_error}")
+                        log.append(f"浏览器未得到更高质量的页面，保留原 {method} 结果: {redact_secrets(browser_error)}")
         else:
             browser_method, browser_error = _try_browser_upgrade(
                 url, out_path, effective_path, compress=compress, timeout=timeout,

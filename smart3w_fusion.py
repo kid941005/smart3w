@@ -25,7 +25,7 @@ import math
 import time
 import urllib.parse
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Mapping
 
 FUSION_PROVIDER_LIMITS: dict[str, int] = {"balanced": 3, "deep": 6}
 FUSION_BUDGET_SETTING_KEY = "fusion_search_budget_seconds"
@@ -95,7 +95,14 @@ def _known_provider_names() -> frozenset[str]:
         return _FALLBACK_PROVIDER_NAMES
 
 
-def select_fusion_providers(chain: Iterable[str] | str | None, mode: str) -> list[str]:
+def select_fusion_providers(
+    chain: Iterable[str] | str | None,
+    mode: str,
+    *,
+    health: Any = None,
+    access_modes: Mapping[str, str] | None = None,
+    prefer_keyless: bool = False,
+) -> list[str]:
     """从有序来源链中选择本次融合要并发查询的 provider。
 
     规则（确定性、保持传入顺序）：
@@ -104,7 +111,10 @@ def select_fusion_providers(chain: Iterable[str] | str | None, mode: str) -> lis
     - chain 可迭代；字符串视为只含一个来源。NULL/非字符串条目、空字符串、路由
       标记（multi/fusion/auto/free/priority）与未知 provider 名称一律忽略。
     - 已选入的 provider 去重，选满该模式上限即停止。chain 本身应当是调用方按
-      WebUI 顺序、可用性与匿名档解析后的可用来源链，本函数不探测密钥或健康度。
+      WebUI 顺序、可用性与匿名档解析后的可用来源链。
+    - health 为 None 时保持纯确定性选择、不探测健康度；传入 ProviderHealthStore
+      时跳过当前访问档位处于冷却的来源（不占模式上限，继续向后补齐），access_modes
+      指定各来源的档位（anonymous/authenticated），prefer_keyless 与搜索路由一致。
     """
     normalized_mode = _normalize_mode(mode)
     limit = FUSION_PROVIDER_LIMITS[normalized_mode]
@@ -119,6 +129,11 @@ def select_fusion_providers(chain: Iterable[str] | str | None, mode: str) -> lis
     except TypeError as exc:
         raise TypeError("chain 必须是 provider 名称的可迭代对象") from exc
     known = _known_provider_names()
+    cooling_check: Callable[..., Any] | None = None
+    if health is not None:
+        from smart3w_search_providers import provider_cooling_info
+
+        cooling_check = provider_cooling_info
     selected: list[str] = []
     for item in iterator:
         if not isinstance(item, str):
@@ -128,6 +143,15 @@ def select_fusion_providers(chain: Iterable[str] | str | None, mode: str) -> lis
             continue
         if name in selected:
             continue
+        if cooling_check is not None:
+            mode_name = (access_modes or {}).get(name)
+            if cooling_check(
+                name,
+                health,
+                prefer_keyless=prefer_keyless,
+                access_mode=mode_name,
+            ) is not None:
+                continue
         selected.append(name)
         if len(selected) >= limit:
             break
@@ -365,6 +389,32 @@ def _merge_contributions(
                 result.pop("published_at_source", None)
         results.append(result)
     return results
+
+
+def merge_fusion_rows(
+    providers: Iterable[str] | str,
+    rows_by_provider: Mapping[str, Iterable[dict[str, Any]] | None],
+    *,
+    count: int = 10,
+    max_results: int | None = None,
+) -> list[dict[str, Any]]:
+    """按来源顺序合并已抓取的原始结果（供融合在预算内补跑后重算，不重新请求）。"""
+    provider_list = _normalize_run_providers(providers)
+    normalized: dict[str, list[Any]] = {}
+    for name in provider_list:
+        rows = rows_by_provider.get(name)
+        if rows is None:
+            normalized[name] = []
+        elif isinstance(rows, (list, tuple)):
+            normalized[name] = list(rows)
+        else:
+            normalized[name] = []
+    return _merge_contributions(
+        provider_list,
+        normalized,
+        count=count,
+        max_results=max_results,
+    )
 
 
 def _empty_output(

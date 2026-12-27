@@ -81,6 +81,7 @@ from smart3w_interact import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 
 )
 from smart3w_mcp_boundary import wrap_mcp_tool
 from smart3w_provider_config import effective_searxng_instance
+from smart3w_redact import redact_secrets
 from smart3w_runtime_settings import get_runtime_setting, register_reset_hook
 from smart3w_search_providers import provider_health_status  # noqa: F401 - 供 doctor 通过 srv 报告 provider 健康状态
 from smart3w_url_utils import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
@@ -216,6 +217,9 @@ class FetchError(RuntimeError):
     """fetch.sh 执行失败；子类通过 error_code 区分具体原因。"""
 
     error_code = "FETCH_FAILED"
+
+    def __init__(self, message: object = "") -> None:
+        super().__init__(redact_secrets(str(message)))
 
 
 class FetchTimeoutError(FetchError):
@@ -387,23 +391,18 @@ def _read_stream_capped(handle) -> str:
 
 
 def _fetch_process_env(respect_robots: bool | None = None) -> dict[str, str]:
-    """构造 fetch.sh 子进程环境：注入解释器/实例配置，但绝不传递鉴权 token。"""
-    env = {
-        **os.environ,
+    """按白名单构造 fetch.sh 子进程环境，绝不传递鉴权 token 或任意 API key/secret。"""
+    from smart3w_fetch_pipeline import build_child_env
+
+    env = build_child_env({
         "SEARXNG_INSTANCE": effective_searxng_instance(),
         # 让 fetch.sh 使用当前 Python 解释器，避免 Windows/venv 下找不到 python3
         "SMART3W_PYTHON": sys.executable,
         "PYTHONIOENCODING": "utf-8",
-    }
+    })
     # 让 Python HTTP 抓取器在每个 redirect hop 上检查 robots.txt
     if respect_robots is not None:
         env["SMART3W_RESPECT_ROBOTS"] = "1" if respect_robots else "0"
-    # 鉴权 token 只属于 MCP 服务本身，不下发给 fetch.sh/curl/浏览器子进程
-    env.pop("SMART3W_AUTH_TOKEN", None)
-    env.pop("SMART3W_AUTH_TOKENS", None)
-    # 条件请求头只能由本次调用的 extra_env 注入，避免宿主环境残留影响普通抓取
-    env.pop("SMART3W_HTTP_IF_NONE_MATCH", None)
-    env.pop("SMART3W_HTTP_IF_MODIFIED_SINCE", None)
     return env
 
 
@@ -430,7 +429,9 @@ def _run_fetch(
 
     env = _fetch_process_env(respect_robots)
     if extra_env:
-        env.update(extra_env)
+        from smart3w_fetch_pipeline import merge_child_env
+
+        merge_child_env(env, extra_env)
 
     command = [_resolve_bash(), str(FETCH_SH), *args]
 
@@ -480,7 +481,7 @@ def _run_fetch(
         stdout = _read_stream_capped(stdout_handle)
         stderr = _read_stream_capped(stderr_handle)
         if proc.returncode != 0:
-            detail = (stderr or "").strip() or (stdout or "").strip() or f"Exit code {proc.returncode}"
+            detail = redact_secrets((stderr or "").strip() or (stdout or "").strip() or f"Exit code {proc.returncode}")
             raise FetchError(detail)
         return stdout or ""
     finally:
@@ -656,7 +657,7 @@ def _do_fetch_file(
                         "mode": mode,
                         "method": method,
                         "effective_url": final_url,
-                        "error": f"重定向目标被拦截: {blocked304}",
+                        "error": f"重定向目标被拦截: {redact_secrets(blocked304)}",
                         "error_code": "SSRF_BLOCKED",
                     }
                 result304["effective_url"] = final_url
@@ -680,7 +681,7 @@ def _do_fetch_file(
                     "mode": mode,
                     "method": method,
                     "effective_url": effective_url,
-                    "error": f"重定向目标被拦截: {blocked}",
+                    "error": f"重定向目标被拦截: {redact_secrets(blocked)}",
                     "error_code": "SSRF_BLOCKED",
                 }
 
@@ -691,7 +692,7 @@ def _do_fetch_file(
             "method": method,
             "content": content,
             "content_truncated": content_truncated,
-            "log": log.strip(),
+            "log": redact_secrets(log.strip()),
         }
         if effective_url:
             result["effective_url"] = effective_url
@@ -923,7 +924,7 @@ def _run_fetch_file(
                         "success": False,
                         "url": url,
                         "mode": mode,
-                        "error": str(exc),
+                        "error": redact_secrets(str(exc)),
                         "error_code": exc.error_code,
                     }
             finally:
@@ -999,7 +1000,7 @@ def _run_fetch_file(
                         if store is not None:
                             store.put(cache_key, cache_copy)
                 except Exception as cache_exc:  # noqa: BLE001 - 缓存故障不能影响已成功的抓取
-                    logging.getLogger("smart3w").warning("抓取缓存写入失败，已忽略: %s", cache_exc)
+                    logging.getLogger("smart3w").warning("抓取缓存写入失败，已忽略: %s", redact_secrets(str(cache_exc)))
                 flight.result = fetched
             except FetchCancelledError:
                 flight.cancelled = True
@@ -1046,7 +1047,7 @@ def _compress_html_text(html: str) -> str | None:
             return Path(out_path).read_text(encoding="utf-8", errors="replace")
         return None
     except Exception as exc:
-        logging.getLogger("smart3w").warning("HTML 压缩失败，已回退原始内容: %s", exc)
+        logging.getLogger("smart3w").warning("HTML 压缩失败，已回退原始内容: %s", redact_secrets(str(exc)))
         return None
     finally:
         if in_path:
@@ -1112,7 +1113,7 @@ def _job_view(job: dict, *, persist: bool = False) -> dict:
         "finished_at": job.get("finished_at"),
         "cancel_requested": bool(job.get("cancel_requested")),
         "result": _job_result_for_persist(job.get("result")) if persist else job.get("result"),
-        "error": job.get("error"),
+        "error": redact_secrets(job["error"]) if isinstance(job.get("error"), str) else job.get("error"),
     }
 
 
@@ -1138,7 +1139,11 @@ def _persist_jobs_locked() -> None:
             Path(tmp_path).unlink(missing_ok=True)
             raise
     except Exception as exc:  # noqa: BLE001 - 持久化失败不能影响主流程
-        _jobs_logger.warning("任务状态持久化失败 path=%s error=%s", JOB_STATE_PATH, exc)
+        _jobs_logger.warning(
+            "任务状态持久化失败 path=%s error=%s",
+            redact_secrets(str(JOB_STATE_PATH)),
+            redact_secrets(str(exc)),
+        )
 
 
 def _load_jobs() -> None:
@@ -1148,7 +1153,11 @@ def _load_jobs() -> None:
     try:
         raw = json.loads(JOB_STATE_PATH.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001 - 损坏的状态文件不应阻止服务启动
-        _jobs_logger.warning("任务状态文件读取失败 path=%s error=%s", JOB_STATE_PATH, exc)
+        _jobs_logger.warning(
+            "任务状态文件读取失败 path=%s error=%s",
+            redact_secrets(str(JOB_STATE_PATH)),
+            redact_secrets(str(exc)),
+        )
         return
     items = raw.get("jobs") if isinstance(raw, dict) else raw
     if not isinstance(items, list):
@@ -1169,7 +1178,7 @@ def _load_jobs() -> None:
             "cancel_requested": bool(item.get("cancel_requested")),
             "owner": item.get("owner") or OWNER_LOCAL,
             "result": item.get("result"),
-            "error": item.get("error"),
+            "error": redact_secrets(item["error"]) if isinstance(item.get("error"), str) else item.get("error"),
             "cancel_event": threading.Event(),
         }
         if status in ("queued", "running"):
@@ -1223,7 +1232,7 @@ def _run_job(job: dict, target, *args, **kwargs) -> None:
                 job["status"] = "cancelled"
             elif failed:
                 job["status"] = "failed"
-                job["error"] = str(result.get("error") or "任务返回失败") if isinstance(result, dict) else "任务返回失败"
+                job["error"] = redact_secrets(str(result.get("error") or "任务返回失败")) if isinstance(result, dict) else "任务返回失败"
             else:
                 job["status"] = "completed"
             job["result"] = result
@@ -1232,13 +1241,13 @@ def _run_job(job: dict, target, *args, **kwargs) -> None:
     except FetchCancelledError as exc:
         with JOBS_LOCK:
             job["status"] = "cancelled"
-            job["error"] = str(exc)
+            job["error"] = redact_secrets(str(exc))
             job["finished_at"] = time.time()
             _persist_jobs_locked()
     except BaseException as exc:  # noqa: BLE001 - 后台线程必须记录所有异常并落终态
         with JOBS_LOCK:
             job["status"] = "failed"
-            job["error"] = str(exc)
+            job["error"] = redact_secrets(str(exc))
             job["finished_at"] = time.time()
             _persist_jobs_locked()
 
@@ -1254,6 +1263,7 @@ def _run_job(job: dict, target, *args, **kwargs) -> None:
 # MCP Tools（实现已拆分到 smart3w_mcp_tools 包；此处注册并 re-export 以保持兼容）
 # ---------------------------------------------------------------------------
 from smart3w_mcp_tools import (  # noqa: E402
+    smart3w_cache_search,
     smart3w_crawl,
     smart3w_doctor,
     smart3w_extract,
@@ -1280,6 +1290,7 @@ for _tool in (
     smart3w_scholar,
     smart3w_sitemap,
     smart3w_doctor,
+    smart3w_cache_search,
 ):
     mcp.tool()(isolate_mcp_tool(wrap_mcp_tool(_tool)))
 

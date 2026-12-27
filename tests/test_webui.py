@@ -1331,6 +1331,49 @@ def test_cache_metrics_state_is_auth_protected_and_defaults_disabled(make_ui, mo
         metrics.reset_metrics()
 
 
+def test_activity_panel_markup_and_page_hooks(make_ui):
+    page = make_ui().client.get('/ui/').text
+    for element_id in ('activity-title', 'activity-summary', 'activity-grid', 'activity-list', 'activity-events'):
+        assert f'id="{element_id}"' in page
+    for hook in ('renderActivity', 'activityGrid', 'activitySummary', 'activityList', 'activityEvents'):
+        assert hook in page
+    assert '搜索活动轨迹' in page
+    assert 'renderActivity(data.activity)' in page
+    # 活动数据只经认证后的 /api/state 返回，页面静态 HTML 不内嵌事件。
+    assert '"activity":' not in page
+
+
+def test_activity_state_is_auth_protected_and_redacted(make_ui, monkeypatch):
+    import smart3w_activity as activity
+
+    monkeypatch.delenv('SMART3W_ACTIVITY_LOG', raising=False)
+    activity.reset_activity()
+    long_query = 'alpha beta gamma delta ' * 12 + 'FULL_QUERY_TAIL_MARKER'
+    secret_value = 'WEBUI_ACTIVITY_SECRET_VALUE_42'
+    try:
+        with activity.activity_call(long_query + ' api_key=' + secret_value, owner='mcp') as call:
+            activity.record_engine('tavily', status='ok', result_count=2, latency_ms=12)
+            call.finish(status='ok', result_count=2, provider='tavily', latency_ms=18)
+        anonymous = make_ui().client.get('/ui/api/state')
+        assert anonymous.status_code == 401 and 'activity' not in anonymous.text
+        response = _logged_in(make_ui).client.get('/ui/api/state')
+        assert response.status_code == 200
+        snap = response.json()['activity']
+        assert snap['enabled'] is True
+        assert snap['totals']['calls'] == 1 and snap['totals']['engines'] == 1
+        kinds = {item['kind'] for item in snap['recent']}
+        assert kinds == {'call', 'engine'}
+        call_record = next(item for item in snap['recent'] if item['kind'] == 'call')
+        assert call_record['queryPreview'].endswith('…')
+        assert len(call_record['queryPreview']) <= 80
+        assert long_query not in response.text
+        assert 'FULL_QUERY_TAIL_MARKER' not in response.text
+        assert secret_value not in response.text
+        assert 'results' not in snap and 'content' not in snap
+    finally:
+        activity.reset_activity()
+
+
 # ---------- 状态/配置读写不阻塞事件循环 ----------
 
 

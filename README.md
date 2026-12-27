@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.26.2-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.27.0-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -14,10 +14,10 @@
 |------|------|
 | 🔍 **网页搜索** | SearXNG、DeepSeek、Tavily、Brave、Exa、Firecrawl、元宝、豆包、AnySearch 九个搜索来源；支持免费优先、匿名免 Key 档、多 key 轮换与多源融合；WebUI 可将默认搜索设为单源或显式多源 |
 | 🕒 **时间能力矩阵** | `day` / `week` / `month` / `year` 与自定义 `<数字><h\|d\|w\|mo\|y>` 相对范围；按 provider 与访问档映射上游过滤，并在 `time_filter` 中如实标注 `exact` / `approximate` / `unsupported` 与 `degraded` |
-| 🧬 **多源结果融合** | `provider=multi`（或 `balanced` / `deep` 简写）并发查询多个来源，共享预算、按规范 URL 合并、标注跨源共识与置信度；低置信度结果不写入搜索缓存 |
+| 🧬 **多源结果融合** | `provider=multi`（或 `balanced` / `deep` 简写）并发查询多个来源，共享预算、按规范 URL 合并、标注跨源共识与置信度；融合选源跳过冷却中的来源，低置信度时在共享预算内补跑未试的健康来源，仍低置信度的结果不写入搜索缓存 |
 | 🎯 **搜索质量重排** | 确定性分析查询意图、短语/位置/邻近度与轻量词干/概念词表，识别推广模板、重复堆砌与空摘要，并按去重来源数衡量共识；结果透出 `search_quality` / `quality_factor` / `rank_breakdown` |
 | 🛡️ **提示注入缓解** | MCP 输出把不可信网页正文包裹在带来源的 `<untrusted-web-content>` 边界内，并中和正文里伪造的同名边界标签；只是输出层缓解，不是访问控制 |
-| 🎓 **学术检索** | OpenAlex / Crossref：论文搜索、作品、引用、参考文献与开放获取全文 |
+| 🎓 **学术检索** | OpenAlex / Crossref / arXiv / Europe PMC：多源论文搜索（RRF 合并）、作品、引用、参考文献与开放获取全文 |
 | 🩺 **Provider 健康管理** | 外部 provider 故障分类、按 key/服务冷却、多 key 轮换与可选持久化；追加日志与组提交降低写盘延迟 |
 | 📄 **网页抓取** | MCP 路径默认进程内管线（Python HTTP → curl → scrapling → stealthy）；压缩启用的 smart 质量门控自动升级浏览器；同 URL 并发单飞、ETag / Last-Modified 条件请求与 304 复用、抖动重试 |
 | **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui/` 管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到统一的“搜索剩余额度”面板，逐卡标注实际值与测算值，以及只计数的抓取缓存/回源指标 |
@@ -119,9 +119,11 @@ export SMART3W_CHROME="/path/to/chrome"
 
 ### 学术检索
 ```bash
-# 论文搜索（默认 OpenAlex，失败自动回退 Crossref；返回 JSON）
+# 论文搜索（auto 按主题路由多源并合并去重；返回 JSON）
 ./scripts/fetch.sh scholar search "quantum computing" --count 5 --year-from 2020
-# 作品详情 / 引用 / 参考文献 / 开放获取全文（DOI 或 OpenAlex Work ID）
+# 指定来源：openalex / crossref / arxiv / europepmc
+./scripts/fetch.sh scholar search "retrieval augmented generation" --source arxiv --count 5
+# 作品详情 / 引用 / 参考文献 / 开放获取全文（DOI、OpenAlex Work ID、arXiv ID、PMID 或 PMCID）
 ./scripts/fetch.sh scholar work "10.1371/journal.pone.0090087"
 ./scripts/fetch.sh scholar citations "10.1371/journal.pone.0090087" --count 5
 ./scripts/fetch.sh scholar fulltext "10.1371/journal.pone.0090087" --max-chars 8000
@@ -145,7 +147,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.26.2 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.27.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -153,8 +155,8 @@ smart3w-mcp
 
 | MCP 工具 | 说明 |
 | --- | --- |
-| `smart3w_search` | 多 provider 搜索（SearXNG / DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝 / 豆包 / AnySearch）、匿名免 Key 档、时间范围能力标注、多源融合、查询操作符、统一重排、去重与来源多样性、TTL 缓存；`count`/`read_top` 省略时取 WebUI 运行设置，`read_top` 可直接复用正文或抓取前 N 条 |
-| `smart3w_scholar` | 学术检索（OpenAlex / Crossref）：论文搜索、作品、引用、参考文献与开放获取全文抓取；独立于通用搜索 provider 链 |
+| `smart3w_search` | 多 provider 搜索（SearXNG / DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝 / 豆包 / AnySearch）、匿名免 Key 档、时间范围能力标注、多源融合、查询操作符、统一重排、去重与来源多样性、TTL 缓存；`count`/`read_top` 省略时取 WebUI 运行设置，`read_top` 可直接复用正文或抓取前 N 条；返回统一 `resultMeta`（质量/降级/耗时）并记录轻量活动轨迹 |
+| `smart3w_scholar` | 学术检索（OpenAlex / Crossref / arXiv / Europe PMC）：多源论文搜索与 RRF 合并、作品、引用、参考文献与开放获取全文抓取；独立于通用搜索 provider 链 |
 | `smart3w_fetch` | 单 URL 抓取（smart/get/fetch/stealthy，缓存 + robots + 限速；省略 `timeout` 取 WebUI 运行设置；自动解析 PDF/Office；可选 `query` 相关段落筛选与 `max_age_seconds` 缓存新鲜度） |
 | `smart3w_crawl` | 批量抓取显式 URL，或用 `seed_url` + `max_depth`/`max_pages` 递归 BFS 抓取（省略时取 WebUI 运行默认）；`run_async=true` 提交后台任务 |
 | `smart3w_map` | 站点 URL 发现（sitemap + 首页链接 + 可选搜索） |
@@ -162,7 +164,8 @@ smart3w-mcp
 | `smart3w_job` | 查询或取消 `smart3w_crawl(run_async=true)` 的后台任务 |
 | `smart3w_interact` | 真实浏览器交互：点击 / 填写 / 登录 / 翻页，支持 Cookie 与持久化 profile |
 | `smart3w_sitemap` | Sitemap / Sitemap Index 解析（可选 `recursive` 递归展开） |
-| `smart3w_doctor` | 运行依赖与环境自检（含外部 provider 健康快照；不查询账户额度） |
+| `smart3w_doctor` | 运行依赖与环境自检（含外部 provider 健康快照；不查询账户额度）；`format="text"` 返回脱敏文本诊断，`check_search=true` 可选真实检查搜索连通性；JSON 的 `activity` 返回最近搜索调用/引擎尝试的脱敏摘要 |
+| `smart3w_cache_search` | 只读全文检索已持久化的抓取缓存（BM25，中英文分词；仅在启用 `SMART3W_FETCH_CACHE_FILE` 且缓存中存在可检索正文时返回片段，不联网、不写缓存） |
 
 **关键参数**
 
@@ -198,12 +201,25 @@ Tavily、Exa、Firecrawl 与 AnySearch 支持匿名免 Key 档（`KEYLESS_PROVID
 | AnySearch | 无时间过滤参数 unsupported | unsupported |
 | SearXNG | 固定档映射 SearXNG `time_range`（`day/week/month/year`），全部标 approximate | 绝对/自定义映射固定桶 approximate，无法映射 unsupported |
 
+**统一结果元数据（第二批）**：`smart3w_search` 的成功、失败、缓存命中、singleflight 共享与参数校验失败响应统一附带 `resultMeta{engineUsed,latencyMs,degraded,fallbackChain,failureReason,resultCount,quality{level,reasons},uncertainty{level,reasons}}`。它只从已有结果字段确定性派生，不发起额外请求、不改变排序或原始结果；`latencyMs` 为整次调用实测耗时（四舍五入毫秒），`quality` / `uncertainty` 的 `high` / `medium` / `low` 是保守启发式标注，不是统计置信度；失败或零结果标 `degraded=true`、质量 `low`、不确定性 `high`。
+- **Provider 单次尝试超时（第二批）**：每次外部 provider 或 SearXNG 尝试默认最多 20 秒，可用 `SMART3W_PROVIDER_TIMEOUT_<PROVIDER>` 单独配置（如 `SMART3W_PROVIDER_TIMEOUT_DEEPSEEK=8`、`SMART3W_PROVIDER_TIMEOUT_SEARXNG=12`），上限 120 秒，非法或非正值回退默认。生效截止时间取 `min(当前时间 + 单次超时, 外层共享总预算)`，限制请求与流式读取；单次尝试超时返回 `PROVIDER_TIMEOUT`（可重试）且不写入长冷却，外层总预算耗尽仍返回 `SEARCH_BUDGET_EXCEEDED` 且不重试。
+- **域名多样性按 eTLD+1 计数（第二批）**：搜索结果的同域多样性限制按可注册域（如 `a.example.co.uk` 与 `b.example.co.uk` 同域、`x.github.io` 与 `y.github.io` 同 `github.io`）计数，减少多标签公共后缀被当作不同站点。内置常见公共后缀表，未收录后缀回退最后两标签；仅影响 `select_diverse` 计数，不改变权威分层、相关性或排序。
+- **离线证据审计（第二批，非 MCP 工具）**：`smart3w_evidence_audit.audit_report(report_markdown, sources, evidence_ids=None)` 与 `scripts/evidence_audit.py` 以零 LLM、零网络、纯标准库核对 Markdown 报告中的 URL 引用、证据 ID `[E1]`/`[E1, E2]`、引号断言与数字断言，输出 `success`、`passRate`、`verifiedClaims`、`flaggedClaims`、`unknownUrls`、`unfetchedUrls`、`unknownEvidenceIds` 与逐条 `claims`。`passRate = verified / (verified + flagged)`，无断言时 fail-closed 为 `0.0`；未知证据 ID、未出现在来源集或正文为空的 URL、未带引用的断言会被标记。引号按空白折叠+大小写不敏感字面子串匹配，数字按完整 token 精确比较（`1,000` 与 `1000` 不同、`50` 不命中 `50%`），不支持语义蕴含；代码块、行内代码与纯数字脚注不参与断言。
+
+**第三批借鉴增强（活动轨迹、provider 元数据与缓存全文检索）**
+
+- **轻量搜索活动轨迹（只读）**：`smart3w_activity.py` 在进程内用有界缓冲记录搜索调用与引擎尝试，默认最多 256 条 / 128 KiB（`SMART3W_ACTIVITY_MAX_ENTRIES` / `SMART3W_ACTIVITY_MAX_BYTES` 可调），包含状态、耗时、结果数、阶段、错误码/分类、provider 与缓存标记；查询仅保留脱敏后的 ≤80 字符摘要，不保存完整查询、正文、片段、异常原文或密钥。`totals.byStatus.cached` 是叠加维度：缓存命中的记录 `status` 仍为 `ok` 或 `empty`，同时计入 `cached`，不是互斥分类。WebUI 新增“搜索活动轨迹”只读面板（最近 20 条与统计），`smart3w_doctor` 的 JSON 增加 `activity` 摘要（最近 5 条）。设置 `SMART3W_ACTIVITY_LOG` 可额外追加脱敏 JSONL 并按大小轮转为 `.N.gz`，写入或轮转失败静默、不影响搜索。
+- **provider 元数据单一来源**：新增 `smart3w_provider_meta.py`（冻结的 `ProviderMeta` 与 `PROVIDER_METAS`），统一 9 个搜索来源的展示字段（label/description/docs_url/accent/monogram）、匿名免 Key 标记、访问档、时间能力、单/多 key 环境变量名与显式启用标记；provider 配置、搜索 provider、健康分类、时间能力、官方用量查询与 WebUI 均从该处派生，保留原有导出与行为兼容。
+- **已抓正文全文检索（第 11 个 MCP 工具）**：新增 `smart3w_fulltext.py` 与 `smart3w_cache_search(query, limit=5, max_snippet_chars=300)`（`query` 非空且 ≤500 字符并含可检索词，`limit` 1-20，`max_snippet_chars` 80-2000）。只读检索已启用持久抓取缓存（`SMART3W_FETCH_CACHE_FILE`）中 `success=true`、未过期且非原始 HTML 的正文，采用 BM25（k1=1.5、b=0.75）、NFKC+casefold 与 CJK unigram+bigram 分词，优先匹配全部查询词，无命中时回退任一词匹配。返回 `results[{url,title?,snippet,score,matched_terms,age_seconds,content_length,format?,stored_at}]`、`result_count`、`cache_entries`、`searched_entries`、`engine="cache-bm25"` 与 `cached_only=true`，不返回完整正文；不联网、不写缓存，未启用或不可读返回 `CACHE_UNAVAILABLE`，锁忙返回 `CACHE_BUSY`；不检索仅存在进程内、未落盘的抓取缓存。
+
 **多源融合（v2.19.0）**
 
 - `provider="multi"`（别名 `fusion`）并发查询多个来源，也可用 `balanced` / `deep` 直接指定模式（`fusion_mode` 仍可改为 `balanced` / `deep`）。`balanced` 最多取优先级链前 3 个可用来源，`deep` 最多 6 个；路由词不会成为来源，未知/停用/缺少可用档的来源被跳过。给定时间窗口且未指定 `engines` / `categories` 时，先按时间能力把优先级链稳定排序再取前 N 个（Exa 匿名档按 approximate 排序）。已配置 key 的双档来源走认证档，无 key 的双档来源自动走匿名档；顶层 `time_filter.access_mode` 为 `mixed` 时表示结果来自多个访问档。
 - 所有来源共享一个墙钟预算，默认 30 秒，可在 WebUI 运行期设置 `fusion_search_budget_seconds`（2-120 秒，无对应环境变量）。超时来源列入 `fusion.timed_out`，不会等待后台线程结束；超过预算时用已返回来源的结果继续融合。融合等待预算同时作为各来源的 HTTP 截止时间（与外层搜索总预算取更早者），限制每次请求及流式响应读取，到点抛 `SEARCH_BUDGET_EXCEEDED` 且不重试，避免等待超时后后台请求仍持续占用额度。单来源失败记入 `provider_failures` 与 `fusion.failed`，不影响其它来源。
 - 结果按规范化 URL（小写 scheme/host、去默认端口、fragment、userinfo、尾斜线、追踪参数，排序 query）合并。`run_fusion` 独立 API 默认最多保留 `count*2` 个唯一 URL；`smart3w_search` 融合会传入覆盖全部来源预期行数的上限（`count + 每次来源请求上限 * 来源数`），避免在 `query` 过滤或重排前就截掉可能命中的候选项，最终仍统一重排/去重并截取 `count` 条（查询过滤后可能更少）。每条结果带 `provider`（主来源）、`engine`、`providers`、`seenIn`（贡献来源按字母排序）、`agreement_count`、`confidence`（≥3 来源为 `high`，=2 为 `medium`，=1 为 `low`）与 `uncertain`（`confidence=="low"`）；`title`/`snippet`/`summary`/`content` 会从贡献行中选取信息更丰富的文本（去多余空白后的有效长度需达到当前的 1.25 倍且至少多 4 字符才替换，相近时保持主来源，字段有长度上限），`published_at` 取首个非空；其余空字段从其它贡献行按来源顺序补齐。
 - 顶层 `provider` / `engine` 均为 `fusion`，`providers_tried` / `providers_succeeded`、`fusion{mode,provider_limit,budget_seconds,elapsed_ms,succeeded,failed,timed_out,low_confidence,result_count}` 描述本次融合；`fallback_used=false`。`fusion.low_confidence=true` 当且仅当成功来源少于 2 个或没有任何结果被至少 2 个来源共同命中；此时 MCP 搜索不把结果写入搜索缓存（仍可能正常返回并标记 `uncertain`）。多个来源都失败时返回错误，不返回半成品 `success=true`。
+
+- **尝试级超时与冷却**：多源并发与串行回退中每个来源的每次尝试同样受 `SMART3W_PROVIDER_TIMEOUT_<PROVIDER>` 与共享墙钟预算的较早截止约束，流式读取不越过截止时间；单次超时记 `PROVIDER_TIMEOUT` 且不写长冷却，外层预算耗尽仍为 `SEARCH_BUDGET_EXCEEDED` 且不重试。
 
 **不可信网页内容边界（v2.19.0）**
 
@@ -218,7 +234,7 @@ Tavily、Exa、Firecrawl 与 AnySearch 支持匿名免 Key 档（`KEYLESS_PROVID
 - `smart3w_map` 的 `success` 固定为「至少发现 1 个 URL」：`count > 0` 才是 true；只有 `success=true` 且所有来源无错误、未截断时 `complete=true`；有结果但部分来源失败或结果被截断时 `partial=true`、`complete=false`；一个 URL 都没发现时 `success=false`、`complete=false`、`error_code=MAP_FAILED`。错误来源分别放在 `sitemap_errors` / `homepage_error` / `search_error`。
 - `smart3w_crawl` 递归模式使用 `seed_url`、`max_depth`（1-5，省略取 WebUI 运行默认 `crawl_max_depth`，出厂 1）、`max_pages`（1-500，省略取 `crawl_max_pages`，出厂 20）、`same_domain` 与路径过滤；只传显式 URL 列表且未显式传 `max_depth>0` 时仍按批量抓取处理（运行期默认只影响 `seed_url` 递归或显式递归请求）；`run_async=true` 返回 `job_id`，用 `smart3w_job(job_id)` 查询、`smart3w_job(job_id, cancel=true)` 取消。后台任务只保存在当前 MCP 进程内，重启后丢失。
 - `smart3w_extract` 接受 1-20 个 URL 与非空 `schema`，`mode=css|xpath`；schema 值可为选择器字符串或 `{selector|css|xpath, attr, all}` 对象，返回 `data` 与 `missing`。
-- `smart3w_scholar(action="search|work|citations|references|fulltext", query="", identifier="", source="auto|openalex|crossref", count=10, page=1, year_from=0, year_to=0, open_access_only=false, sort="relevance|cited|newest", include_abstract=true, fetch_mode="smart", timeout=20, max_chars=20000, content_query="", max_tokens=0)`：不改变 `smart3w_search` 的默认搜索链。`search` 用 `query`，`count` 1-25、`page` 最大 50；其余 action 用 `identifier`（DOI 或 OpenAlex Work ID）。`source=auto` 在搜索/DOI 作品上先试 OpenAlex，失败后尝试 Crossref，成功结果会保留 `source_failures` 供诊断；`citations` / `references` 仅 OpenAlex，`open_access_only` 仅 OpenAlex，Crossref 不支持该筛选。`timeout` 1-120 秒且作用于每个元数据/全文请求，不是整次调用总预算。结果统一给出 `success`、`action`、`source`，以及 `paper` 或 `results`、`total_results`（上游提供时）、`has_more`；作品元数据白名单只保留标题、DOI/ID、作者、年份/日期、来源、开放获取位置、被引/参考文献计数与可选摘要（最长 4000 字符）。`fulltext` 在 `auto`/OpenAlex 下只尝试开放获取位置（最多 3 个候选），不把普通付费出版社落地页当成开放全文；仅显式 `source=crossref` 时才尝试 Crossref 记录的出版社 PDF/落地页，不保证可读。抓取由 `smart3w_fetch` 完成并复用 SSRF/robots/限速/缓存策略，成功后附 `paper`、`fulltext_url`、`fulltext_kind`、`attempts` 及正文/压缩字段，支持 `max_chars`（0 不限，最高 200000）、`content_query`、`max_tokens`。`NO_OPEN_ACCESS` 表示没有全文候选，`FULLTEXT_FETCH_FAILED` 表示候选全部抓取失败，`SCHOLAR_PROVIDER_ERROR` 表示元数据来源失败；错误只透传脱敏类别、状态与上游错误码，不回显 API key 或原始错误体。`SMART3W_OPENALEX_API_KEY`（或 `OPENALEX_API_KEY`）可选。
+- `smart3w_scholar(action="search|work|citations|references|fulltext", query="", identifier="", source="auto|openalex|crossref|arxiv|europepmc", count=10, page=1, year_from=0, year_to=0, open_access_only=false, sort="relevance|cited|newest", include_abstract=true, fetch_mode="smart", timeout=20, max_chars=20000, content_query="", max_tokens=0)`：不改变 `smart3w_search` 的默认搜索链。`search` 用 `query`，`count` 1-25、`page` 最大 50；其余 action 用 `identifier`（DOI、OpenAlex Work ID、arXiv ID、PMID 或 PMCID）。`source=auto` 的搜索按主题路由多源（生物医学词优先 Europe PMC + OpenAlex，可加 Crossref；arXiv/中文主题加 arXiv；`open_access_only=true` 用 Europe PMC/OpenAlex 的开放获取筛选），并发结果按 arXiv ID、DOI、标题±1 年与相似标题（≥0.92）合并，用加权 RRF（k=60；OpenAlex 1.0 / Europe PMC 0.9 / arXiv 0.85 / Crossref 0.8）排序，每条可带 `sources`、`source_ranks`、`rrf_score`；`coverage{queried,failed,skipped,cached}` 报告各来源实际参与情况，部分来源失败时成功结果保留 `source_failures`。多源搜索使用进程内 TTL 300 秒 / 最多 256 条的缓存，并在源失败冷却期内跳过该源（显式单源不受冷却跳过影响）。`work` 的 `auto` 按标识符路由（DOI→OpenAlex 失败回退 Crossref；arXiv ID→arXiv；PMID/PMCID→Europe PMC）；`fulltext` 的 `auto` 按标识符选择 arXiv / Europe PMC / OpenAlex，不会自动尝试付费出版社落地页。`citations` / `references` 仅 OpenAlex；Crossref 不支持 `open_access_only`，只支持搜索、DOI 作品和显式全文。`timeout` 1-120 秒且作用于每个元数据/全文请求，不是整次调用总预算。结果统一给出 `success`、`action`、`source`，以及 `paper` 或 `results`、`total_results`（单源取上游总数，多源为各成功来源上游总数之和，可能包含重复论文）、`has_more`；作品元数据白名单只保留标题、DOI/ID、作者、年份/日期、来源、开放获取位置、被引/参考文献计数与可选摘要（最长 4000 字符）。`fulltext` 在 `auto`/OpenAlex 下只尝试开放获取位置（最多 3 个候选：Europe PMC 的 `fulltext_xml_url` 优先，其后为 landing/PDF/OA URL；arXiv 为 landing/PDF），不把普通付费出版社落地页当成开放全文；仅显式 `source=crossref` 时才尝试 Crossref 记录的出版社 PDF/落地页，不保证可读；Europe PMC JATS XML 会清洗为纯文本（去除 ref-list/back 等引用与声明节点，保留 front 元数据）。抓取由 `smart3w_fetch` 完成并复用 SSRF/robots/限速/缓存策略，成功后附 `paper`、`fulltext_url`、`fulltext_kind`、`attempts` 及正文/压缩字段，支持 `max_chars`（0 不限，最高 200000）、`content_query`、`max_tokens`。`NO_OPEN_ACCESS` 表示没有全文候选，`FULLTEXT_FETCH_FAILED` 表示候选全部抓取失败，`SCHOLAR_PROVIDER_ERROR` 表示元数据来源失败；错误只透传脱敏类别、状态与上游错误码，不回显 API key 或原始错误体。`SMART3W_OPENALEX_API_KEY`（或 `OPENALEX_API_KEY`）可选。
 - `smart3w_fetch` 的 `timeout`（1-120 秒）省略时取 WebUI 运行设置 `fetch_timeout`（出厂 30 秒），单次抓取整体墙钟仍受 `max_fetch_seconds`（省略时取运行设置，出厂 110 秒）约束。`smart3w_fetch` 支持 `query`（只保留最相关段落，返回 `filter` 统计与 `original_length`）、`max_tokens`（按 4 字符≈1 token 估算上下文预算）、`max_age_seconds`（-1 跟随全局 TTL；0 跳过缓存新鲜命中，仍会携带已有 ETag / Last-Modified 发条件请求，304 时复用正文；>0 限制缓存年龄；命中时返回 `cached` / `cache_age` / `cache_source`，304 复用另带 `revalidated=true`，并发等待同 URL 飞行请求另带 `coalesced=true`）。
 - `smart3w_interact` 接受 `url` 与声明式 `actions` 数组（goto/click/click_text/fill/press/select/check/uncheck/wait/wait_for_load/scroll，最多 50 个）；每个动作支持 `wait_ms`；`profile` 保存登录状态，`cookies` 注入初始 Cookie，`return_cookies=true` 返回最终 Cookie；所有浏览器请求逐跳通过 SSRF/主机白名单，`goto` 会做策略预检，`respect_robots` 检查起始 URL。浏览器不可用时返回 `BROWSER_UNAVAILABLE`。
 
@@ -358,6 +374,8 @@ CLI 的 `search` 在 `success=false`（参数错误、无可用实例等）时�
 
 传入 `--check-search` 时，还会额外检查生效的主 SearXNG 实例（WebUI 保存值 > `SEARXNG_INSTANCE` > 内置默认地址）的连通性；该检查会发起真实网络请求。MCP `smart3w_doctor` 始终附带 `providers` 只读快照：每个外部 provider 是否配置、key 数量与逐 key 的健康状态（`ready` / `cooling`、类别、剩余冷却秒数、最近成功/失败时间与连续失败次数），不返回 key 明文，也不发起额外检索。
 
+MCP `smart3w_doctor` 默认仍返回原有 JSON 结构；`check_search=true` 才会发起真实搜索连通性检查。`format="text"` 返回 `{success:true,format:"text",diagnostics:"..."}` 的脱敏文本诊断，包含版本/Python 平台、配置摘要、provider 启用与 key 是否配置（只显示变量名和数量，不显示明文）、冷却分类、缓存与额度账本只读摘要、Rust 状态；主目录/数据/配置路径替换为 `~`/`<data>`/`<config>`，敏感环境变量值与已配置 key 统一脱敏，不输出完整环境或原始配置，子观测失败只记录异常类型。`format` 仅接受 `json` 或 `text`，否则返回 `INVALID_ARGUMENT`。
+
 ---
 
 ### sitemap - Sitemap 解析
@@ -374,11 +392,11 @@ CLI 的 `search` 在 `success=false`（参数错误、无可用实例等）时�
 ### scholar - 学术检索与开放全文
 
 ```bash
-./scripts/fetch.sh scholar search "query" [--count N] [--year-from YYYY] [--year-to YYYY] [--open-access-only] [--sort relevance|cited|newest] [--no-abstract] [--source auto|openalex|crossref]
-./scripts/fetch.sh scholar work|citations|references|fulltext "DOI或OpenAlexWorkID" [--max-chars N] [--content-query 词] [--max-tokens N] [--fetch-mode smart|get|fetch|stealthy]
+./scripts/fetch.sh scholar search "query" [--count N] [--year-from YYYY] [--year-to YYYY] [--open-access-only] [--sort relevance|cited|newest] [--no-abstract] [--source auto|openalex|crossref|arxiv|europepmc]
+./scripts/fetch.sh scholar work|citations|references|fulltext "DOI/OpenAlexWorkID/arXivID/PMID/PMCID" [--source auto|openalex|crossref|arxiv|europepmc] [--max-chars N] [--content-query 词] [--max-tokens N] [--fetch-mode smart|get|fetch|stealthy]
 ```
 
-CLI 与 MCP 工具 `smart3w_scholar` 参数一致，stdout 只输出 JSON。学术检索走独立的 OpenAlex / Crossref 元数据通道，不会替换或自动降级到通用网页搜索；开放全文阶段复用普通抓取的 SSRF/robots/限速/缓存策略，`auto` 只选择开放获取候选，显式 `source=crossref` 时才会尝试出版社 PDF/落地页（不保证开放或可读）。`auto` 仅在搜索和 DOI 作品上依次尝试 OpenAlex、Crossref（OpenAlex 可返回摘要与开放获取位置）；指定 `source=crossref` 时只有 DOI 作品、检索和显式全文，不能做引用/参考文献或开放获取筛选。`--open-access-only` 只做可靠的 OpenAlex 筛选。允许年份 `1000-9999`（`0` 表示不限），每页 1-25 条，页码 1-50。
+CLI 与 MCP 工具 `smart3w_scholar` 参数一致，stdout 只输出 JSON。学术检索走独立的 OpenAlex / Crossref / arXiv / Europe PMC 元数据通道，不会替换或自动降级到通用网页搜索；开放全文阶段复用普通抓取的 SSRF/robots/限速/缓存策略，`auto` 只选择开放获取候选，显式 `source=crossref` 时才会尝试出版社 PDF/落地页（不保证开放或可读）。`source=auto` 的搜索按主题选择多源并用加权 RRF 合并去重，`coverage` 报告 queried/failed/skipped/cached，源失败冷却期内跳过该源；`work` / `fulltext` 的 `auto` 按标识符路由（DOI、OpenAlex Work ID、arXiv ID、PMID、PMCID）。指定 `source=crossref` 时只支持检索、DOI 作品和显式全文，不能做引用/参考文献或开放获取筛选；arXiv 支持检索与 arXiv ID；Europe PMC 支持检索与 DOI/PMID/PMCID。`--open-access-only` 使用 OpenAlex（生物医学主题同时用 Europe PMC）的开放获取筛选。允许年份 `1000-9999`（`0` 表示不限），每页 1-25 条，页码 1-50。
 
 ---
 
@@ -560,11 +578,13 @@ $env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
 | `SMART3W_ANYSEARCH_API_KEYS` | 空 | AnySearch 多个 key（逗号/分号/换行分隔，优先于单 key；也接受 `ANYSEARCH_API_KEYS` / `ANY_SEARCH_API_KEYS` / `ANYSEARCH_SEARCH_API_KEYS`） |
 | `SMART3W_PROVIDER_HEALTH_FILE` | 空（仅内存）；Docker 镜像 `/data/jobs/provider_health.json` | 外部 provider 冷却与 key 健康状态的持久化 JSON 文件；只保存 key 指纹与时间，不保存明文 key。镜像已指向已挂载的可写目录，显式覆盖仍生效 |
 | `SMART3W_PROVIDER_COOLDOWN_MAX` | `86400` | 单次故障冷却秒数上限（包括上游 `Retry-After`），最大 7 天；无效或非正值回退默认 |
+| `SMART3W_PROVIDER_TIMEOUT_<PROVIDER>` | `20` | 单个 provider 每次尝试的超时秒数（如 `SMART3W_PROVIDER_TIMEOUT_DEEPSEEK=8`、`SMART3W_PROVIDER_TIMEOUT_SEARXNG=12`）；上限 120 秒，非法或非正值回退 20 秒；生效截止取与外层共享总预算的较早者，限制请求和流式读取；单次超时返回 `PROVIDER_TIMEOUT` 且不写长冷却，外层预算耗尽仍为 `SEARCH_BUDGET_EXCEEDED` 且不重试 |
 | `SMART3W_PROVIDER_CONFIG_FILE` | Docker 镜像：`/data/jobs/provider_config.json`；其他运行方式见说明 | WebUI 持久化 JSON 路径。Docker 镜像已内置默认值，只要挂载 `/data/jobs` 即可持久化，Compose 无需重复设置；其他运行方式未显式设置时，在 `SMART3W_JOB_STATE` 同目录，否则在 `SMART3W_HOME`（默认 `~/.smart3w`）下保存为 `provider_config.json`。显式环境变量始终优先。文件含 WebUI 保存的明文 API key（POSIX 权限 `0600`），只用于当前单进程/单 worker，请保护并勿提交 Git |
 | `SMART3W_UI_SESSION_TTL` | `43200` | WebUI 登录会话绝对有效期（秒），范围 60-604800；会话仅存于内存，重启失效 |
 | `SMART3W_UI_MAX_SESSIONS` | `128` | WebUI 内存会话上限，范围 1-4096；满额时淘汰最早到期的会话 |
 | `SMART3W_UI_LOGIN_RATE_LIMIT` | `10` | 每个客户端 IP 每分钟登录尝试上限，范围 1-1000；与 MCP 业务限流分开计算 |
 | `SMART3W_OPENALEX_API_KEY` | 空 | 可选 OpenAlex API key（也接受 `OPENALEX_API_KEY`），仅用于学术元数据请求；不作用于通用网页搜索 |
+| `SMART3W_SEARCH_LOW_QUALITY_THRESHOLD` | `0.5` | 单源搜索结果低质阈值，范围 `(0, 1]`，非法值回退默认；结果平均质量分低于阈值或严重质量标志占比≥0.5 时继续回退下一来源，全部低质时保留平均分最高/结果更多的候选 |
 | `SMART3W_SSL_VERIFY` | `1` | 是否校验 TLS 证书；自签证书实例可设为 `0`（不推荐） |
 | `SMART3W_MAX_DOWNLOAD_BYTES` | `52428800` | 单次下载上限（字节，默认 50MB）；Python HTTP 与 curl 生效，scrapling/stealthy 无法强制中断 |
 | `SMART3W_MAX_REDIRECTS` | `10` | curl 回退时手动跟随的最大重定向次数；每一跳都会重新做策略校验 |
@@ -593,6 +613,7 @@ $env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
 | `SMART3W_INTERACT_MAX_SECONDS` | `300` | `smart3w_interact` 单次交互总时长上限（秒）；同时受单次 MCP 请求总预算约束，生效上限取二者剩余时间的较小值 |
 | `SMART3W_MAX_CONCURRENT_INTERACTS` | `2` | 浏览器交互并发上限（每个会话是完整 Chrome）；达到上限时请求在剩余预算内等待许可，仍未取得则返回 `INTERACT_BUSY` |
 | `SMART3W_DNS_TIMEOUT` | `5` | SSRF 校验时 DNS 解析超时（秒）；超时按解析失败处理 |
+| `SMART3W_DNS_CACHE_TTL` | `30` | DNS 原始解析结果缓存秒数（非负有限数，非法/负数回退 30，`0` 禁用缓存但仍合并并发在途查询）；线程安全 TTL+LRU（最多 1024 项），仅缓存原始地址、不缓存策略，每次策略校验仍基于当前 `SMART3W_ALLOW_PRIVATE_IPS`/allowlist 逐地址重算；解析失败不缓存，超时移除在途查询且迟到结果不回填 |
 | `SMART3W_DNS_PIN` | `1` | 对直连的 httpx 请求固定已校验的 DNS 解析结果并连接该 IP（保留 Host/SNI 证书校验），防止校验后域名重绑定；解析/固定失败按 fail-closed 返回 `OutboundPinningError` 类错误，不自动改为未固定连接。显式配置代理时不固定（解析与出口交给代理，见 `SMART3W_TRUST_PROXY_DNS`）。设为 `0` 可关闭固定，仅建议在明确依赖的代理/测试环境使用 |
 | `SMART3W_ALLOW_UNRESOLVED` | `0` | 设为 `1` 时允许本地无法解析的域名放行（默认拒绝，fail-closed）；仅在 DNS 受限但网络可达时使用 |
 | `SMART3W_ALLOW_SERVICE_WORKERS` | `0` | 是否允许 Service Worker；默认 `0` 阻断，避免绕过请求级 SSRF/allowlist 校验 |
@@ -603,6 +624,11 @@ $env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
 | `SMART3W_SEARCH_RECENT_CACHE_TTL` | `60` | `time_range=day/week` 时效查询的搜索缓存 TTL（秒），避免旧结果被长时间复用 |
 | `SMART3W_READ_TOP_TIMEOUT` | `8` | `smart3w_search(read_top>0)` 每条正文抓取的单页墙钟预算（秒，1-60）；超时记为 `read_failed`，不会拖住整次搜索 |
 | `SMART3W_CACHE_SIZE` | `64` | 抓取结果缓存最大条目数（LRU 淘汰） |
+| `SMART3W_ACTIVITY_MAX_ENTRIES` | `256` | 搜索活动轨迹内存环形缓冲最大条数（正整数，上限 100000，非法或非正值回退默认）；搜索调用与引擎尝试共用容量，满额淘汰最旧记录 |
+| `SMART3W_ACTIVITY_MAX_BYTES` | `131072` | 活动轨迹内存缓冲估算字节上限（正整数，上限 64 MiB，非法或非正值回退默认）；超出时淘汰最旧记录 |
+| `SMART3W_ACTIVITY_LOG` | 空（仅内存） | 可选活动轨迹 JSONL 追加日志路径（新建文件权限 `0600`）；只写脱敏摘要，不写正文、完整查询或密钥；写入/轮转失败静默，不影响搜索 |
+| `SMART3W_ACTIVITY_LOG_MAX_BYTES` | `262144` | 活动日志单文件轮转阈值（正整数，上限 64 MiB，非法或非正值回退默认）；超过后轮转为 `.N.gz` 归档 |
+| `SMART3W_ACTIVITY_LOG_MAX_ARCHIVES` | `3` | 活动日志保留的 gzip 归档数量上限（正整数，上限 64，非法或非正值回退默认）；更旧归档自动清理 |
 | `SMART3W_RESPECT_ROBOTS` | `0` | 单个 `smart3w_fetch` 是否默认遵守 robots.txt（`1` 开启；`smart3w_crawl` 默认开启） |
 | `SMART3W_ROBOTS_TTL` | `3600` | robots.txt 按 origin 缓存时间（秒） |
 | `SMART3W_ROBOTS_UA` | Smart3W UA | 检查 robots.txt 时使用的 User-Agent |
@@ -848,16 +874,23 @@ smart3w/
 ├── smart3w_mcp_boundary.py  # MCP 工具返回值的不可信内容边界适配
 ├── smart3w_provider_health.py   # provider 故障分类、冷却、多 key 指纹与可选持久化
 ├── smart3w_provider_config.py   # WebUI/运行时共享配置：调用顺序、启停、免费清单、策略、运行设置与密钥持久化
+├── smart3w_provider_meta.py # provider 元数据单一来源：展示字段、访问档、时间能力与密钥变量声明
 ├── smart3w_runtime_settings.py  # 运行期设置：14 项校验/持久化/动态读取与缓存重置钩子
 ├── smart3w_provider_usage.py    # 官方用量只读查询：Tavily/Firecrawl/DeepSeek，其余来源说明
 ├── smart3w_quota_ledger.py      # 本地免费额度计量：元宝/豆包/AnySearch 三桶规则、成功调用计数、原子写入与估算状态
 ├── smart3w_webui.py         # /ui 控制台 API：会话 Cookie、CSRF/限流、密钥掩码、真实连通性、运行设置与额度查询
 ├── smart3w_webui_page.py    # 控制台自包含页面（HTML/CSS/JS，CSP nonce；排序、运行设置与额度面板）
-├── smart3w_scholar.py       # 学术元数据检索（OpenAlex/Crossref）与开放全文候选抓取
+├── smart3w_scholar.py       # 学术元数据检索（OpenAlex/Crossref/arXiv/Europe PMC，RRF 合并、缓存与源级冷却）与开放全文候选抓取
+├── smart3w_redact.py        # 集中脱敏：环境密钥、URL userinfo、Authorization/Bearer/Cookie、敏感 query 与 API key 形态
+├── smart3w_result_meta.py   # 统一搜索 resultMeta：质量/不确定性/降级/耗时/回退链派生（纯函数）
+├── smart3w_diagnostics.py   # 脱敏文本诊断：路径/密钥替换、doctor 快照与 provider 状态摘要
+├── smart3w_evidence_audit.py # 离线确定性证据审计：URL/证据 ID/引号与数字断言核对（零 LLM、零网络）
 ├── smart3w_eval.py         # 搜索评估集加载、分级 nDCG/MRR/Hit 评分与多运行汇总
 ├── smart3w_benchmark.py    # 离线基准（严格不联网）：排序、正文抽取保真、页面质量门控 + 显式 --live 入口
 ├── smart3w_live_benchmark.py # 真实匿名测评：公开查询/页面、脱敏观测、延迟/成功率/质量与成本估算
 ├── smart3w_cache_metrics.py # 进程内缓存/回源事件计数、派生比率与持久指标汇总
+├── smart3w_activity.py     # 轻量搜索活动轨迹：脱敏内存环形缓冲、只读快照与可选 JSONL 轮转归档
+├── smart3w_fulltext.py     # 持久抓取缓存正文的只读 BM25 全文检索（中英文分词、AND 优先/ANY 回退、命中片段）
 ├── smart3w_discovery.py    # 站点链接发现 / 路径过滤 / CSS-XPath 结构化抽取
 ├── smart3w_content.py      # 正文相关性筛选：按查询词选段、控制上下文预算
 ├── smart3w_document.py     # PDF / DOCX / XLSX / PPTX → Markdown；DOCX 保真与可选 PDF OCR
@@ -880,9 +913,10 @@ smart3w/
 ├── eval/live_benchmark_report.json   # 2026-12-24 真实评测脱敏原始报告（v2.24.0 最终复测）
 ├── eval/live_benchmark_report.md     # 同一真实报告的可读版
 ├── eval/live_vs_offline.md           # 离线夹具与真实匿名结果对比及限制说明
-├── tests/                  # 单元测试（pytest，1453 例通过 + 4 例环境跳过）
+├── tests/                  # 单元测试（pytest，1718 例通过 + 4 例环境跳过）
 └── scripts/
     ├── fetch.sh            # CLI 统一入口（搜索 / 抓取 / Sitemap / doctor/兼容路径）；MCP 抓取默认走进程内管线
+    ├── evidence_audit.py   # 离线证据审计 CLI（--report/--sources/--evidence-id/--fail-on-flagged）
     ├── document_extract.py # 文档解析 CLI（PDF / Office → Markdown，含 OCR 参数）
     ├── page_meta.py       # 页面元数据 CLI（发布时间 → JSON 侧车）
     ├── page_quality.py    # 页面质量检测 CLI（供 fetch.sh 质量门控调用）
@@ -930,19 +964,43 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 
 版本号唯一来源为 `smart3w_version.py`；`pyproject.toml` 使用 setuptools 动态版本读取该模块，README badge、SKILL.md 与 User-Agent 由 `tests/test_version.py` 校验一致性。
 
-架构上，MCP 工具层集中在 `smart3w_mcp_tools/` 包（search/fetch/map/crawl/extract/jobs/interact/sitemap/doctor/scholar），共 10 个 MCP 工具；
+架构上，MCP 工具层集中在 `smart3w_mcp_tools/` 包（search/fetch/map/crawl/extract/jobs/interact/sitemap/doctor/scholar/cache_search），共 11 个 MCP 工具；
 `mcp_server.py` 保留运行时常量、抓取管线、任务管理与启动入口，并重新导出工具供注册与测试；
 `smart3w_search` 经 `smart3w_core.search_web` 调用 provider 链（`smart3w_search_providers.py`），外部 provider 的故障分类、按 key/服务冷却、多 key 轮换与可选持久化由 `smart3w_provider_health.py` 负责（快照 + 追加日志与组提交压缩，单进程使用）；由
 `smart3w_query.py` 解析查询操作符、`smart3w_search_quality.py` 做确定性查询相关性、内容质量与来源共识分析、`smart3w_rank.py` 完成重排/去重/多样性并透出质量因子与分解字段（纯本地规则，不调用在线模型）；`smart3w_sitemap` 也调用
 `smart3w_core.py`，`smart3w_map` / `smart3w_crawl`（链接发现）与 `smart3w_extract`（字段抽取）复用
 `smart3w_discovery.py`；页面抓取的逐跳 SSRF/robots/重定向/代理与 HTTP 实现由 `scripts/smart3w_http.py` 负责，MCP 抓取由 `smart3w_fetch_pipeline.py` 在进程内编排 HTTP、质量门控、文档与压缩，浏览器阶段派生 `scrapling_extract.py` 并支持取消/超时终止进程树与最终 URL 复检（`fetch.sh` 保留为 CLI、doctor 与兼容路径）；`smart3w_executors.py` 将注册的 MCP 工具异步隔离到 control（`smart3w_job`/`smart3w_doctor`，4 线程）与 data（其余工具，16 线程）线程池并透传 contextvars。`smart3w_interact` 使用 Playwright
 驱动系统 Chrome 执行声明式动作，`smart3w_doctor` 仍需要 shell 环境检查。
-`smart3w_runtime_settings.py` 负责运行期参数校验与持久化，`mcp_server.py` 与工具模块通过动态 getter 读取并在保存后清空搜索/抓取缓存；`smart3w_provider_usage.py` 只对固定官方 HTTPS 只读端点发 GET，不访问用户输入 URL、不回显 key；`smart3w_quota_ledger.py` 在本地账本记录元宝、豆包、AnySearch 固定免费桶的成功调用，并按自然月/UTC 日汇总估算，结果不是官方余额。`smart3w_time_capabilities.py` 负责时间范围解析、能力矩阵、候选排序与 `time_filter` 元数据；`smart3w_fusion.py` 负责多源并发融合、URL 合并与置信度；`smart3w_page_quality.py` 用标准库启发式识别挑战页/JS 外壳，供进程内抓取管线与 `fetch.sh` 在压缩后的 `smart` 抓取中决定是否升级浏览器；搜索外部 provider 的 HTTP 客户端通过 ContextVar 截止时间共享融合/搜索总预算，并使用有界 LRU 连接池复用绝对 URL 客户端（按 proxy/目标/头部摘要隔离，退役客户端等待在途请求结束后关闭）；`smart3w_mcp_tools/search.py` 对同进程同键冷搜索做 singleflight 合并；`smart3w_fetch_cache.py` 提供可选跨进程共享的持久抓取缓存（文件锁、锁内合并原子写、字节/容量/7 天清理与追加日志持久指标，默认关闭），`smart3w_cache_metrics.py` 汇总进程内回源计数及持久指标，`mcp_server.py` 将两层缓存、ETag/Last-Modified 条件刷新、进程内同 URL 单飞与计数接入 `smart3w_fetch`，WebUI 与 doctor 只读展示；`smart3w_document.py` 负责 DOCX 保真（修订/嵌套表格/关系定位批注）与可选 PDF OCR/TSV 版面重建，Docker 运行镜像安装 tesseract 基础中英文包，包外/裸机缺失或单页失败安全降级；`smart3w_benchmark.py` 与 `smart3w_eval.py` 提供严格离线的搜索分级排序、抽取保真、页面门控基准及 JSON/Markdown 报告，`smart3w_live_benchmark.py` 仅在显式 `--live` 时对公开查询/页面做匿名真实评测并输出脱敏报告与成本估算。`smart3w_untrusted.py` 与 `smart3w_mcp_boundary.py` 负责不可信网页文本的边界包裹与工具输出适配；`smart3w_url_utils.url_policy_result` 与 `scripts/smart3w_http.py` 的 pinned transport 负责直连 DNS 固定。`smart3w_scholar` 独立于通用搜索 provider 链：OpenAlex/Crossref 元数据与故障脱敏在 `smart3w_scholar.py`，
-开放全文候选按开放获取位置筛选后交给 `smart3w_fetch` 抓取（逐候选复用 SSRF/robots/限速/缓存策略）。
+`smart3w_runtime_settings.py` 负责运行期参数校验与持久化，`mcp_server.py` 与工具模块通过动态 getter 读取并在保存后清空搜索/抓取缓存；`smart3w_provider_usage.py` 只对固定官方 HTTPS 只读端点发 GET，不访问用户输入 URL、不回显 key；`smart3w_quota_ledger.py` 在本地账本记录元宝、豆包、AnySearch 固定免费桶的成功调用，并按自然月/UTC 日汇总估算，结果不是官方余额。`smart3w_time_capabilities.py` 负责时间范围解析、能力矩阵、候选排序与 `time_filter` 元数据；`smart3w_fusion.py` 负责多源并发融合、URL 合并与置信度；`smart3w_page_quality.py` 用标准库启发式识别挑战页/JS 外壳，供进程内抓取管线与 `fetch.sh` 在压缩后的 `smart` 抓取中决定是否升级浏览器；搜索外部 provider 的 HTTP 客户端通过 ContextVar 截止时间共享融合/搜索总预算，并使用有界 LRU 连接池复用绝对 URL 客户端（按 proxy/目标/头部摘要隔离，退役客户端等待在途请求结束后关闭）；`smart3w_mcp_tools/search.py` 对同进程同键冷搜索做 singleflight 合并；`smart3w_fetch_cache.py` 提供可选跨进程共享的持久抓取缓存（文件锁、锁内合并原子写、字节/容量/7 天清理与追加日志持久指标，默认关闭），`smart3w_cache_metrics.py` 汇总进程内回源计数及持久指标，`mcp_server.py` 将两层缓存、ETag/Last-Modified 条件刷新、进程内同 URL 单飞与计数接入 `smart3w_fetch`，WebUI 与 doctor 只读展示；`smart3w_document.py` 负责 DOCX 保真（修订/嵌套表格/关系定位批注）与可选 PDF OCR/TSV 版面重建，Docker 运行镜像安装 tesseract 基础中英文包，包外/裸机缺失或单页失败安全降级；`smart3w_benchmark.py` 与 `smart3w_eval.py` 提供严格离线的搜索分级排序、抽取保真、页面门控基准及 JSON/Markdown 报告，`smart3w_live_benchmark.py` 仅在显式 `--live` 时对公开查询/页面做匿名真实评测并输出脱敏报告与成本估算。`smart3w_untrusted.py` 与 `smart3w_mcp_boundary.py` 负责不可信网页文本的边界包裹与工具输出适配；`smart3w_url_utils.url_policy_result` 与 `scripts/smart3w_http.py` 的 pinned transport 负责直连 DNS 固定。`smart3w_scholar` 独立于通用搜索 provider 链：OpenAlex/Crossref/arXiv/Europe PMC 元数据、主题路由、加权 RRF 合并、进程内缓存与源级冷却在 `smart3w_scholar.py`，开放全文候选（含 Europe PMC JATS XML 清洗）按开放获取位置筛选后交给 `smart3w_fetch` 抓取（逐候选复用 SSRF/robots/限速/缓存策略）。`smart3w_redact.py` 提供集中密钥/URL 凭据/错误文本脱敏，供抓取管线、MCP 工具与真实评测共用；浏览器/子进程环境由 `smart3w_fetch_pipeline.py` 的白名单构造，不继承 API Key、Token、Provider 配置文件等敏感变量。搜索响应通过 `smart3w_result_meta.py` 统一派生 `resultMeta`；`smart3w_search_providers.py` 按 provider 设置尝试级截止并限制单次尝试；`smart3w_url_utils.resolve_target_ips` 为原始 DNS 结果提供 30 秒 TTL 与并发 singleflight 缓存，`smart3w_rank.select_diverse` 按 eTLD+1 计数；`smart3w_diagnostics.py` 生成脱敏文本诊断，`smart3w_evidence_audit.py` 与 `scripts/evidence_audit.py` 提供离线确定性证据审计；`smart3w_activity.py` 记录轻量脱敏搜索活动并由 WebUI/doctor 只读展示；`smart3w_provider_meta.py` 统一 provider 展示/能力/密钥变量元数据；`smart3w_fulltext.py` 与 `smart3w_mcp_tools/cache_search.py` 提供持久缓存正文的只读 BM25 全文检索。
 
 ---
 
 ## 📝 更新日志
+
+### 2.27.0
+
+#### 第三批借鉴增强
+
+- **轻量搜索活动轨迹与只读面板**：新增 `smart3w_activity.py`，在进程内有界缓冲（默认 256 条 / 128 KiB，环境变量可调）记录搜索调用与引擎尝试，包含状态、耗时、结果数、阶段、错误码/分类与缓存标记；查询只保留脱敏后的 ≤80 字符摘要，不保存完整查询、正文、片段、异常原文或密钥。缓存命中是独立叠加维度（`totals.byStatus.cached` 与 `ok`/`empty` 同时计数，不互斥）。WebUI 新增“搜索活动轨迹”只读面板（最近 20 条与统计）；`smart3w_doctor` JSON 增加 `activity` 摘要（最近 5 条）。可选 `SMART3W_ACTIVITY_LOG` 追加 JSONL 并轮转为 `.N.gz`，日志故障静默不影响搜索。
+- **provider 元数据单一来源**：新增 `smart3w_provider_meta.py`（冻结 `ProviderMeta` 与 `PROVIDER_METAS`），统一 9 个来源的展示字段、匿名免 Key、访问档、时间能力、单/多 key 环境变量与显式启用标记；provider 配置、搜索 provider、健康分类、时间能力、官方用量查询与 WebUI 均从该处派生，保留原有导出与行为兼容。
+- **已抓正文全文检索（第 11 个 MCP 工具）**：新增 `smart3w_fulltext.py` 与 `smart3w_cache_search(query, limit=5, max_snippet_chars=300)`，对已启用持久抓取缓存中的成功、未过期、非原始 HTML 正文做只读 BM25（k1=1.5、b=0.75）检索，NFKC+casefold、CJK unigram+bigram，AND 优先并在无命中时回退 ANY。结果仅返回 URL、标题、命中片段、分数、匹配词、年龄、正文长度与存储时间，不返回完整正文；不联网、不写缓存，未启用/不可读返回 `CACHE_UNAVAILABLE`，锁忙返回 `CACHE_BUSY`；不检索仅存在进程内的抓取缓存。
+- **验证**：`ruff check .` 通过；`mypy` 54 个源文件通过；全量 Python 测试 1718 passed, 4 skipped；新增测试覆盖活动轨迹、只读活动面板与脱敏、provider 元数据一致性、持久缓存全文检索与边界、WebUI 页面钩子。
+
+#### 第二批借鉴增强
+
+- **确定性证据审计（非 MCP 工具）**：新增 `smart3w_evidence_audit.py` 与 `scripts/evidence_audit.py`，零 LLM、零网络、纯标准库。`audit_report(report_markdown, sources, evidence_ids=None)` 输出 `success` / `passRate` / `urlsChecked` / `sourceCount` / `verifiedClaims` / `flaggedClaims` / `unknownUrls` / `unfetchedUrls` / `unknownEvidenceIds` 及逐条 `claims`。核对 Markdown 链接、裸 URL 与 `[E1]`/`[E1, E2]` 证据引用，检查来源集合与正文是否已抓取；引号断言按空白折叠+大小写不敏感字面子串匹配，数字按完整 token 精确比较（`1,000` 与 `1000` 不同、`50` 不命中 `50%`），不做语义蕴含；代码块、行内代码与纯数字脚注不参与断言；无断言时 fail-closed 为 `0.0`。CLI 用法 `python scripts/evidence_audit.py --report answer.md --sources sources.json [--evidence-id E1 ...] [--fail-on-flagged]`，未通过退出码 1，输入错误退出码 2。
+- **搜索 provider 尝试级超时**：`smart3w_search_providers.py` 支持按 provider 配置 `SMART3W_PROVIDER_TIMEOUT_<PROVIDER>`（默认 20 秒，上限 120 秒，非法值回退默认），单次尝试截止取 `min(本次预算, 外层总预算)`；超时返回 `PROVIDER_TIMEOUT`（可重试但不写入长冷却），外层总预算耗尽返回 `SEARCH_BUDGET_EXCEEDED`。单源搜索、串行回退与多源融合均受该尝试预算约束。
+- **统一结果质量/降级元数据与脱敏诊断**：`smart3w_result_meta.py` 的 `attach_result_meta` 为 `smart3w_search`（core 与 MCP 两层）派生 `resultMeta`：`engineUsed`、`latencyMs`、`degraded`、`fallbackChain`、`failureReason`、`resultCount`、`quality{level,reasons}`、`uncertainty{level,reasons}`；浅拷贝不改原结果。`smart3w_doctor` 新增 `format="text"` 与 `check_search`，经 `smart3w_diagnostics.py` 输出脱敏文本诊断：用户目录替换为 `~`/`<data>`/`<config>`，API Key 仅显示是否配置与环境变量名，不输出明文密钥或完整环境。默认 `format="json"` 保持原结构。
+- **DNS 缓存与 eTLD+1 域名多样性**：`smart3w_url_utils.resolve_target_ips` 新增 30 秒 TTL（`SMART3W_DNS_CACHE_TTL`，0 禁用）与并发 singleflight，只缓存原始地址、不缓存策略结论，每次策略逐地址重算；`smart3w_rank.py` 的 `registrable_domain` 聚合多级子域到注册域，`select_diverse` 的每域上限改按 eTLD+1 计数，不改变权威分层与排序规则。
+- **验证**：`ruff check .` 通过；`mypy` 50 个源文件通过；全量 Python 测试 `1634 passed, 4 skipped`（1 条 Starlette/anyio、2 条 lxml 第三方弃用警告）；新增/更新测试覆盖证据审计、provider 尝试超时与冷却、resultMeta 与 doctor 脱敏诊断、DNS 缓存 singleflight 与 eTLD+1 多样性。
+
+#### 第一批借鉴增强
+
+- **集中脱敏与子进程最小环境**：新增 `smart3w_redact.py`，统一脱敏环境密钥（`*_API_KEY` / `*TOKEN` / `*SECRET` / `*BEARER`）、URL userinfo、`Authorization`/`Bearer`/`Cookie`、敏感 query 参数与常见 API key 形态；抓取管线子进程与浏览器环境改为白名单构造，过滤 API Key、Token、Secret、Password 与 `SMART3W_PROVIDER_CONFIG_FILE` 等，仅保留运行所需的 PATH、locale、Python、代理/SSL、允许列表等变量；MCP 抓取日志、后台任务错误、缓存读写失败与真实评测报告统一使用共享脱敏。
+- **学术检索多源化**：`smart3w_scholar` 在 OpenAlex / Crossref 之外新增 arXiv 与 Europe PMC；`search` 的 `source=auto` 按主题路由多源，按 arXiv ID、DOI、标题±1 年与相似标题（≥0.92）合并，使用加权 RRF（k=60；OpenAlex 1.0 / Europe PMC 0.9 / arXiv 0.85 / Crossref 0.8）排序，输出 `sources` / `source_ranks` / `rrf_score` 与 `coverage{queried,failed,skipped,cached}`；进程内缓存 TTL 300 秒、最多 256 条，多源路由跳过失败冷却中的来源（显式单源不受影响）。`work` / `fulltext` 支持 DOI、OpenAlex Work ID、arXiv ID、PMID、PMCID 的标识符路由；全文候选新增 Europe PMC JATS XML（清洗 `ref-list`/`back` 等节点为纯文本）与 arXiv landing/PDF，最多 3 个候选，逐候选复用安全抓取并在失败后继续下一个。
+- **融合选源感知冷却与预算内补跑**：融合选源跳过健康冷却中的来源并记录 `fusion.cooling_skipped`；低置信度时在共享预算内串行补跑未尝试的健康来源，每次补跑后重新合并并评估共识；初始批次已有超时来源时直接标记 `budget_exhausted` 不再补跑，避免超出共享墙钟预算。
+- **单源低质量回退**：单源结果平均质量分低于 `SMART3W_SEARCH_LOW_QUALITY_THRESHOLD`（默认 0.5，有效范围 `(0, 1]`）或严重质量标志（空结果、模板、推广、关键词堆砌）占比≥0.5 时继续回退下一来源；全部来源低质时保留平均分最高（同分结果更多）的候选并标记 `fallback_selected`，最终输出 `search_quality{threshold,average_score,low_quality,low_confidence,flags,provider_attempts}` 与顶层 `low_confidence`。
+- **验证**：`ruff check .` 通过；`mypy` 47 个源文件通过；全量 Python 测试 `1519 passed, 4 skipped`；新增/更新测试覆盖脱敏、子进程环境白名单、多源 scholar、融合冷却与补跑预算、单源低质量回退。真实公开网络冒烟：显式 `source=arxiv` 与 `source=europepmc` 检索各返回 3 条；`source=auto` 生物医学 `open_access_only` 查询由 Europe PMC + OpenAlex 合并返回；某次 OpenAlex 429 时自动回退 Crossref 并在 `source_failures` 保留诊断；进程内缓存二次命中 `cached=true`。
 
 ### 2.26.2
 

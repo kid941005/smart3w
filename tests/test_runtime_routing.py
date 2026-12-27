@@ -162,9 +162,11 @@ def test_webui_default_multi_and_deep_use_fusion_while_single_mode_and_explicit_
     balanced = core.search_web("webui mode probe", provider="")
     assert balanced["success"] is True and balanced["provider"] == "fusion"
     assert balanced["fusion"]["mode"] == "balanced"
-    assert balanced["providers_tried"] == chain[:3]
-    assert sorted(calls) == sorted(chain[:3])
-    assert balanced["result_count"] == 3
+    # 三个来源各返回独立 URL、没有交叉印证：低置信时在预算内补跑剩余来源。
+    assert balanced["providers_tried"] == chain
+    assert balanced["fusion"]["top_up"]["attempted"] == chain[3:]
+    assert sorted(calls) == sorted(chain)
+    assert balanced["result_count"] == 5
 
     calls.clear()
     cfg.set_default_provider("deep")
