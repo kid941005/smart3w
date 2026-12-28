@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.27.1-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.27.2-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -147,7 +147,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.27.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.27.2 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -271,7 +271,7 @@ Tavily、Exa、Firecrawl 与 AnySearch 支持匿名免 Key 档（`KEYLESS_PROVID
 
 ### 搜索 API 控制台（WebUI）
 
-HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<host>:<port>/ui`（或 `/ui/`；两者都直接返回同一登录/控制台页面，不做斜杠重定向；stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；管理搜索 provider、SearXNG 主实例地址与运行期设置，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到同一个“搜索剩余额度”面板并逐卡标注数据来源（本地账本只是测算，不是官方实时余额），不会修改环境变量里已有的密钥。
+HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<host>:<port>/ui`（或 `/ui/`；访问根地址 `http://<host>:<port>/` 会以 307 跳转到 `/ui`；`/ui` 与 `/ui/` 都直接返回同一登录/控制台页面，不做斜杠重定向；stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；管理搜索 provider、SearXNG 主实例地址与运行期设置，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到同一个“搜索剩余额度”面板并逐卡标注数据来源（本地账本只是测算，不是官方实时余额），不会修改环境变量里已有的密钥。
 
 - **登录与会话**：浏览器打开 `/ui` 或 `/ui/`，输入现有的 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 之一即可登录；控制台权限等同于持有该 token。登录成功后使用内存会话 Cookie（`Path=/ui`、`HttpOnly`、`SameSite=Strict`，HTTPS 请求带 `Secure`），密钥不会通过 Cookie 或 URL 传递。重启服务会清空登录会话，但磁盘上的 provider 配置保留。管理 API 也接受 `Authorization: Bearer <token>`；写请求需要页面的 `X-Smart3W-UI: 1` 请求头，这是页面自动发送的 CSRF 防护，正常浏览器操作无需手动设置。
 - **调整调用顺序**：拖动卡片或用上移/下移按钮重排全部 9 个来源（SearXNG、DeepSeek、Tavily、Brave、Exa、Firecrawl、元宝、豆包、AnySearch）；顺序保存在配置中，不只是页面本地状态。
@@ -770,7 +770,7 @@ HTTP 模式默认 fail-closed：未配置 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_T
 Authorization: Bearer <SMART3W_AUTH_TOKEN>
 ```
 
-`/healthz` 无需鉴权，返回 `{"status":"ok","version":"..."}`，可用于探活；`/mcp` 缺失/错误 token 返回 401（未配置 token 时同样返回 401，且服务不会在该配置下启动），超限返回 429 与 `Retry-After`。
+`/healthz` 无需鉴权，返回 `{"status":"ok","version":"..."}`，可用于探活；`GET/HEAD /` 也无需鉴权，返回 307 并跳转到 `/ui`（仅根路径的只读跳转，其他方法与路径不豁免鉴权）；`/mcp` 缺失/错误 token 返回 401（未配置 token 时同样返回 401，且服务不会在该配置下启动），超限返回 429 与 `Retry-After`。
 `/ui/` 的登录页与其静态资源公开以便输入 token；`/ui/api/login` 用任一有效 token 换取内存会话 Cookie，其余 `/ui/api/*` 需要有效会话（或 Bearer），由控制台校验 Cookie、CSRF 头与按 token/owner 的限流。控制台可修改搜索配置与使用密钥，权限等同管理员，请像保护 token 一样保护它；公网部署建议用 VPN、网络白名单、SSO 或 WAF 限制 `/ui` 访问，而 `/mcp` 仍保留 Bearer。
 多个 token 通过 `SMART3W_AUTH_TOKENS` 配置时，每个 token 对应独立 owner：
 后台任务列表/取消、`smart3w_interact` 的 profile 以及 WebUI 的同一 token 会话都按 owner 隔离，互不可见。
@@ -976,6 +976,10 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.27.2
+
+- **根地址跳转管理台**：`GET/HEAD /` 现在返回 `307` 并跳转到 `/ui`，浏览器只访问根地址即可打开登录/控制台页面；仅公开根路径的只读跳转，`/mcp`、`/ui/api/*`、其他路径与 POST 等非 GET/HEAD 请求仍按原规则鉴权。跳转使用相对 `Location: /ui`，在 TLS 终止反向代理后不会降级为 HTTP。
 
 ### 2.27.1
 

@@ -113,6 +113,33 @@ def test_middleware_allow_insecure_empty_registry_still_rate_limited():
     assert seen["calls"] == 1
 
 
+def test_middleware_public_redirects_are_opt_in_exact_and_get_head_only():
+    seen = {"calls": 0}
+
+    async def app(scope, receive, send):
+        seen["calls"] += 1
+        await _ok_app(scope, receive, send)
+
+    wrapped = auth.BearerAuthMiddleware(
+        app, auth.TokenRegistry([]), auth.AuthRateLimiter(limit_per_minute=100),
+        version="1.2.3", public_redirects={"/": "/ui"},
+    )
+    client = _client(wrapped)
+    for method in ("GET", "HEAD"):
+        response = client.request(method, "/", follow_redirects=False)
+        assert response.status_code == 307
+        assert response.headers["location"] == "/ui"
+        assert response.headers["cache-control"] == "no-store"
+        assert response.content == b""
+    assert client.post("/").status_code == 401
+    assert client.get("/ui").status_code == 401
+    assert client.get("/ui-other").status_code == 401
+    assert client.get("/healthz").status_code == 200
+    assert seen["calls"] == 0
+    with pytest.raises(ValueError):
+        auth.BearerAuthMiddleware(app, auth.TokenRegistry([]), public_redirects={"/": "//evil.example"})
+
+
 def _mcp_initialize_body(request_id: int = 1) -> dict:
     return {
         "jsonrpc": "2.0", "id": request_id, "method": "initialize",

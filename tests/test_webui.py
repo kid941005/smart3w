@@ -95,7 +95,8 @@ def make_ui(ui_env, monkeypatch):
             app, registry=registry, limiter=limiter, allow_insecure=allow_insecure, version=__version__
         )
         outer = BearerAuthMiddleware(
-            app, registry, limiter, version=__version__, allow_insecure=allow_insecure, delegate_prefixes=("/ui",)
+            app, registry, limiter, version=__version__, allow_insecure=allow_insecure,
+            delegate_prefixes=("/ui",), public_redirects={"/": "/ui"},
         )
         client = TestClient(outer, base_url="http://testserver.local")
         clients.append(client)
@@ -160,6 +161,21 @@ def test_ui_without_trailing_slash_serves_login_page_directly(make_ui):
     assert client.head("/ui").status_code == 200
     # 页面公开，但未登录时数据接口仍必须拒绝，由前端显示登录视图。
     assert client.get("/ui/api/state").status_code == 401
+
+
+def test_root_redirects_to_ui_without_weakening_api_auth(make_ui):
+    client = make_ui().client
+    for method in ("GET", "HEAD"):
+        response = client.request(method, "/", follow_redirects=False)
+        assert response.status_code == 307
+        assert response.headers["location"] == "/ui"
+        assert response.headers["cache-control"] == "no-store"
+        assert response.content == b""
+    assert client.get("/ui").status_code == 200
+    # 跳转只公开根路径的 GET/HEAD；其他方法与受保护接口仍走鉴权。
+    assert client.post("/", follow_redirects=False).status_code == 401
+    for path in ("/mcp", "/ui-other", "/ui/api/state"):
+        assert client.get(path).status_code == 401
 
 
 # ---------- 认证边界与 CSRF ----------

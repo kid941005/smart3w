@@ -21,7 +21,7 @@ import os
 import threading
 import time
 from collections import deque
-from typing import Iterable
+from typing import Iterable, Mapping
 
 OWNER_LOCAL = "local"
 MIN_TOKEN_LENGTH = 16
@@ -153,14 +153,16 @@ def _json_body(payload: dict[str, object]) -> tuple[bytes, list[tuple[bytes, byt
 class BearerAuthMiddleware:
     """校验 `Authorization: Bearer <token>`，并把 owner 写入 contextvar。
 
-    `/healthz` 不要求鉴权且只返回服务存活信息；其余路径一律 401/429。
+    `/healthz` 不要求鉴权且只返回服务存活信息；显式配置的 `public_redirects`
+    仅对 GET/HEAD 返回 307；其余路径一律 401/429。
     非 HTTP scope（lifespan）直接透传。
     """
 
     def __init__(self, app, registry: TokenRegistry, limiter: AuthRateLimiter | None = None,
                  health_path: str = HEALTH_PATH, version: str = "",
                  allow_insecure: bool = False,
-                 delegate_prefixes: Iterable[str] = ()):
+                 delegate_prefixes: Iterable[str] = (),
+                 public_redirects: Mapping[str, str] | None = None):
         self.app = app
         self.registry = registry
         self.limiter = limiter
@@ -171,6 +173,16 @@ class BearerAuthMiddleware:
         self.delegate_prefixes = tuple(
             str(prefix).strip() for prefix in delegate_prefixes if str(prefix).strip().startswith("/")
         )
+        # 显式公开的站内跳转（仅 GET/HEAD，精确匹配路径）；默认空，不改变鉴权边界。
+        self.public_redirects: dict[str, str] = {}
+        for source, target in (public_redirects or {}).items():
+            src = str(source).strip()
+            dst = str(target).strip()
+            if (not src.startswith("/") or src.startswith("//")
+                    or not dst.startswith("/") or dst.startswith("//")
+                    or any(ch in src + dst for ch in "\r\n")):
+                raise ValueError("public_redirects 必须是站内路径到站内路径的映射")
+            self.public_redirects[src] = dst
 
     def _is_delegated(self, path: str) -> bool:
         for prefix in self.delegate_prefixes:
@@ -188,6 +200,16 @@ class BearerAuthMiddleware:
             body, headers = _json_body({"status": "ok", "version": self.version})
             await send({"type": "http.response.start", "status": 200, "headers": headers})
             await send({"type": "http.response.body", "body": body})
+            return
+        redirect_target = self.public_redirects.get(path)
+        if redirect_target is not None and str(scope.get("method") or "").upper() in ("GET", "HEAD"):
+            headers = [
+                (b"location", redirect_target.encode("latin-1")),
+                (b"cache-control", b"no-store"),
+                (b"content-length", b"0"),
+            ]
+            await send({"type": "http.response.start", "status": 307, "headers": headers})
+            await send({"type": "http.response.body", "body": b""})
             return
         if self._is_delegated(path):
             await self.app(scope, receive, send)

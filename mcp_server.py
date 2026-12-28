@@ -1359,6 +1359,7 @@ def main(argv: list[str] | None = None) -> None:
             version=__version__,
             allow_insecure=allow_insecure,
             delegate_prefixes=("/ui",),
+            public_redirects={"/": "/ui"},
         )
         uvicorn.run(
             wrapped,
