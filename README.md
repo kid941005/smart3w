@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.27.0-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.27.1-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -20,7 +20,7 @@
 | 🎓 **学术检索** | OpenAlex / Crossref / arXiv / Europe PMC：多源论文搜索（RRF 合并）、作品、引用、参考文献与开放获取全文 |
 | 🩺 **Provider 健康管理** | 外部 provider 故障分类、按 key/服务冷却、多 key 轮换与可选持久化；追加日志与组提交降低写盘延迟 |
 | 📄 **网页抓取** | MCP 路径默认进程内管线（Python HTTP → curl → scrapling → stealthy）；压缩启用的 smart 质量门控自动升级浏览器；同 URL 并发单飞、ETag / Last-Modified 条件请求与 304 复用、抖动重试 |
-| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui/` 管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到统一的“搜索剩余额度”面板，逐卡标注实际值与测算值，以及只计数的抓取缓存/回源指标 |
+| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui`（或 `/ui/`）管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到统一的“搜索剩余额度”面板，逐卡标注实际值与测算值，以及只计数的抓取缓存/回源指标 |
 | 📚 **文档解析** | PDF / Word / Excel / PowerPoint / CSV 自动转 Markdown；PDF 低文字/扫描页可选 tesseract OCR（OCR 文本重建段落、多栏与表格）；DOCX 保留超链接、列表、代码块、页眉页脚、批注脚注、合并与嵌套表格，修订删除用删除线保留 |
 | ⚡ **Rust 加速** | 可选 sidecar 二进制加速 HTML→Markdown / PDF / XLSX / CSV，缺失或失败自动回退纯 Python |
 | 🧾 **搜索即读** | 可选直接读取前 N 条搜索结果的正文 |
@@ -147,7 +147,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.27.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.27.1 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -271,9 +271,9 @@ Tavily、Exa、Firecrawl 与 AnySearch 支持匿名免 Key 档（`KEYLESS_PROVID
 
 ### 搜索 API 控制台（WebUI）
 
-HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<host>:<port>/ui/`（stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；管理搜索 provider、SearXNG 主实例地址与运行期设置，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到同一个“搜索剩余额度”面板并逐卡标注数据来源（本地账本只是测算，不是官方实时余额），不会修改环境变量里已有的密钥。
+HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<host>:<port>/ui`（或 `/ui/`；两者都直接返回同一登录/控制台页面，不做斜杠重定向；stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；管理搜索 provider、SearXNG 主实例地址与运行期设置，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到同一个“搜索剩余额度”面板并逐卡标注数据来源（本地账本只是测算，不是官方实时余额），不会修改环境变量里已有的密钥。
 
-- **登录与会话**：浏览器打开 `/ui/`，输入现有的 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 之一即可登录；控制台权限等同于持有该 token。登录成功后使用内存会话 Cookie（`Path=/ui`、`HttpOnly`、`SameSite=Strict`，HTTPS 请求带 `Secure`），密钥不会通过 Cookie 或 URL 传递。重启服务会清空登录会话，但磁盘上的 provider 配置保留。管理 API 也接受 `Authorization: Bearer <token>`；写请求需要页面的 `X-Smart3W-UI: 1` 请求头，这是页面自动发送的 CSRF 防护，正常浏览器操作无需手动设置。
+- **登录与会话**：浏览器打开 `/ui` 或 `/ui/`，输入现有的 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 之一即可登录；控制台权限等同于持有该 token。登录成功后使用内存会话 Cookie（`Path=/ui`、`HttpOnly`、`SameSite=Strict`，HTTPS 请求带 `Secure`），密钥不会通过 Cookie 或 URL 传递。重启服务会清空登录会话，但磁盘上的 provider 配置保留。管理 API 也接受 `Authorization: Bearer <token>`；写请求需要页面的 `X-Smart3W-UI: 1` 请求头，这是页面自动发送的 CSRF 防护，正常浏览器操作无需手动设置。
 - **调整调用顺序**：拖动卡片或用上移/下移按钮重排全部 9 个来源（SearXNG、DeepSeek、Tavily、Brave、Exa、Firecrawl、元宝、豆包、AnySearch）；顺序保存在配置中，不只是页面本地状态。
 - **SearXNG 地址**：在 SearXNG 卡片编辑主实例地址（仅 `http://` / `https://`，拒绝 userinfo、query/fragment 与非法端口；保存时去掉首尾空白和尾部 `/`）。保存会写入配置并在下一次搜索、连通性测试与 `doctor --check-search` 生效；“恢复跟随环境变量”只清除 WebUI 覆盖。优先级：调用方显式传入的实例地址 > WebUI 保存值 > `SEARXNG_INSTANCE` > 内置默认占位地址。备用实例 `SEARXNG_INSTANCES` 仍由环境变量提供，WebUI 暂不管理。
 - **启停与免费声明**：每个卡片可启用/停用；可把任一来源标记为“免费”。标记由用户自行声明，Smart3W 不探测套餐、价格或剩余额度，也不验证上游免费资格。
@@ -976,6 +976,10 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 ---
 
 ## 📝 更新日志
+
+### 2.27.1
+
+- **WebUI 无尾斜杠入口修复**：`GET /ui`（及 `HEAD /ui`）现在直接返回与管理页相同的自包含登录/控制台页面（200），不再依赖 `Mount` 的 307 尾斜杠重定向；此前在 TLS 终止反向代理后该重定向可能降级为 `http://.../ui/` 并被中间层拦截，导致浏览器打不开登录页。`/ui/`、`/ui/api/*` 的鉴权与 CSRF 行为不变，未登录调用 API 仍返回 401，前端据此显示登录视图。新增回归测试覆盖 `/ui` 无重定向、登录页标记、`HEAD /ui` 与 API 401。
 
 ### 2.27.0
 

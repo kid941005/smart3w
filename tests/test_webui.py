@@ -148,11 +148,18 @@ def test_page_does_not_embed_keys_or_config_path(make_ui, monkeypatch, ui_env):
     assert "exa-secret-value" not in response.text
 
 
-def test_root_redirect_to_ui_slash_is_delegated(make_ui):
+def test_ui_without_trailing_slash_serves_login_page_directly(make_ui):
     client = make_ui().client
     response = client.get("/ui", follow_redirects=False)
-    assert response.status_code in (307, 308)
-    assert response.headers["location"].endswith("/ui/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "location" not in response.headers
+    assert 'id="login-view"' in response.text
+    assert 'id="login-form"' in response.text
+    assert 'id="app-view"' in response.text
+    assert client.head("/ui").status_code == 200
+    # 页面公开，但未登录时数据接口仍必须拒绝，由前端显示登录视图。
+    assert client.get("/ui/api/state").status_code == 401
 
 
 # ---------- 认证边界与 CSRF ----------

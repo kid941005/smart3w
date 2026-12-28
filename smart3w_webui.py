@@ -460,6 +460,30 @@ class WebUISecurityMiddleware:
             reset_owner(owner_token)
 
 
+def _page_response(version: str) -> HTMLResponse:
+    """渲染管理台页面（/ui 与 /ui/ 共用；登录态由页面脚本调用 API 判断）。"""
+    nonce = secrets.token_urlsafe(18)
+    html = PAGE_HTML.replace("__CSP_NONCE__", nonce).replace("__SMART3W_VERSION__", version)
+    response = HTMLResponse(html)
+    response.headers["Content-Security-Policy"] = (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+        "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _page_endpoint(version: str) -> Callable[[Request], HTMLResponse]:
+    def _page(request: Request) -> HTMLResponse:
+        return _page_response(version)
+
+    return _page
+
+
 def _make_routes(
     *,
     registry: TokenRegistry,
@@ -472,19 +496,7 @@ def _make_routes(
         return _cookie_value(request.headers.get("cookie"), sessions.COOKIE_NAME)
 
     def _page(request: Request) -> HTMLResponse:
-        nonce = secrets.token_urlsafe(18)
-        html = PAGE_HTML.replace("__CSP_NONCE__", nonce).replace("__SMART3W_VERSION__", version)
-        response = HTMLResponse(html)
-        response.headers["Content-Security-Policy"] = (
-            f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-            "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; "
-            "frame-ancestors 'none'"
-        )
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Cache-Control"] = "no-store"
-        return response
+        return _page_response(version)
 
     @_api
     async def _login(request: Request) -> Response:
@@ -733,5 +745,8 @@ def attach_webui(
         allow_insecure=allow_insecure,
         version=version,
     )
+    # 显式提供无尾斜杠入口，避免 Mount 在反代/TLS 终止场景下 307 到 http://host/ui/。
+    # 页面自身是自包含的，脚本按当前路径推导 BASE，可直接在 /ui 渲染登录/控制台视图。
+    routes.append(Route("/ui", _page_endpoint(version), methods=["GET"]))
     routes.append(Mount("/ui", app=ui_app))
     return ui_app
