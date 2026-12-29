@@ -2,7 +2,7 @@
 
 [![OpenClaw](https://img.shields.io/badge/OpenClaw-Compatible-green)](https://github.com/openclaw/openclaw)
 [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.27.2-blue)](https://github.com/kid941005/smart3w/releases)
+[![Version](https://img.shields.io/badge/Version-2.28.0-blue)](https://github.com/kid941005/smart3w/releases)
 
 集 **SearXNG 网页搜索**、**Sitemap 解析** 与 **智能网页抓取** 于一体。
 
@@ -147,7 +147,7 @@ smart3w-mcp
 启动时会在 stderr 打印一行 `INFO` 日志，包含版本号与构建信息，便于确认线上实际运行的版本：
 
 ```text
-2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.27.2 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
+2026-12-18 15:00:00 INFO smart3w: starting smart3w-mcp version=2.28.0 commit=unknown build_time=unknown transport=streamable-http endpoint=http://127.0.0.1:50826/mcp python=3.12.11
 ```
 
 `commit` / `build_time` 可在构建镜像时通过 `SMART3W_BUILD_COMMIT` / `SMART3W_BUILD_TIME` 构建参数注入；官方 CI 在 tag 构建时会自动注入当前 commit 与构建时间。
@@ -983,7 +983,7 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 
 ## 📝 更新日志
 
-### 未发布（2.27.x 安全修复）
+### 2.28.0
 
 - **XLSX 稀疏单元格 OOM（P1-1）**：Rust 文档转换不再信任工作表 `<dimension>` 声明，改为流式遍历实际非空单元格并按行列跨度预检；伪造小 dimension、远端超大坐标（如 `XFD1048576`）的极小 XLSX 在稠密分配前被拒绝，返回 `xlsx table too large`。
 - **浏览器出站策略代理（P1-2 / P2-1 / P2-3）**：`smart3w_interact` 与 scrapling 浏览器抓取统一经本机随机端口策略代理出站，每个 CONNECT / 明文 HTTP 请求按同一次 URL 策略解析结果固定连接 IP，阻止校验后 DNS 重绑定；scrapling 同时在 context 级别拦截路由与 WebSocket 并禁用 Service Worker（弹窗同受约束），上游 HTTP 代理支持凭据认证且明文 HTTP 走绝对形式转发；Windows 用 Job Object、POSIX 用进程组回收浏览器孙进程。
@@ -1018,6 +1018,8 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 - **浏览器交互预算与最终 URL 复检（P3-13）**：`smart3w_interact` 启动浏览器前检查起始 URL 与全部 `goto` 目标；返回的最终 URL 未预检时再次检查 robots，deadline 超时返回 `INTERACTION_TIMEOUT`。
 - **事件常量与锁测试治理（P3-14 / P3-15）**：抓取缓存模块删除与 `smart3w_cache_metrics` 重复的事件名常量，统一由后者提供；Windows 锁重试测试改用可控假时钟与假 sleep，精确断言两轮轮询间隔与超时，消除真实计时粒度造成的偶发失败。
 - **WebUI 会话配额按租户隔离（P3-16）**：每个 owner 的会话上限为 `SMART3W_UI_MAX_SESSIONS`（默认 128），总量默认 8 倍且最多 65536；超限只淘汰当前 owner 最早到期会话，全表满时无自有可淘汰会话返回 HTTP 503 `SESSION_CAPACITY` 且不覆盖已有 cookie；会话仍只在创建时设定绝对过期。
+
+- **工程化与验证**：全仓库 Python 源码与测试统一通过 ruff 格式化；`ruff format --check .`、`ruff check .`、`mypy`（60 个源文件）通过，完整测试 1868 passed、4 skipped。
 
 ### 2.27.2
 
