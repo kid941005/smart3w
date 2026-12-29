@@ -171,7 +171,13 @@ def test_corrupt_or_invalid_config_strict_raises_runtime_falls_back(config_env, 
     config_env.write_bytes(payload)
     with pytest.raises(cfg.ProviderConfigError):
         cfg.load_provider_config()
-    assert cfg.load_provider_config(strict=False) == cfg._empty_config()
+    degraded = cfg.load_provider_config(strict=False)
+    assert degraded["degraded"] is True
+    assert degraded["config_error"]
+    base = dict(degraded)
+    base.pop("degraded")
+    base.pop("config_error")
+    assert base == cfg._empty_config()
     with pytest.raises(cfg.ProviderConfigError):
         cfg.set_provider_enabled("tavily", False)
     assert config_env.read_bytes() == payload

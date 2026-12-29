@@ -20,6 +20,10 @@ from typing import Any
 MAX_QUALITY_BYTES = 1024 * 1024
 
 _HIDDEN_TAGS = frozenset({"script", "style", "noscript", "template", "svg", "canvas"})
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+    "param", "source", "track", "wbr",
+})
 _MOUNT_IDS = frozenset({"root", "app", "__next", "__nuxt", "svelte", "ng-root", "main-app", "q-app"})
 _MOUNT_CLASSES = frozenset({"app", "root", "__next", "__nuxt", "svelte", "ng-root"})
 
@@ -75,6 +79,33 @@ def _looks_like_html(content_type: str, prefix: bytes) -> bool:
     return bool(_HTML_SNIFF.search(prefix.removeprefix(b"\xef\xbb\xbf")))
 
 
+def _style_declarations_hide(style: str) -> bool:
+    """判断内联样式/CSS 声明块是否把元素整体隐藏。"""
+    for declaration in style.split(";"):
+        if ":" not in declaration:
+            continue
+        prop, value = declaration.split(":", 1)
+        prop = prop.strip().lower()
+        value = value.split("!", 1)[0].strip().lower()
+        if prop == "display" and value == "none":
+            return True
+        if prop in {"visibility"} and value in {"hidden", "collapse"}:
+            return True
+        if prop in {"content-visibility"} and value == "hidden":
+            return True
+        if prop == "opacity":
+            try:
+                if float(value) <= 0.0:
+                    return True
+            except ValueError:
+                pass
+    return False
+
+
+_CSS_RULE_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+_CSS_COMPOUND_RE = re.compile(r"^([a-zA-Z][\w-]*)?((?:[.#][\w-]+)*)$")
+
+
 class _QualityParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -93,10 +124,52 @@ class _QualityParser(HTMLParser):
         self._body_seen = False
         self._hidden_counts: Counter[str] = Counter()
         self._in_script = 0
+        self._hidden_stack: list[str] = []
+        self._style_parts: list[str] = []
+        # CSS 隐藏规则：[(tag|None, required_classes, required_ids), ...]
+        self._css_hide_rules: list[tuple[str | None, frozenset[str], frozenset[str]]] = []
 
     @property
     def _hidden(self) -> bool:
-        return any(self._hidden_counts.values())
+        return bool(self._hidden_stack) or any(self._hidden_counts.values())
+
+    def _register_css(self, css: str) -> None:
+        css = re.sub(r"/\*.*?\*/", " ", css, flags=re.S)
+        for selector_group, declarations in _CSS_RULE_RE.findall(css):
+            if selector_group.strip().startswith("@") or not _style_declarations_hide(declarations):
+                continue
+            for selector in selector_group.split(","):
+                selector = selector.strip()
+                if not selector or ":" in selector or "[" in selector:
+                    continue
+                # 后代/子选择器只看最右侧真正命中的复合选择器。
+                compound = re.split(r"[\s>+~]+", selector)[-1]
+                match = _CSS_COMPOUND_RE.match(compound)
+                if not match:
+                    continue
+                tag_part = (match.group(1) or "").lower() or None
+                rest = match.group(2) or ""
+                classes = frozenset(re.findall(r"\.([\w-]+)", rest))
+                ids = frozenset(re.findall(r"#([\w-]+)", rest))
+                if tag_part is None and not classes and not ids:
+                    continue
+                rule = (tag_part, classes, ids)
+                if rule not in self._css_hide_rules:
+                    self._css_hide_rules.append(rule)
+
+    def _element_hidden_by_css(self, tag: str, attr_map: dict[str, str]) -> bool:
+        classes = {c.lower() for c in attr_map.get("class", "").split() if c}
+        node_id = attr_map.get("id", "").strip().lower()
+        for tag_part, required_classes, required_ids in self._css_hide_rules:
+            if tag_part is not None and tag_part != tag:
+                continue
+            if not required_classes.issubset(classes):
+                continue
+            if required_ids and (len(required_ids) != 1 or node_id not in required_ids):
+                continue
+            if required_classes or required_ids or tag_part is not None:
+                return True
+        return False
 
     def _visible_allowed(self) -> bool:
         if self._title_depth > 0 or self._hidden:
@@ -118,6 +191,13 @@ class _QualityParser(HTMLParser):
             self._in_head = False
         if tag in _HIDDEN_TAGS:
             self._hidden_counts[tag] += 1
+        if tag not in _VOID_TAGS and tag not in _HIDDEN_TAGS:
+            hidden_attr = "hidden" in attr_map
+            aria_hidden = attr_map.get("aria-hidden", "").strip().lower() == "true"
+            style_hidden = _style_declarations_hide(attr_map.get("style", ""))
+            css_hidden = self._element_hidden_by_css(tag, attr_map)
+            if hidden_attr or aria_hidden or style_hidden or css_hidden:
+                self._hidden_stack.append(tag)
         if tag == "script":
             self.script_count += 1
             self._in_script += 1
@@ -141,6 +221,14 @@ class _QualityParser(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
+        if self._hidden_stack:
+            if self._hidden_stack[-1] == tag:
+                self._hidden_stack.pop()
+            elif tag in self._hidden_stack:
+                while self._hidden_stack and self._hidden_stack[-1] != tag:
+                    self._hidden_stack.pop()
+                if self._hidden_stack:
+                    self._hidden_stack.pop()
         if tag == "title" and self._title_depth > 0:
             self._title_depth -= 1
         if tag == "head":
@@ -151,6 +239,9 @@ class _QualityParser(HTMLParser):
             self._hidden_counts[tag] -= 1
         if tag == "script" and self._in_script > 0:
             self._in_script -= 1
+        if tag == "style":
+            self._register_css("".join(self._style_parts))
+            self._style_parts = []
         if self._open_mount_tags and self._open_mount_tags[-1] == tag:
             self._open_mount_tags.pop()
 
@@ -162,6 +253,9 @@ class _QualityParser(HTMLParser):
             return
         if self._in_script > 0:
             self.inline_script_chars += len(data.strip())
+            return
+        if self._hidden_counts.get("style", 0) > 0:
+            self._style_parts.append(data)
             return
         if self._visible_allowed():
             self.visible_parts.append(data)
@@ -229,24 +323,27 @@ def assess_page_quality(content: bytes | str, content_type: str = "") -> dict[st
         reasons.append("js_required_placeholder")
 
     # 3) 明确的加载占位符或 SPA 挂载点几乎无可见内容，但存在脚本。
+    # 截断样本中“还没看到正文”不等于整页为空：只有完整样本才做缺席推断，
+    # 截断时保留强标记/明确占位等正向证据，避免把长脚本后的正文页误判为空壳。
     if parser.script_count > 0:
-        if visible_chars <= 80 and (not visible_chars or _LOADING_PATTERN.match(visible_lower)):
-            reasons.append("empty_or_loading_app_shell")
-        if parser.mount_nodes and visible_chars <= 40:
-            reasons.append("spa_mount_without_visible_content")
-        if visible_chars == 0 and parser.script_count >= 1:
-            reasons.append("no_visible_text_with_scripts")
-        elif (
-            visible_chars <= 24
-            and parser.script_count >= 2
-            and (parser.inline_script_chars >= 500 or parser.external_script_count >= 2)
-            and len(text) >= 500
-        ):
-            reasons.append("low_visible_text_with_heavy_scripts")
-        # 挂载点自身为空/近乎为空，但页面仍有少量页眉、导航或页脚静态文本：
-        # 这是 JS 应用的常见初始外壳，不能要求整页可见文本都接近零。
-        if parser.mount_nodes and mount_visible_chars <= 20 and visible_chars <= 200:
-            reasons.append("spa_mount_empty_with_scripts")
+        if not truncated:
+            if visible_chars <= 80 and (not visible_chars or _LOADING_PATTERN.match(visible_lower)):
+                reasons.append("empty_or_loading_app_shell")
+            if parser.mount_nodes and visible_chars <= 40:
+                reasons.append("spa_mount_without_visible_content")
+            if visible_chars == 0 and parser.script_count >= 1:
+                reasons.append("no_visible_text_with_scripts")
+            elif (
+                visible_chars <= 24
+                and parser.script_count >= 2
+                and (parser.inline_script_chars >= 500 or parser.external_script_count >= 2)
+                and len(text) >= 500
+            ):
+                reasons.append("low_visible_text_with_heavy_scripts")
+            # 挂载点自身为空/近乎为空，但页面仍有少量页眉、导航或页脚静态文本：
+            # 这是 JS 应用的常见初始外壳，不能要求整页可见文本都接近零。
+            if parser.mount_nodes and mount_visible_chars <= 20 and visible_chars <= 200:
+                reasons.append("spa_mount_empty_with_scripts")
         # 加载占位可能是正文的一部分（例如标题 + Loading... + 页脚），而非整页文本。
         if visible_chars <= 200 and _EMBEDDED_LOADING_PATTERN.search(visible_lower):
             reasons.append("loading_placeholder_with_scripts")

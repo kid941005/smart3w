@@ -242,7 +242,8 @@ def _cache_search_result(cache_key: object, data: dict, time_range: str) -> None
     low_confidence = data.get("low_confidence") is True or fusion_low
     results = data.get("results")
     has_results = isinstance(results, list) and len(results) > 0
-    if data.get("success") and has_results and not low_confidence:
+    config_degraded = data.get("config_degraded") is True
+    if data.get("success") and has_results and not low_confidence and not config_degraded:
         if time_range in ("day", "week"):
             ttl = get_runtime_setting("search_recent_cache_ttl", srv.SEARCH_CACHE_RECENT_TTL)
         else:

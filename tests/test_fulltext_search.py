@@ -492,13 +492,13 @@ def test_only_cache_file_is_read_and_no_path_argument(monkeypatch, tmp_path) -> 
     sentinel = tmp_path / "secret.txt"
     sentinel.write_text("python sentinel secret", encoding="utf-8")
     read_paths: list[Path] = []
-    original = Path.read_text
+    original = fetch_cache.PersistentFetchCache._read_file_text_bounded
 
-    def tracked(self, *args, **kwargs):
-        read_paths.append(self)
-        return original(self, *args, **kwargs)
+    def tracked(self):
+        read_paths.append(self.path)
+        return original(self)
 
-    monkeypatch.setattr(Path, "read_text", tracked)
+    monkeypatch.setattr(fetch_cache.PersistentFetchCache, "_read_file_text_bounded", tracked)
     out = smart3w_cache_search("python")
     assert out["success"] is True and out["result_count"] == 1
     assert read_paths and set(read_paths) == {cache}

@@ -346,37 +346,47 @@ def test_concurrent_readers_and_writers_keep_valid_json_and_results(tmp_path):
     _assert_no_tmp(tmp_path)
 
 @pytest.mark.parametrize(
-    'payload',
+    ('payload', 'recoverable'),
     [
-        b'{not json',
-        b'\xff\xfe\x00\x01',
-        b'{"version": 1, "entries": [1, 2, 3]}',
-        b'{"version": 99, "entries": {}}',
-        b'{"version": 1, "entries": {"k": {"stored_at": "nope", "result": {"success": true}}}}',
+        (b'{not json', False),
+        (b'\xff\xfe\x00\x01', False),
+        (b'{"version": 1, "entries": [1, 2, 3]}', False),
+        (b'{"version": 99, "entries": {}}', False),
+        (b'{"version": 1, "entries": {"k": {"stored_at": "nope", "result": {"success": true}}}}', True),
     ],
 )
-def test_corrupt_cache_files_recover_across_processes(tmp_path, payload):
+def test_corrupt_cache_files_are_preserved_across_processes(tmp_path, payload, recoverable):
     cache = tmp_path / 'corrupt.json'
     cache.write_bytes(payload)
     out = _run_child(_CORRUPT_RECOVERY_CHILD, [str(cache)])
     parsed = _last_json(out)
     assert parsed['first_miss'] is True
-    assert parsed['stored'] is True
-    assert parsed['again'] == 'payload-k-1'
     child_metrics = parsed['metrics']
     assert child_metrics['corrupt_entries'] >= 1
-    assert child_metrics['lookup_misses'] == 1
-    assert child_metrics['lookup_hits'] == 1
-    assert child_metrics['stores'] == 1
-    data = json.loads(cache.read_text(encoding='utf-8'))
-    assert data['version'] == 1
-    store = fetch_cache.PersistentFetchCache(cache, max_entries=10)
-    assert data['entries'][store.key_for('k')]['result']['content'] == 'payload-k-1'
-    assert store.lookup('k') is not None
+    if recoverable:
+        # 结构合法、仅个别条目损坏：可安全合并写回并清理坏条目。
+        assert child_metrics['lookup_misses'] == 1
+        assert parsed['stored'] is True
+        assert parsed['again'] == 'payload-k-1'
+        assert child_metrics['lookup_hits'] == 1
+        assert child_metrics['stores'] == 1
+        data = json.loads(cache.read_text(encoding='utf-8'))
+        assert data['version'] == 1
+        store = fetch_cache.PersistentFetchCache(cache, max_entries=10)
+        assert data['entries'][store.key_for('k')]['result']['content'] == 'payload-k-1'
+        assert store.lookup('k') is not None
+    else:
+        # 无法解析/版本结构损坏：按未命中/不写入处理，原文件字节保持不变。
+        assert child_metrics['lookup_misses'] == 2
+        assert parsed['stored'] is False
+        assert parsed['again'] is None
+        assert child_metrics['stores'] == 0
+        assert child_metrics['store_rejections'] == 1
+        assert cache.read_bytes() == payload
     _assert_no_tmp(tmp_path)
 
 
-def test_corrupt_cache_parallel_writers_recover_without_loss(tmp_path):
+def test_corrupt_cache_parallel_writers_do_not_overwrite(tmp_path):
     cache = tmp_path / 'corrupt-many.json'
     cache.write_bytes(b'{broken')
     outputs = _run_parallel(
@@ -384,11 +394,11 @@ def test_corrupt_cache_parallel_writers_recover_without_loss(tmp_path):
         [[str(cache), '50', '5', 'w' + str(i)] for i in range(4)],
         tmp_path,
     )
-    assert [_last_json(out)['ok'] for out in outputs] == [5, 5, 5, 5]
-    data = json.loads(cache.read_text(encoding='utf-8'))
-    assert len(data['entries']) == 20
+    assert [_last_json(out)['ok'] for out in outputs] == [0, 0, 0, 0]
+    assert cache.read_bytes() == b'{broken'
     metrics = fetch_cache.PersistentFetchCache(cache, max_entries=50).get_metrics()
-    assert metrics['stores'] == 20
+    assert metrics['stores'] == 0
+    assert metrics['store_rejections'] == 20
     assert metrics['corrupt_entries'] >= 1
     _assert_no_tmp(tmp_path)
 
@@ -913,7 +923,9 @@ def test_fake_posix_lock_backend_retry_timeout_and_release(tmp_path, monkeypatch
     fake.force_busy_attempts = 2
     started = time.monotonic()
     assert store.put('k', _result('k')) is True
-    assert time.monotonic() - started >= 0.015
+    # Windows 的 monotonic 时钟粒度约 15.6ms，两次 10ms sleep 实测可能略低于 15ms；
+    # 只断言确实等待过，不把计时器取整误判为 busy-spin。
+    assert time.monotonic() - started >= 0.01
     assert fake.force_busy_attempts == 0
     assert fake.held == {}
     ops = [op for _fd, op in fake.calls]

@@ -269,9 +269,11 @@ def _saved_overrides() -> dict[str, int]:
 
 
 def get_runtime_setting(key: str, fallback: int) -> int:
-    """运行时读取：WebUI 保存的覆盖值优先，否则返回调用方传入的模块常量。
+    """运行时读取：WebUI 保存的覆盖值优先，否则返回夹取到规格范围的模块常量。
 
     fallback 让现有环境变量、mcp_server 常量与测试 monkeypatch 继续生效。
+    整数 fallback 按 RUNTIME_SPECS 边界夹取，避免环境变量越界后与 UI/校验器
+    不一致；测试使用的浮点小常量保持原值，便于加速超时测试。
     """
     saved = _saved_overrides()
     if key in saved:
@@ -281,6 +283,8 @@ def get_runtime_setting(key: str, fallback: int) -> int:
         # 搜索缓存 TTL 未单独覆盖/设置 env 时，继承运行时抓取缓存 TTL 覆盖值。
         if spec.env and _env_int(spec.env) is None and spec.fallback_key is not None:
             return saved[spec.fallback_key]
+    if spec is not None and isinstance(fallback, int) and not isinstance(fallback, bool):
+        return _clamp(fallback, spec)
     return fallback
 
 

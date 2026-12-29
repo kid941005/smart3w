@@ -497,7 +497,7 @@ Smart3W 支持自动识别并优化提取微信公众号文章。
 ### 抓取缓存、条件请求与重试弹性（v2.23.0）
 
 - **两层抓取缓存**：内存 `FETCH_CACHE` 保存成功抓取结果，最多按 `SMART3W_CACHE_TTL` / 运行设置 `cache_ttl` 的新鲜期复用（出厂 300 秒；底层条目最多保留 7 天以支持显式 `max_age_seconds`）。可选持久化缓存由 `SMART3W_FETCH_CACHE_FILE` 指定 JSON 路径，**默认关闭，Compose 不预设**；Docker 中若确需启用，可自行在私有环境配置里指向 `/data/jobs/fetch_cache.json` 并使用已挂载目录。只缓存成功且正文不超过 2,000,000 字符的结果；带缓存 `cached` / `cache_age` / `cache_source` 指标，不重复写入内存与磁盘的瞬态标记。
-- **持久缓存边界**：文件使用临时文件 + `fsync` + 原子重命名，POSIX 下尽量设为 `0600`，最多保留 7 天、条目数沿用运行设置 `cache_max_entries`（`SMART3W_CACHE_SIZE`，出厂 64），清理最旧条目。文件损坏、无写权限或内容超限时按缓存未命中/不写入处理，不影响抓取。缓存包含正文与 URL，均为明文，不存 API Key，请保护文件权限。
+- **持久缓存边界**：文件使用临时文件 + `fsync` + 原子重命名，POSIX 下尽量设为 `0600`，最多保留 7 天、条目数沿用运行设置 `cache_max_entries`（`SMART3W_CACHE_SIZE`，出厂 64），清理最旧条目。读取带字节上限（`min(256 MiB, max(总量上限 + 1 MiB, 条目数 × 128 + 1 MiB))`），超限/不可读/非 UTF-8/JSON 或结构损坏时按缓存未命中处理，并**拒绝写入覆盖原文件**（不把仅含新条目的内容写回而丢失旧缓存），不影响抓取。缓存包含正文与 URL，均为明文，不存 API Key，请保护文件权限。
 - **多进程共享与锁（v2.23.0）**：同一持久缓存路径可由多个 worker/进程共同读写；读写与指标更新通过固定 0 字节旁车文件 `<缓存文件>.lock` 串行化（POSIX `fcntl.flock` / Windows `msvcrt.locking`，进程内再加线程锁），锁内重读最新文件、合并条目、裁剪后原子替换，避免互相覆盖；锁超时由 `SMART3W_FETCH_CACHE_LOCK_TIMEOUT`（默认 5 秒）控制并按 fail-open 处理，不无限等待。持久缓存总量由 `SMART3W_FETCH_CACHE_MAX_BYTES`（默认 64 MiB）限制，单条仍最多 8 MiB、正文最多 2,000,000 字符，淘汰最旧条目。共享的是磁盘结果与指标，**不是**跨进程的 single-flight 或分布式锁：多个 worker 仍可能同时未命中并各回源一次，随后共享写入与磁盘命中。内存 TTL 缓存、ETag 过期正文与同 URL 合并等待仍只在各自进程内生效。v2.26.0 起持久指标改用快照 + `<缓存>.metrics.json.journal` 追加增量并按阈值/周期组提交压缩；掉电或 fsync 失败最多丢失极短窗口的观测计数，不影响缓存条目持久化。
 - **缓存观测（v2.23.0）**：WebUI「抓取缓存与回源指标」和 `smart3w_doctor` 的 `cache` 字段展示进程累计计数（抓取请求、内存/磁盘/304 再验证/单飞共享命中、条件请求、实际回源、304）及派生比率，并显示持久缓存文件中的跨进程累计指标（查找命中/未命中/过期、写入、拒绝、淘汰、损坏、锁超时）。计数不含 URL、查询词、正文或凭据，仅诊断用非计费/账单口径；WebUI 刷新不会重置计数。v2.26.0 起持久指标以快照 + `.metrics.json.journal` 追加日志维护，每 128 行或 32KB 触发压缩，约每 16 行/1 秒 fsync；旧快照对应的日志会按摘要 token 失效清理，掉电或 fsync 失败可能丢失短窗观测计数但不影响缓存条目。
 - **ETag / Last-Modified 条件刷新**：成功响应记录校验器；当缓存过期，或 `max_age_seconds=0` 强制跳过新鲜命中时，如果本地仍有可复用的旧成功正文且包含 `ETag` 或 `Last-Modified`，会向首跳发送 `If-None-Match` / `If-Modified-Since`。收到 `304 Not Modified` 时复用旧正文、更新抓取元数据并返回 `revalidated=true`（`cache_source=revalidated`，`cached=true`、`cache_age=0`）；没有可复用旧正文时返回 `FETCH_FAILED` 明确错误，不把空的 304 响应当正文。条件头拒绝 CR/LF，304 不参与重试。
@@ -607,7 +607,7 @@ $env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
 | `SMART3W_OCR_PAGE_TIMEOUT` | `30` | 单页 OCR 超时（秒，正整数）；单页超时或失败不阻断其他页 |
 | `SMART3W_OCR_RENDER_DPI` | `300` | 低文字 PDF 页渲染为临时图片的 DPI，范围 72-400；低于默认值时小字识别可能变差 |
 | `SMART3W_OCR_MIN_TEXT_CHARS` | `20` | 提取的可见字符数低于该值才尝试 OCR；设为 `0` 时仅对完全空白的页 OCR |
-| `SMART3W_FETCH_CACHE_FILE` | 空（关闭） | 可选持久化抓取缓存 JSON 文件路径。默认关闭，Compose 不设置；启用后跨重启与同路径多 worker 复用成功结果。文件含明文正文/URL，不含 API Key；旁车 `<缓存>.lock` 协调跨进程读写、旁车 `<缓存>.metrics.json` 保存持久计数；原子写入并尽量设 `0600`，最多保留 7 天，损坏或不可写时不影响抓取。共享磁盘结果不等于跨进程单飞 |
+| `SMART3W_FETCH_CACHE_FILE` | 空（关闭） | 可选持久化抓取缓存 JSON 文件路径。默认关闭，Compose 不设置；启用后跨重启与同路径多 worker 复用成功结果。文件含明文正文/URL，不含 API Key；旁车 `<缓存>.lock` 协调跨进程读写、旁车 `<缓存>.metrics.json` 保存持久计数；原子写入并尽量设 `0600`，最多保留 7 天，读取有字节上限；损坏、超限或不可读时按未命中处理且不覆盖原文件，不影响抓取。共享磁盘结果不等于跨进程单飞 |
 | `SMART3W_FETCH_CACHE_LOCK_TIMEOUT` | `5.0` | 持久缓存与指标文件等锁超时（秒，正数）；超时按未命中/不写入或延后合并计数处理，不无限阻塞抓取 |
 | `SMART3W_FETCH_CACHE_MAX_BYTES` | `67108864`（64 MiB） | 持久缓存总字节上限；锁内合并后优先保留较新条目并淘汰最旧，单条仍受 8 MiB 上限约束；内存缓存条目数由运行设置 `cache_max_entries` 控制 |
 | `SMART3W_RETRY_BASE_MS` | `500` | HTTP/Python HTTP/curl 抓取重试的基础退避毫秒数；指数退避加半区间抖动，浏览器策略使用自带 1000ms 基础 |
@@ -647,6 +647,8 @@ $env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
 | `MCP_PATH` | `/mcp` | Streamable HTTP 端点路径 |
 
 **运行期覆盖**：`/ui/` 保存的运行设置优先于上表对应的环境变量（`read_top_timeout` → `SMART3W_READ_TOP_TIMEOUT`、`search_cache_ttl` → `SMART3W_SEARCH_CACHE_TTL`、`search_recent_cache_ttl` → `SMART3W_SEARCH_RECENT_CACHE_TTL`、`cache_ttl` → `SMART3W_CACHE_TTL`、`cache_max_entries` → `SMART3W_CACHE_SIZE`、`fetch_timeout` → `SMART3W_TIMEOUT`、`max_fetch_seconds` → `SMART3W_MAX_FETCH_SECONDS`、`request_budget_seconds` → `SMART3W_REQUEST_BUDGET_SECONDS`、`max_crawl_seconds` → `SMART3W_MAX_CRAWL_SECONDS`）。`search_count`、`read_top`、`crawl_max_depth`、`crawl_max_pages` 与 `fusion_search_budget_seconds` 没有对应环境变量，默认分别为 10、0、1、20、30；不保存覆盖时继续使用上表环境变量或出厂默认。`SMART3W_SEARCH_CACHE_TTL` 未设置且 `search_cache_ttl` 未覆盖时，跟随生效的抓取 `cache_ttl`。
+
+环境变量取值越界时按对应运行期规格夹取到最近边界（如 `SMART3W_TIMEOUT` 夹取到 1-120、`SMART3W_CACHE_TTL` 与搜索缓存 TTL 夹取到 0-604800、并发数/输出字节/超时等同样按各自规格夹取），不再让越界默认值导致后续工具调用失败；显式工具参数仍严格校验，越界返回 `INVALID_ARGUMENT`。
 
 ```bash
 SEARXNG_INSTANCE="https://your-searxng.com" ./scripts/fetch.sh search "关键词"
@@ -998,6 +1000,11 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 - **证据审计引用式链接（P2-14）**：Markdown 引用式链接/图片/快捷引用及引用定义中的 URL 均纳入审计，未知 URL 不能再借 `[E1]: https://...` 引用定义绕过。
 - **JATS 深嵌套（P2-16）**：JATS 节点剪枝与文本遍历改为显式栈迭代，深层嵌套 XML 不再触发 `RecursionError`。
 - **Rust HTML 样式表隐藏（P2-18）**：Rust `html2md` 解析 `<style>` 顶层普通规则中 `display:none`/`visibility:hidden` 的 class/id/属性/后代选择器并剪除匹配节点；跳过 `@media` 等 at-rule，避免打印样式误删屏幕正文。
+- **provider 配置损坏显式降级（P2-11）**：`load_provider_config(strict=False)` 在配置损坏、超限或不可读时不再静默当作有效空配置，而是返回带 `degraded=true` 与 `config_error` 的降级配置；搜索响应顶层附带 `config_degraded` / `config_error`，`resultMeta.degraded=true` 且 `quality.reasons` 含 `provider_config_degraded`；降级结果不写入搜索缓存，避免把配置故障期间的临时结果当作正常结果复用。`strict=True` 仍抛出 `ProviderConfigError`，写操作不会覆盖损坏文件。
+- **环境变量越界夹取（P2-12）**：`SMART3W_TIMEOUT`（1-120）、请求/抓取/递归超时（10-600）、并发数（抓取 1-64、交互 1-16）、子进程/抓取输出与任务结果字节上限（最高 64 MiB）、`SMART3W_CACHE_TTL` 与搜索缓存 TTL（0-604800）、`SMART3W_CACHE_SIZE`（1-4096）等环境变量越界时夹取到规格边界；显式工具参数仍严格校验，越界返回 `INVALID_ARGUMENT`。
+- **持久抓取缓存损坏保护（P2-13）**：读取持久缓存文件带硬字节上限（最大 256 MiB，或按配置总量/条目数推导的较小值），超限、不可读、非 UTF-8 或 JSON/版本/结构损坏时按未命中处理，并拒绝写入覆盖原文件，避免仅用新条目覆盖而丢失旧缓存；`store_rejections` 与 `corrupt_entries` 指标照常记录。
+- **页面质量隐藏文本与截断（P2-15）**：页面质量门控识别 `hidden` 属性、`aria-hidden=true`、内联 `display:none` / `visibility:hidden|collapse` / `content-visibility:hidden` / `opacity:0` 及 `<style>` 顶层规则中的 class/id/标签隐藏，隐藏文本不计入可见正文；输入被 1 MiB 上限截断时不再仅凭正文缺席推断为 SPA 空壳，避免超长脚本页被误判低质并触发无谓浏览器升级。
+- **JATS 清洗先于截断（P2-17）**：学术开放全文的 JATS XML 先完整抓取并清洗（去参考文献、脚注等非正文结构），再应用 `content_query` 筛选与 `max_chars`/`max_tokens` 窗口；截断不再切碎 XML 导致清洗失败或参考文献泄漏。
 
 ### 2.27.2
 

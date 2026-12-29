@@ -55,6 +55,8 @@ MAX_TOTAL_BYTES_ENV = "SMART3W_FETCH_CACHE_MAX_BYTES"
 MAX_PERSIST_AGE_SECONDS = 604800
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
 DEFAULT_MAX_TOTAL_BYTES = 64 * 1024 * 1024
+# 读取缓存文件时的硬上限：避免损坏/被替换的超大文件一次性读入内存。
+MAX_CACHE_FILE_BYTES = 256 * 1024 * 1024
 DEFAULT_LOCK_TIMEOUT_SECONDS = 5.0
 MAX_EVENT_KEYS = 64
 MAX_COUNTER_VALUE = (1 << 63) - 1
@@ -109,6 +111,10 @@ class _LockBusy(Exception):
 
 class _LockTimedOut(Exception):
     """等待锁超过预算。"""
+
+
+class _CacheFileTooLarge(Exception):
+    """缓存文件超过允许读取的字节上限。"""
 
 
 def _is_positive_int(value: Any) -> bool:
@@ -439,6 +445,11 @@ class PersistentFetchCache:
         if max_bytes is None:
             max_bytes = _parse_env_positive_int(os.environ.get(MAX_TOTAL_BYTES_ENV), DEFAULT_MAX_TOTAL_BYTES)
         self.max_bytes = max(1, int(max_bytes))
+        # 正常落盘文件 = entries 之和 + 键/包装开销；给足 1MiB 余量并设绝对上限。
+        self.max_read_bytes = min(
+            MAX_CACHE_FILE_BYTES,
+            max(self.max_bytes + 1024 * 1024, self.max_entries * 128 + 1024 * 1024),
+        )
         if lock_timeout is None:
             lock_timeout = _parse_env_timeout(os.environ.get(LOCK_TIMEOUT_ENV), DEFAULT_LOCK_TIMEOUT_SECONDS)
         try:
@@ -569,7 +580,7 @@ class PersistentFetchCache:
         state, fd, kind = acquired
         try:
             current = time.time() if explicit_now is None else explicit_now
-            raw_entries, payload_corrupt = self._read_raw_locked()
+            raw_entries, payload_corrupt, _readable = self._read_raw_locked()
             delta: dict[str, int] = {}
             if payload_corrupt:
                 delta["corrupt_entries"] = payload_corrupt
@@ -638,9 +649,11 @@ class PersistentFetchCache:
         state, fd, kind = acquired
         try:
             try:
-                raw = self.path.read_text(encoding="utf-8")
+                raw = self._read_file_text_bounded()
             except FileNotFoundError:
                 return {"ok": True, "entries": {}, "corrupt": 0, "exists": False, "expired": 0}
+            except _CacheFileTooLarge:
+                return self._snapshot_error("CACHE_UNAVAILABLE", "持久抓取缓存超过读取上限")
             except UnicodeError:
                 return self._snapshot_error("CACHE_UNAVAILABLE", "持久抓取缓存编码损坏")
             except OSError as exc:
@@ -719,7 +732,16 @@ class PersistentFetchCache:
             return False
         state, fd, kind = acquired
         try:
-            raw_entries, payload_corrupt = self._read_raw_locked()
+            raw_entries, payload_corrupt, readable = self._read_raw_locked()
+            if not readable:
+                # 文件不可读/损坏/超限时不能用“仅含新条目”的内容覆盖原文件，
+                # 否则可能把仍有价值的旧缓存永久丢失；按未命中/不写入处理。
+                _logger.warning("抓取持久缓存不可读或损坏，拒绝覆盖写入")
+                delta = {"store_rejections": 1}
+                if payload_corrupt:
+                    delta["corrupt_entries"] = payload_corrupt
+                self._apply_metrics_locked(state, delta, None)
+                return False
             if now is None:
                 # 持锁后再取提交时刻：等锁期间不会因时间戳偏旧被误判为“最旧”而刚写即淘汰。
                 stored_at = time.time()
@@ -888,32 +910,54 @@ class PersistentFetchCache:
     def _register_rejection(self) -> None:
         self._state().add_pending({"store_rejections": 1})
 
-    def _read_raw_locked(self) -> tuple[dict[str, Any], int]:
-        """返回 (键为字符串的原始 entries 映射, 损坏 payload 计数)；损坏/不可读按空处理。"""
+    def _read_file_text_bounded(self) -> str:
+        """在已持锁前提下读取缓存原文；超过 max_read_bytes 抛 _CacheFileTooLarge。"""
+        limit = self.max_read_bytes
+        with open(self.path, "rb") as handle:
+            try:
+                size = os.fstat(handle.fileno()).st_size
+            except OSError:
+                size = 0
+            if size > limit:
+                raise _CacheFileTooLarge()
+            raw = handle.read(limit + 1)
+        if len(raw) > limit:
+            raise _CacheFileTooLarge()
+        return raw.decode("utf-8")
+
+    def _read_raw_locked(self) -> tuple[dict[str, Any], int, bool]:
+        """返回 (entries 映射, 损坏 payload 计数, 是否可安全合并写回)。
+
+        文件缺失视为可写空缓存；读取失败、超限、非 UTF-8、JSON/版本/结构损坏时
+        返回 readable=False，调用方只能按未命中处理，不得覆盖原文件。
+        """
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            raw = self._read_file_text_bounded()
         except FileNotFoundError:
-            return {}, 0
+            return {}, 0, True
+        except _CacheFileTooLarge:
+            _logger.warning("抓取持久缓存超过读取上限，按未命中处理")
+            return {}, 1, False
         except OSError as exc:
             _logger.warning("抓取持久缓存不可读，按未命中处理: %s", type(exc).__name__)
-            return {}, 0
+            return {}, 0, False
         except UnicodeError as exc:
             _logger.warning("抓取持久缓存编码损坏，按未命中处理: %s", type(exc).__name__)
-            return {}, 1
+            return {}, 1, False
         try:
             data = json.loads(raw)
         except (ValueError, RecursionError):
             _logger.warning("抓取持久缓存不是有效 JSON，按未命中处理")
-            return {}, 1
+            return {}, 1, False
         if not isinstance(data, dict) or data.get("version") != PERSISTENCE_VERSION:
             _logger.warning("抓取持久缓存版本或结构不匹配，按未命中处理")
-            return {}, 1
+            return {}, 1, False
         raw_entries = data.get("entries")
         if not isinstance(raw_entries, dict):
             _logger.warning("抓取持久缓存条目结构损坏，按未命中处理")
-            return {}, 1
+            return {}, 1, False
         entries: dict[str, Any] = {k: v for k, v in raw_entries.items() if isinstance(k, str)}
-        return entries, 0
+        return entries, 0, True
 
     def _prune(
         self, entries: dict[str, Any], *, now: float
@@ -1173,7 +1217,7 @@ class PersistentFetchCache:
             return cached_c, cached_e
 
     def _gauge_locked(self) -> tuple[int, int]:
-        raw_entries, _payload_corrupt = self._read_raw_locked()
+        raw_entries, _payload_corrupt, _readable = self._read_raw_locked()
         current = time.time()
         count = 0
         total = 0

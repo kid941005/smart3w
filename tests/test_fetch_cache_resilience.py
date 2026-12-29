@@ -194,6 +194,12 @@ def test_persistent_cache_corrupt_or_unwritable_files_do_not_raise(tmp_path, mon
     path.write_bytes(b"{not json")
     store = fetch_cache.PersistentFetchCache(path)
     assert store.lookup("k") is None
+    assert store.put("k", {"success": True, "content": "v"}) is False
+    assert path.read_bytes() == b"{not json"
+    assert store.snapshot()["ok"] is False
+    assert store.get_metrics()["store_rejections"] == 1
+    # 清理损坏文件后可重新写入；写入阶段故障只告警并返回 False。
+    path.unlink()
     assert store.put("k", {"success": True, "content": "v"}) is True
     assert store.lookup("k") is not None
     # 写入阶段故障只告警并返回 False，不把异常抛给抓取主流程
@@ -314,8 +320,8 @@ def test_mcp_corrupt_persistent_cache_falls_back_to_fetch(tmp_path, monkeypatch)
     result = mcp_server._run_fetch_file(url, "get", True, 5, 0, 0, respect_robots=False)
     assert result["success"] is True and result["content"] == "recovered body"
     assert len(calls) == 1
-    saved = json.loads(cache_file.read_text(encoding="utf-8"))
-    assert saved["version"] == fetch_cache.PERSISTENCE_VERSION
+    # 抓取照常成功，但损坏的持久缓存文件不能被新结果覆盖。
+    assert cache_file.read_bytes() == b"corrupt{"
 
 
 def test_mcp_conditional_only_sent_for_stale_cache_and_unsafe_validators_are_dropped(monkeypatch):
@@ -719,3 +725,46 @@ def test_mcp_real_fetch_sh_revalidates_with_etag_and_reuses_cached_body(local_st
     assert second["etag"] == '"e2e-v1"'
     assert state.request_paths.count("/e2e") == 2
     assert state.headers["/e2e"]["if-none-match"] == '"e2e-v1"'
+
+
+def test_unreadable_existing_cache_is_not_overwritten(tmp_path, monkeypatch):
+    path = tmp_path / "unreadable-cache.json"
+    store = fetch_cache.PersistentFetchCache(path, max_entries=10)
+    old = {"success": True, "url": "https://example.test/old", "content": "old body"}
+    assert store.put("old", old, now=time.time()) is True
+    before = path.read_bytes()
+    real_open = open
+
+    def deny_cache_read(file, mode="r", *args, **kwargs):
+        if Path(file) == path:
+            raise PermissionError("denied")
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(fetch_cache, "open", deny_cache_read, raising=False)
+    assert store.lookup("old") is None
+    assert store.put("new", {"success": True, "content": "new body"}, now=time.time()) is False
+    snap = store.snapshot()
+    assert snap["ok"] is False and snap["error_code"] == "CACHE_UNAVAILABLE"
+    monkeypatch.setattr(fetch_cache, "open", real_open, raising=False)
+    # 读失败期间不得用仅含新条目的内容覆盖原文件，旧条目仍可命中。
+    assert path.read_bytes() == before
+    restored = store.lookup("old")
+    assert restored is not None and restored[0]["content"] == "old body"
+    assert store.get_metrics()["store_rejections"] == 1
+
+
+def test_oversized_cache_file_is_not_loaded_or_overwritten(tmp_path):
+    path = tmp_path / "oversized-cache.json"
+    store = fetch_cache.PersistentFetchCache(path, max_entries=10, max_bytes=4096)
+    assert store.max_read_bytes <= fetch_cache.MAX_CACHE_FILE_BYTES
+    old = {"success": True, "url": "https://example.test/old", "content": "x" * 200}
+    assert store.put("old", old, now=time.time()) is True
+    before = path.read_bytes()
+    store.max_read_bytes = len(before) - 1
+    assert store.lookup("old") is None
+    assert store.put("new", {"success": True, "content": "new body"}) is False
+    snap = store.snapshot()
+    assert snap["ok"] is False and snap["error_code"] == "CACHE_UNAVAILABLE"
+    assert "超过读取上限" in snap["error"]
+    assert path.read_bytes() == before
+    assert store.get_metrics()["store_rejections"] == 1

@@ -224,3 +224,48 @@ def test_long_article_with_empty_widget_mount_is_not_flagged() -> None:
     result = assess_page_quality(html)
     assert result["verdict"] == "ok"
     assert result["mount_visible_chars"] == 0
+
+
+def test_hidden_attribute_aria_and_inline_style_text_is_not_visible() -> None:
+    html = (
+        "<html><body><div hidden>HIDDEN-ATTR</div><div aria-hidden='true'>ARIA-SECRET</div>"
+        "<div style='display: none'>STYLE-SECRET</div><p>真正可见的正文内容。</p>"
+        "</body></html>"
+    )
+    result = assess_page_quality(html)
+    assert result["verdict"] == "ok"
+    assert result["visible_chars"] == len("真正可见的正文内容。")
+
+
+def test_css_class_rule_hiding_elements_is_respected() -> None:
+    html = (
+        "<html><head><style>.secret { display: none !important; }"
+        "#ghost { visibility: hidden; }</style></head><body>"
+        "<div class='secret'>CSS-SECRET</div><div id='ghost'>ID-SECRET</div>"
+        "<p>正文段落。</p></body></html>"
+    )
+    result = assess_page_quality(html)
+    assert result["verdict"] == "ok"
+    assert result["visible_chars"] == len("正文段落。")
+
+
+def test_hidden_text_only_page_with_scripts_is_suspect() -> None:
+    html = (
+        "<html><body><div style='display:none'>只有隐藏文本</div>"
+        "<div id='root'></div><script>window.app = true;</script></body></html>"
+    )
+    result = assess_page_quality(html)
+    assert result["verdict"] == "suspect"
+    assert result["visible_chars"] == 0
+
+
+def test_truncated_large_script_followed_by_real_text_is_not_flagged() -> None:
+    html = (
+        "<html><head><title>Big app</title></head><body>"
+        "<script>var data = '" + ("x" * (1024 * 1024 + 4096)) + "';</script>"
+        "<article><h1>真正的文章标题</h1><p>" + ("这是正文内容。" * 80) + "</p></article></body></html>"
+    )
+    result = assess_page_quality(html, "text/html; charset=utf-8")
+    assert result["truncated"] is True
+    assert result["verdict"] == "ok"
+    assert result["reasons"] == []

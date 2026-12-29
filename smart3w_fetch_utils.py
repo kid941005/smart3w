@@ -53,8 +53,9 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-DEFAULT_CACHE_TTL = _env_int("SMART3W_CACHE_TTL", 300)
-DEFAULT_CACHE_SIZE = max(1, _env_int("SMART3W_CACHE_SIZE", 64))
+# 环境变量越界按运行期规格夹取，保证与 WebUI / RUNTIME_SPECS 的边界一致。
+DEFAULT_CACHE_TTL = max(0, min(604800, _env_int("SMART3W_CACHE_TTL", 300)))
+DEFAULT_CACHE_SIZE = max(1, min(4096, _env_int("SMART3W_CACHE_SIZE", 64)))
 DEFAULT_ROBOTS_TTL = _env_int("SMART3W_ROBOTS_TTL", 3600)
 DEFAULT_MIN_INTERVAL = max(0.0, _env_float("SMART3W_MIN_INTERVAL", 0.2))
 DEFAULT_RESPECT_ROBOTS = env_flag("SMART3W_RESPECT_ROBOTS", False)

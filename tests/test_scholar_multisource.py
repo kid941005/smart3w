@@ -910,9 +910,9 @@ def test_fulltext_europepmc_xml_is_cleaned_and_returned(monkeypatch):
             "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC7654321/fullTextXML",
             "smart",
             13,
-            "body",
-            20000,
-            1000,
+            "",
+            0,
+            0,
         )
     ]
     assert len(api_calls) == 1
@@ -920,6 +920,49 @@ def test_fulltext_europepmc_xml_is_cleaned_and_returned(monkeypatch):
     assert api_calls[0]["params"]["query"] == "PMCID:PMC7654321"
     assert "abstract" not in out["paper"]
     assert out["paper"]["fulltext_xml_url"] == out["fulltext_url"]
+
+
+def test_fulltext_jats_is_cleaned_before_max_chars_truncation(monkeypatch):
+    """P2-17：必须先完整清洗 JATS 再截断，参考文献不能因截断漏网。"""
+    ref_text = "SECRET-REFERENCE-TEXT " * 40
+    jats = (
+        "<article><body><sec><title>Intro</title><p>"
+        + ("Visible body text. " * 30)
+        + "</p></sec></body><back><ref-list><ref><element-citation>"
+        + ref_text
+        + "</element-citation></ref></ref-list></back></article>"
+    )
+
+    def fake_json(method, url, **kwargs):
+        return None, {"resultList": {"result": [_epmc_item()]}}
+
+    monkeypatch.setattr(scholar, "_request_json", fake_json)
+    fetch_calls: list[tuple[Any, ...]] = []
+
+    def fetcher(url, mode, timeout, content_query, max_chars, max_tokens):
+        fetch_calls.append((url, mode, timeout, content_query, max_chars, max_tokens))
+        # 模拟真实 smart3w_fetch：给定 max_chars 时会在清洗前切碎 XML。
+        content = jats[:max_chars] if max_chars > 0 else jats
+        return {"success": True, "content": content, "format": "xml", "chars": len(content)}
+
+    out = scholar.scholar_action(
+        action="fulltext",
+        identifier="PMC7654321",
+        source="auto",
+        fetcher=fetcher,
+        max_chars=300,
+        max_tokens=0,
+        content_query="",
+        include_abstract=False,
+    )
+    assert out["success"] is True and out["jats_cleaned"] is True
+    assert out["format"] == "text"
+    assert len(out["content"]) <= 300 and out["truncated"] is True
+    assert out["chars"] == len(out["content"])
+    assert "Visible body text." in out["content"]
+    assert "SECRET-REFERENCE-TEXT" not in out["content"]
+    assert "SECRET-REFERENCE-TEXT" not in json.dumps(out)
+    assert fetch_calls[0][3:] == ("", 0, 0)
 
 
 def test_fulltext_europepmc_falls_back_to_landing_after_xml_failure(monkeypatch):

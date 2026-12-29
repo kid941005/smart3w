@@ -160,36 +160,37 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-DEFAULT_TIMEOUT = max(1, _env_int("SMART3W_TIMEOUT", 30))
+# 环境变量越界按运行期规格夹取；显式工具参数仍由各工具严格校验。
+DEFAULT_TIMEOUT = max(1, min(120, _env_int("SMART3W_TIMEOUT", 30)))
 DEFAULT_PORT = min(65535, max(1, _env_int("SMART3W_PORT", 50826)))
 DEFAULT_HOST = (os.environ.get("SMART3W_HOST") or "127.0.0.1").strip() or "127.0.0.1"
 MAX_CACHE_CONTENT_BYTES = 2_000_000
 # 单次 MCP 请求的墙钟预算：crawl/extract/search(read_top) 共用，避免拖过客户端超时
-MAX_REQUEST_BUDGET_SECONDS = max(10, _env_int("SMART3W_REQUEST_BUDGET_SECONDS", 110))
+MAX_REQUEST_BUDGET_SECONDS = max(10, min(600, _env_int("SMART3W_REQUEST_BUDGET_SECONDS", 110)))
 # 全进程同时运行的抓取子进程上限，防止多租户并发把机器打满
-MAX_CONCURRENT_FETCHES = max(1, _env_int("SMART3W_MAX_CONCURRENT_FETCHES", 8))
+MAX_CONCURRENT_FETCHES = max(1, min(64, _env_int("SMART3W_MAX_CONCURRENT_FETCHES", 8)))
 FETCH_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_FETCHES)
 # 浏览器交互并发上限：每个会话是完整 Chrome，需独立限流，避免并发会话把机器打满
-MAX_CONCURRENT_INTERACTS = max(1, _env_int("SMART3W_MAX_CONCURRENT_INTERACTS", 2))
+MAX_CONCURRENT_INTERACTS = max(1, min(16, _env_int("SMART3W_MAX_CONCURRENT_INTERACTS", 2)))
 INTERACT_SEMAPHORE = threading.BoundedSemaphore(MAX_CONCURRENT_INTERACTS)
 # 单次抓取的墙钟上限：即使 smart 模式内部按策略放大，也不能超过 MCP 客户端超时
-MAX_FETCH_SECONDS = max(10, _env_int("SMART3W_MAX_FETCH_SECONDS", 110))
+MAX_FETCH_SECONDS = max(10, min(600, _env_int("SMART3W_MAX_FETCH_SECONDS", 110)))
 # 递归 crawl 的整体墙钟预算，避免宽站/慢站把一次 MCP 调用拖到客户端超时
-MAX_CRAWL_SECONDS = max(10, _env_int("SMART3W_MAX_CRAWL_SECONDS", 110))
+MAX_CRAWL_SECONDS = max(10, min(600, _env_int("SMART3W_MAX_CRAWL_SECONDS", 110)))
 # 子进程 stdout/stderr 保留上限，避免异常页面把日志无限读入内存
-MAX_SUBPROCESS_OUTPUT_BYTES = max(65536, _env_int("SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES", 4 * 1024 * 1024))
+MAX_SUBPROCESS_OUTPUT_BYTES = max(65536, min(64 * 1024 * 1024, _env_int("SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES", 4 * 1024 * 1024)))
 # 单次抓取正文读取上限：fetch.sh 写出的文件可能远大于 max_length，先限制读入内存的字节数
-MAX_FETCH_OUTPUT_BYTES = max(1_000_000, _env_int("SMART3W_MAX_FETCH_OUTPUT_BYTES", 8 * 1024 * 1024))
+MAX_FETCH_OUTPUT_BYTES = max(1_000_000, min(64 * 1024 * 1024, _env_int("SMART3W_MAX_FETCH_OUTPUT_BYTES", 8 * 1024 * 1024)))
 # 任务持久化单条结果上限：完整结果仍保留在内存，落盘时截断避免 jobs.json 无限膨胀
-JOB_RESULT_MAX_BYTES = max(262144, _env_int("SMART3W_JOB_RESULT_MAX_BYTES", 4 * 1024 * 1024))
+JOB_RESULT_MAX_BYTES = max(262144, min(64 * 1024 * 1024, _env_int("SMART3W_JOB_RESULT_MAX_BYTES", 4 * 1024 * 1024)))
 
 # 抓取治理：URL 去重缓存 / robots / 按域名限速
 # max_age_seconds 允许到 7 天，缓存本身必须能存活 7 天，否则文档承诺失效
 FETCH_CACHE = TTLCache(ttl=max(DEFAULT_CACHE_TTL, 604800))
 SEARCH_CACHE = TTLCache()
 # 搜索缓存按查询时效分级：day/week 这类强时效查询用更短 TTL
-SEARCH_CACHE_TTL = max(0, _env_int("SMART3W_SEARCH_CACHE_TTL", DEFAULT_CACHE_TTL))
-SEARCH_CACHE_RECENT_TTL = max(0, _env_int("SMART3W_SEARCH_RECENT_CACHE_TTL", 60))
+SEARCH_CACHE_TTL = max(0, min(604800, _env_int("SMART3W_SEARCH_CACHE_TTL", DEFAULT_CACHE_TTL)))
+SEARCH_CACHE_RECENT_TTL = max(0, min(604800, _env_int("SMART3W_SEARCH_RECENT_CACHE_TTL", 60)))
 # read_top 单页抓取墙钟预算：单个慢页面不能把搜索即读拖到整请求上限。
 READ_TOP_TIMEOUT = max(1, min(60, _env_int("SMART3W_READ_TOP_TIMEOUT", 8)))
 ROBOTS_CHECKER = RobotsChecker()

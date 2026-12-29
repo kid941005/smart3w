@@ -329,3 +329,133 @@ def test_search_ttl_inherits_saved_fetch_ttl_without_breaking_env_priority(
     monkeypatch.delenv("SMART3W_SEARCH_CACHE_TTL")
     assert rt.get_runtime_setting("search_cache_ttl", 300) == 300
     assert rt.effective_runtime_settings()["search_cache_ttl"] == 900
+
+
+def _probe_env_constants(overrides):
+    import os
+    import subprocess
+
+    env = dict(os.environ)
+    env["SMART3W_PROVIDER_CONFIG_FILE"] = str(
+        Path(__file__).resolve().parent / "_missing_provider_config_for_env_probe.json"
+    )
+    env.update(overrides)
+    script = (
+        "import json, mcp_server as srv, smart3w_fetch_utils as fu, "
+        "smart3w_runtime_settings as rt; "
+        "print(json.dumps({"
+        "'timeout': srv.DEFAULT_TIMEOUT, "
+        "'request_budget': srv.MAX_REQUEST_BUDGET_SECONDS, "
+        "'fetch_seconds': srv.MAX_FETCH_SECONDS, "
+        "'crawl_seconds': srv.MAX_CRAWL_SECONDS, "
+        "'concurrent_fetches': srv.MAX_CONCURRENT_FETCHES, "
+        "'concurrent_interacts': srv.MAX_CONCURRENT_INTERACTS, "
+        "'fetch_output': srv.MAX_FETCH_OUTPUT_BYTES, "
+        "'subprocess_output': srv.MAX_SUBPROCESS_OUTPUT_BYTES, "
+        "'job_result': srv.JOB_RESULT_MAX_BYTES, "
+        "'search_cache_ttl': srv.SEARCH_CACHE_TTL, "
+        "'search_recent_ttl': srv.SEARCH_CACHE_RECENT_TTL, "
+        "'cache_ttl': fu.DEFAULT_CACHE_TTL, "
+        "'cache_size': fu.DEFAULT_CACHE_SIZE, "
+        "'getter_timeout': rt.get_runtime_setting('fetch_timeout', srv.DEFAULT_TIMEOUT), "
+        "'getter_cache_ttl': rt.get_runtime_setting('cache_ttl', fu.DEFAULT_CACHE_TTL), "
+        "'getter_cache_size': rt.get_runtime_setting('cache_max_entries', fu.DEFAULT_CACHE_SIZE)"
+        "}))"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(Path(__file__).resolve().parents[1]),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def test_env_constants_over_range_are_clamped():
+    values = _probe_env_constants({
+        "SMART3W_TIMEOUT": "99999",
+        "SMART3W_REQUEST_BUDGET_SECONDS": "99999",
+        "SMART3W_MAX_FETCH_SECONDS": "99999",
+        "SMART3W_MAX_CRAWL_SECONDS": "99999",
+        "SMART3W_MAX_CONCURRENT_FETCHES": "99999",
+        "SMART3W_MAX_CONCURRENT_INTERACTS": "99999",
+        "SMART3W_MAX_FETCH_OUTPUT_BYTES": "999999999",
+        "SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES": "999999999",
+        "SMART3W_JOB_RESULT_MAX_BYTES": "999999999",
+        "SMART3W_CACHE_TTL": "999999",
+        "SMART3W_SEARCH_CACHE_TTL": "999999",
+        "SMART3W_SEARCH_RECENT_CACHE_TTL": "999999",
+        "SMART3W_CACHE_SIZE": "999999",
+    })
+    assert values == {
+        "timeout": 120,
+        "request_budget": 600,
+        "fetch_seconds": 600,
+        "crawl_seconds": 600,
+        "concurrent_fetches": 64,
+        "concurrent_interacts": 16,
+        "fetch_output": 64 * 1024 * 1024,
+        "subprocess_output": 64 * 1024 * 1024,
+        "job_result": 64 * 1024 * 1024,
+        "search_cache_ttl": 604800,
+        "search_recent_ttl": 604800,
+        "cache_ttl": 604800,
+        "cache_size": 4096,
+        "getter_timeout": 120,
+        "getter_cache_ttl": 604800,
+        "getter_cache_size": 4096,
+    }
+
+
+def test_env_constants_below_range_are_clamped():
+    values = _probe_env_constants({
+        "SMART3W_TIMEOUT": "0",
+        "SMART3W_REQUEST_BUDGET_SECONDS": "0",
+        "SMART3W_MAX_FETCH_SECONDS": "0",
+        "SMART3W_MAX_CRAWL_SECONDS": "0",
+        "SMART3W_MAX_CONCURRENT_FETCHES": "0",
+        "SMART3W_MAX_CONCURRENT_INTERACTS": "0",
+        "SMART3W_CACHE_TTL": "-5",
+        "SMART3W_SEARCH_CACHE_TTL": "-5",
+        "SMART3W_SEARCH_RECENT_CACHE_TTL": "-5",
+        "SMART3W_CACHE_SIZE": "0",
+    })
+    assert values["timeout"] == 1
+    assert values["request_budget"] == 10
+    assert values["fetch_seconds"] == 10
+    assert values["crawl_seconds"] == 10
+    assert values["concurrent_fetches"] == 1
+    assert values["concurrent_interacts"] == 1
+    assert values["cache_ttl"] == 0
+    assert values["search_cache_ttl"] == 0
+    assert values["search_recent_ttl"] == 0
+    assert values["cache_size"] == 1
+    assert values["getter_timeout"] == 1
+    assert values["getter_cache_ttl"] == 0
+    assert values["getter_cache_size"] == 1
+
+
+def test_get_runtime_setting_clamps_integer_fallback(runtime_env):
+    assert rt.get_runtime_setting("fetch_timeout", 600) == 120
+    assert rt.get_runtime_setting("fetch_timeout", 0) == 1
+    assert rt.get_runtime_setting("cache_ttl", 999999) == 604800
+    assert rt.get_runtime_setting("cache_max_entries", 999999) == 4096
+    assert rt.get_runtime_setting("read_top", -3) == 0
+
+
+def test_fetch_default_timeout_accepts_over_range_env_fallback(runtime_env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(srv, "_validate_http_url", lambda url: "")
+    monkeypatch.setattr(srv, "DEFAULT_TIMEOUT", 600)
+
+    def fake_run_fetch_file(url, mode, compress, timeout, max_length, start_index, **kwargs):
+        calls.append(timeout)
+        return {"success": True, "url": url, "content": "ok"}
+
+    monkeypatch.setattr(srv, "_run_fetch_file", fake_run_fetch_file)
+    out = srv.smart3w_fetch("https://example.com/a")
+    assert out["success"] is True
+    assert calls == [120]

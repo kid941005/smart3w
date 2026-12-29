@@ -229,8 +229,22 @@ def _validate_config(data: object) -> dict[str, Any]:
     }
 
 
+def _degraded_config(error: ProviderConfigError) -> dict[str, Any]:
+    """返回显式降级配置：保留空配置结构，同时标记 degraded 与脱敏错误原因。"""
+    config = _empty_config()
+    config["degraded"] = True
+    config["config_error"] = str(error) or "provider 配置无效"
+    return config
+
+
 def load_provider_config(*, strict: bool = True) -> dict[str, Any]:
-    """读取并规范化配置。strict=False 供运行时降级：损坏文件时使用空配置，不影响环境变量。"""
+    """读取并规范化配置。
+
+    strict=True（默认）遇到损坏、超限或不可读文件时抛出 ProviderConfigError。
+    strict=False 供运行时显式降级：返回空配置，但附带 ``degraded=True`` 与
+    脱敏的 ``config_error``，调用方必须把它作为降级信号对外暴露，不能当作
+    用户未保存配置；环境变量中的密钥仍可用。
+    """
     try:
         path = provider_config_path()
         try:
@@ -246,10 +260,10 @@ def load_provider_config(*, strict: bool = True) -> dict[str, Any]:
         except (UnicodeDecodeError, ValueError) as exc:
             raise ProviderConfigError("provider 配置文件不是合法 JSON") from exc
         return _validate_config(data)
-    except ProviderConfigError:
+    except ProviderConfigError as exc:
         if strict:
             raise
-        return _empty_config()
+        return _degraded_config(exc)
 
 
 def save_provider_config(config: dict[str, Any]) -> dict[str, Any]:

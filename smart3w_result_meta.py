@@ -72,6 +72,7 @@ _DEGRADED_REASONS = _LOW_QUALITY_REASONS | frozenset({
     "fusion_timed_out",
     "fusion_cooling_skipped",
     "time_filter_degraded",
+    "provider_config_degraded",
     "time_filter_approximate",
     "time_filter_unsupported",
     "time_filter_unknown",
@@ -230,6 +231,8 @@ def build_result_meta(
     # --- 回退 / 部分失败信号 ---
     if source.get("fallback_used") is True:
         add("fallback_used")
+    if source.get("config_degraded") is True:
+        add("provider_config_degraded")
     if engine and engine in chain and chain.index(engine) > 0:
         add("fallback_used")
     if _has_items(provider_failures):

@@ -34,7 +34,7 @@ from smart3w_fusion import (
     select_fusion_providers,
 )
 from smart3w_pinned_transport import OutboundPinningError, _build_pinned_transport
-from smart3w_provider_config import DEFAULT_SEARXNG_INSTANCE, effective_searxng_instance
+from smart3w_provider_config import DEFAULT_SEARXNG_INSTANCE, effective_searxng_instance, load_provider_config
 from smart3w_provider_health import classify_provider_error, get_provider_health_store
 from smart3w_query import parse_query
 from smart3w_rank import finalize_results
@@ -2477,6 +2477,11 @@ def search_web(query, count=10, instance=None, language="", time_range="",
                 include_raw, fusion_mode,
             )
             activity.finish_from_result(result)
+    config = load_provider_config(strict=False)
+    if config.get("degraded") is True:
+        # 持久化配置损坏时运行时继续用环境变量兜底，但必须显式标记，不能静默当成空配置。
+        result["config_degraded"] = True
+        result["config_error"] = str(config.get("config_error") or "provider 配置无效")
     latency_ms = (time.perf_counter() - started) * 1000.0
     return attach_result_meta(result, latency_ms=latency_ms)
 

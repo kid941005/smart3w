@@ -19,6 +19,8 @@ from types import SimpleNamespace
 from typing import Any, Callable, TypeGuard
 from xml.etree import ElementTree as ET
 
+from smart3w_content import filter_content
+from smart3w_fetch_utils import apply_window
 from smart3w_provider_health import classify_provider_error, cooldown_seconds_for, parse_retry_after
 from smart3w_search_providers import ProviderError, _request_json, _request_text
 from smart3w_version import __version__
@@ -1972,8 +1974,16 @@ def _run_fulltext(
     attempts: list[dict[str, Any]] = []
     for url, kind in candidates:
         attempt: dict[str, Any] = {"url": url, "kind": kind, "success": False}
+        # JATS XML 必须先完整清洗（去掉 ref-list/back 等）再截断；若让抓取器先按
+        # max_chars/查询词裁剪，会切碎 XML 并让后备正则清洗漏掉参考文献，甚至把
+        # 参考文本当成正文返回。因此 XML 候选始终不截断、不做查询筛选地抓取，
+        # 清洗后再在下方应用同一套查询筛选与字符/token 预算。
+        is_xml_candidate = kind == "fulltext_xml"
+        fetch_query = "" if is_xml_candidate else content_query
+        fetch_max_chars = 0 if is_xml_candidate else max_chars
+        fetch_max_tokens = 0 if is_xml_candidate else max_tokens
         try:
-            fetched = fetcher(url, fetch_mode, timeout, content_query, max_chars, max_tokens)
+            fetched = fetcher(url, fetch_mode, timeout, fetch_query, fetch_max_chars, fetch_max_tokens)
         except Exception as exc:  # noqa: BLE001 - 单候选异常不应中断其余候选，也不回显异常文本
             attempt["error_code"] = "FETCH_EXCEPTION"
             attempt["error"] = type(exc).__name__
@@ -1988,10 +1998,23 @@ def _run_fulltext(
                 if isinstance(content, str):
                     cleaned_content = _jats_to_text(content)
                     result["content"] = cleaned_content
-                    if "chars" in result:
-                        result["chars"] = len(cleaned_content)
                     result["format"] = "text"
                     result["jats_cleaned"] = True
+                    # 清洗后的纯文本再按用户查询/预算裁剪；与 smart3w_fetch 的
+                    # _finalize_fetch_result 语义保持一致（max_tokens 按 4 字符≈1 token）。
+                    effective_limit = max_chars
+                    if max_tokens > 0:
+                        token_limit = max_tokens * 4
+                        effective_limit = min(max_chars, token_limit) if max_chars > 0 else token_limit
+                    if content_query:
+                        filtered, stats = filter_content(
+                            cleaned_content, content_query, max_chars=effective_limit
+                        )
+                        result["content"] = filtered
+                        result["original_length"] = len(cleaned_content)
+                        result["filter"] = {"query": content_query, **stats}
+                    result = apply_window(result, 0, effective_limit if effective_limit else max_chars)
+                    result["chars"] = len(str(result.get("content") or ""))
             result.update(
                 {
                     "success": True,
