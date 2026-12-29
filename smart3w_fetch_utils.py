@@ -6,6 +6,8 @@ smart3w_url_utils，本模块继续向后兼容地重新导出这些符号。
 
 from __future__ import annotations
 
+import inspect
+import logging
 import os
 import threading
 import time
@@ -14,6 +16,7 @@ import urllib.parse
 import urllib.request
 import urllib.robotparser
 from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any, cast
 
 from smart3w_url_utils import (  # noqa: F401  # 向后兼容：继续从本模块导出
@@ -61,6 +64,121 @@ DEFAULT_MIN_INTERVAL = max(0.0, _env_float("SMART3W_MIN_INTERVAL", 0.2))
 DEFAULT_RESPECT_ROBOTS = env_flag("SMART3W_RESPECT_ROBOTS", False)
 ROBOTS_FETCH_TIMEOUT = 5
 ROBOTS_FAILURE_TTL = 60
+# robots.txt 读取上限：RFC 9309 要求解析器至少处理 500 KiB，这里取 512 KiB；
+# 超限按禁止抓取处理，避免超大流式响应造成内存峰值。
+MAX_ROBOTS_BYTES = 512 * 1024
+_MAX_WAIT_POLL_SECONDS = 0.05
+_LOGGER = logging.getLogger("smart3w")
+
+
+class FetchWaitCancelled(RuntimeError):
+    """robots 检查或按域名限速等待期间收到取消信号。"""
+
+
+def _check_budget(deadline: float | None, is_cancelled: Callable[[], bool] | None) -> None:
+    """在等待前后检查取消与请求截止时间。"""
+    if is_cancelled is not None and is_cancelled():
+        raise FetchWaitCancelled("等待已取消")
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError("请求预算已耗尽，等待已停止")
+
+
+def _sleep_interruptible(
+    delay: float,
+    deadline: float | None,
+    is_cancelled: Callable[[], bool] | None,
+) -> None:
+    """分段睡眠并轮询取消/截止，避免一次长 sleep 阻塞取消。"""
+    remaining = max(0.0, delay)
+    while remaining > 0:
+        _check_budget(deadline, is_cancelled)
+        step = min(remaining, _MAX_WAIT_POLL_SECONDS)
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("请求预算已耗尽，等待已停止")
+            step = min(step, left)
+        time.sleep(step)
+        remaining -= step
+    _check_budget(deadline, is_cancelled)
+
+
+def _wait_for_event(
+    event: threading.Event,
+    deadline: float | None,
+    is_cancelled: Callable[[], bool] | None,
+) -> None:
+    """分段等待事件，期间轮询取消信号与请求截止时间。"""
+    while not event.is_set():
+        _check_budget(deadline, is_cancelled)
+        step = _MAX_WAIT_POLL_SECONDS
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("请求预算已耗尽，等待已停止")
+            step = min(step, left)
+        event.wait(step)
+    _check_budget(deadline, is_cancelled)
+
+
+def _read_limited(resp: Any, limit: int) -> bytes:
+    """至多读取 limit 字节；兼容仅实现无参 read() 的旧测试替身。"""
+    try:
+        raw = resp.read(limit)
+    except TypeError:
+        raw = resp.read()
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8", errors="replace")
+    return raw[:limit]
+
+
+def allows_with_budget(
+    checker: Any,
+    url: str,
+    *,
+    deadline: float | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> bool:
+    """兼容调用 robots 检查器：支持预算参数的实现会收到 deadline/is_cancelled，
+    旧测试替身或外部单参实现仍只传 url，避免破坏既有调用约定。
+    """
+    allows = checker.allows
+    try:
+        params = inspect.signature(allows).parameters
+    except (TypeError, ValueError):
+        return bool(allows(url))
+    has_var_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    kwargs: dict[str, Any] = {}
+    if "deadline" in params or has_var_kwargs:
+        kwargs["deadline"] = deadline
+    if "is_cancelled" in params or has_var_kwargs:
+        kwargs["is_cancelled"] = is_cancelled
+    return bool(allows(url, **kwargs))
+
+
+def wait_with_budget(
+    limiter: Any,
+    url: str,
+    *,
+    deadline: float | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> None:
+    """兼容调用限速器：支持预算参数的实现会收到 deadline/is_cancelled，
+    旧测试替身或单参实现仍只传 url。
+    """
+    wait = limiter.wait
+    try:
+        params = inspect.signature(wait).parameters
+    except (TypeError, ValueError):
+        wait(url)
+        return
+    has_var_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    kwargs: dict[str, Any] = {}
+    if "deadline" in params or has_var_kwargs:
+        kwargs["deadline"] = deadline
+    if "is_cancelled" in params or has_var_kwargs:
+        kwargs["is_cancelled"] = is_cancelled
+    wait(url, **kwargs)
 
 
 class TTLCache:
@@ -158,14 +276,15 @@ class RobotsChecker:
         """抓取并解析 robots.txt。
 
         遵循 RFC 9309：401/403 与 5xx 视为完全禁止；其他 4xx 视为无规则；
-        网络异常则返回 None，保持向后兼容地放行。
+        网络异常则返回 None，保持向后兼容地放行；超过 MAX_ROBOTS_BYTES 的
+        响应按禁止抓取（Disallow: /）处理并记录告警。
         """
         url = f"{scheme}://{origin}/robots.txt"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": self.user_agent})
             with self._opener.open(req, timeout=self.timeout) as resp:
-                # 兼容带 BOM 的 robots.txt（部分站点/Windows 编辑器会写入 UTF-8 BOM）
-                raw = resp.read().decode("utf-8-sig", errors="replace")
+                # 最多读取上限 + 1 字节：足以判断是否超限，又不会把超大响应全部读入内存
+                raw_bytes = _read_limited(resp, MAX_ROBOTS_BYTES + 1)
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403) or exc.code >= 500:
                 rp = urllib.robotparser.RobotFileParser()
@@ -174,6 +293,17 @@ class RobotsChecker:
             return None
         except Exception:
             return None
+        if len(raw_bytes) > MAX_ROBOTS_BYTES:
+            _LOGGER.warning(
+                "robots.txt 超过 %d 字节上限，按禁止抓取处理: %s",
+                MAX_ROBOTS_BYTES,
+                url,
+            )
+            rp = urllib.robotparser.RobotFileParser()
+            rp.parse(["User-agent: *", "Disallow: /"])
+            return rp
+        # 兼容带 BOM 的 robots.txt（部分站点/Windows 编辑器会写入 UTF-8 BOM）
+        raw = raw_bytes.decode("utf-8-sig", errors="replace")
         rp = urllib.robotparser.RobotFileParser()
         rp.parse(raw.splitlines())
         return rp
@@ -201,13 +331,25 @@ class RobotsChecker:
             return True, rp
         return False, None
 
-    def allows(self, url: str) -> bool:
+    def allows(
+        self,
+        url: str,
+        *,
+        deadline: float | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> bool:
         """返回是否允许抓取；无法读取 robots.txt 时放行。
 
         网络请求在锁外执行，避免某个慢站点阻塞其他域名的检查；同一 origin 的并发
         冷加载只执行一次 ``_load``，其余调用方等待并得到等价的结果或异常。异常不
         写入缓存，后续调用会重新加载；返回 None 的失败条目仅按 failure_ttl 缓存。
+
+        可选 ``deadline``（monotonic 截止时间）与 ``is_cancelled`` 回调用于请求
+        预算与取消：等待在途加载时按小粒度轮询并立即响应；已取消或截止时抛
+        ``FetchWaitCancelled`` / ``TimeoutError``。底层 urllib 阻塞读取无法中断，
+        只在加载返回后再次检查预算。
         """
+        _check_budget(deadline, is_cancelled)
         try:
             parsed = urllib.parse.urlsplit(url)
             scheme = parsed.scheme.lower()
@@ -261,12 +403,14 @@ class RobotsChecker:
                         del self._inflight[key]
                     flight.result = rp
                     flight.event.set()
+                _check_budget(deadline, is_cancelled)
             elif reentrant:
                 rp = self._load(scheme, origin)
                 self._cache_put(key, rp)
+                _check_budget(deadline, is_cancelled)
             else:
                 assert flight is not None
-                flight.event.wait()
+                _wait_for_event(flight.event, deadline, is_cancelled)
                 if flight.exception is not None:
                     raise flight.exception
                 rp = flight.result
@@ -284,7 +428,20 @@ class DomainRateLimiter:
         self._last: dict[str, float] = {}
         self._lock = threading.Lock()
 
-    def wait(self, url: str) -> None:
+    def wait(
+        self,
+        url: str,
+        *,
+        deadline: float | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> None:
+        """等待到允许再次请求该域名。
+
+        带 ``deadline`` / ``is_cancelled`` 时按小粒度分段睡眠并轮询，取消抛
+        ``FetchWaitCancelled``、截止抛 ``TimeoutError``；未传预算参数时保持原
+        有的单次 ``time.sleep(delay)`` 行为，兼容既有调用与测试。
+        """
+        _check_budget(deadline, is_cancelled)
         try:
             domain = (urllib.parse.urlsplit(url).hostname or "").lower()
         except ValueError:
@@ -304,7 +461,10 @@ class DomainRateLimiter:
             else:
                 self._last[domain] = now
         if delay > 0:
-            time.sleep(delay)
+            if deadline is None and is_cancelled is None:
+                time.sleep(delay)
+            else:
+                _sleep_interruptible(delay, deadline, is_cancelled)
 
 
 RATE_LIMIT_MARKERS = ("429", "too many requests", "rate limit", "ratelimit", "access denied")

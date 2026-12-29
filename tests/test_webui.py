@@ -454,6 +454,87 @@ def test_session_store_expiry_capacity_revoke_and_empty_token():
     assert clamped.ttl_seconds == 60 and clamped.max_sessions == 4096
 
 
+def test_session_store_per_owner_quota_does_not_evict_other_owners():
+    now = [1000.0]
+    store = ui.WebUISessionStore(ttl_seconds=60, max_sessions=2, clock=lambda: now[0])
+    bob = store.create("bob")
+    alice_first = store.create("alice")
+    now[0] += 1
+    alice_second = store.create("alice")
+    now[0] += 1
+    # alice 超过每 owner 配额：只淘汰 alice 最早到期的会话，bob 的会话不受影响。
+    alice_third = store.create("alice")
+    assert store.owner_for(bob) == "bob"
+    assert store.owner_for(alice_first) is None
+    assert store.owner_for(alice_second) == "alice"
+    assert store.owner_for(alice_third) == "alice"
+    assert len(store) == 3
+
+
+def test_session_store_total_capacity_only_rotates_same_owner_and_rejects_new_owner():
+    now = [1000.0]
+    store = ui.WebUISessionStore(
+        ttl_seconds=60, max_sessions=1, clock=lambda: now[0], max_total_sessions=2
+    )
+    bob = store.create("bob")
+    carol = store.create("carol")
+    with pytest.raises(ui.WebUISessionCapacityError):
+        store.create("alice")
+    assert store.owner_for(bob) == "bob" and store.owner_for(carol) == "carol"
+    assert len(store) == 2
+    # 全表满时已有 owner 仍可轮换自己的旧会话，不能动其他 owner。
+    bob_new = store.create("bob")
+    assert store.owner_for(bob) is None
+    assert store.owner_for(bob_new) == "bob" and store.owner_for(carol) == "carol"
+    with pytest.raises(ui.WebUISessionCapacityError):
+        store.create("alice")
+    # 到期清理释放全表容量后，新 owner 可以正常创建。
+    now[0] += 60
+    alice = store.create("alice")
+    assert len(store) == 1
+    assert store.owner_for(alice) == "alice"
+    assert store.owner_for(bob_new) is None and store.owner_for(carol) is None
+
+
+def test_login_repeatedly_by_one_owner_keeps_other_owner_session(make_ui):
+    env = make_ui(tokens=(TOKEN, TOKEN_SECOND), max_sessions=2)
+    client = env.client
+    bob_login = _login(client, token=TOKEN_SECOND)
+    assert bob_login.status_code == 200
+    bob_cookie = _cookie_from(bob_login)
+    alice_cookies = []
+    for _ in range(4):
+        response = _login(client, token=TOKEN)
+        assert response.status_code == 200
+        alice_cookies.append(_cookie_from(response))
+    assert env.sessions.owner_for(bob_cookie) == token_owner(TOKEN_SECOND)
+    assert env.sessions.owner_for(alice_cookies[0]) is None
+    assert env.sessions.owner_for(alice_cookies[1]) is None
+    assert env.sessions.owner_for(alice_cookies[2]) == token_owner(TOKEN)
+    assert env.sessions.owner_for(alice_cookies[3]) == token_owner(TOKEN)
+    state = client.get("/ui/api/state", headers={"Cookie": f"{COOKIE_NAME}={bob_cookie}"})
+    assert state.status_code == 200
+
+
+def test_login_returns_503_when_total_session_capacity_is_full_and_no_own_session():
+    store = ui.WebUISessionStore(ttl_seconds=3600, max_sessions=1, max_total_sessions=1)
+    registry = TokenRegistry([TOKEN, TOKEN_SECOND])
+    app = ui.build_webui_app(registry=registry, sessions=store, login_limiter=None)
+    client = TestClient(app, base_url="http://testserver.local")
+    first = client.post("/api/login", json={"token": TOKEN}, headers=CSRF)
+    assert first.status_code == 200
+    first_cookie = _cookie_from(first)
+    blocked = client.post("/api/login", json={"token": TOKEN_SECOND}, headers=CSRF)
+    assert blocked.status_code == 503
+    assert blocked.json()["error_code"] == "SESSION_CAPACITY"
+    assert blocked.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in blocked.headers
+    # 容量拒绝不能驱逐已存在的其他 owner 会话。
+    assert store.owner_for(first_cookie) == token_owner(TOKEN)
+    assert len(store) == 1
+    client.close()
+
+
 def test_attach_webui_rejects_bad_apps_and_double_mount(ui_env):
     registry = TokenRegistry([TOKEN])
     with pytest.raises(TypeError):

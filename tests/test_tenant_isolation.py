@@ -34,16 +34,21 @@ def test_jobs_are_scoped_to_owner(isolated_jobs):
 
     token = auth.set_owner("owner-a")
     listed = srv.smart3w_job()
+    detail = srv.smart3w_job(job_a["job_id"])
     auth.reset_owner(token)
     assert listed["count"] == 1
     assert listed["jobs"][0]["job_id"] == job_a["job_id"]
-    assert listed["jobs"][0]["owner"] == "owner-a"
+    # 对外快照不暴露 owner，但任务仍按持久化的 owner 隔离。
+    assert "owner" not in listed["jobs"][0]
+    assert detail["success"] is True
+    assert "owner" not in detail
 
     token = auth.set_owner("owner-b")
     other = srv.smart3w_job(job_a["job_id"])
     auth.reset_owner(token)
     assert other["success"] is False
     assert other["error_code"] == "JOB_NOT_FOUND"
+    assert "owner" not in other
 
 
 def test_foreign_job_cannot_be_cancelled_or_read(isolated_jobs):

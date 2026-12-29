@@ -313,7 +313,20 @@ class BearerAuthMiddleware:
             return
 
         ctx = _owner_var.set(owner)
+        # MCP Streamable HTTP 用 scope["user"] 识别会话归属：未设置时
+        # requestor 恒为 None，会让不同 token 复用同一 Mcp-Session-Id。
+        # 这里只放不可逆 owner 标识，不把原始 token 写入 scope 或日志。
+        had_user = "user" in scope
+        previous_user = scope.get("user")
+        from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+        from mcp.server.auth.provider import AccessToken
+
+        scope["user"] = AuthenticatedUser(AccessToken(token=owner, client_id=owner, scopes=[]))
         try:
             await self.app(scope, receive, send)
         finally:
+            if had_user:
+                scope["user"] = previous_user
+            else:
+                scope.pop("user", None)
             _owner_var.reset(ctx)

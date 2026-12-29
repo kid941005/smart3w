@@ -259,6 +259,151 @@ def test_real_mcp_asgi_authenticated_handshake_and_unauth_tool_calls():
                 assert resp.json()["error_code"] == "AUTH_REQUIRED"
 
 
+def test_real_mcp_asgi_session_is_bound_to_authenticated_owner():
+    import mcp_server
+
+    other_token = "unit-token-b-0123456789abcdef"
+    inner = mcp_server.mcp.streamable_http_app(streamable_http_path="/mcp", host="127.0.0.1")
+    wrapped = auth.BearerAuthMiddleware(
+        inner, auth.TokenRegistry([GOOD_TOKEN, other_token]), auth.AuthRateLimiter(limit_per_minute=600),
+        version=mcp_server.__version__,
+    )
+    headers_a = {
+        "Accept": "application/json, text/event-stream",
+        "Authorization": "Bearer " + GOOD_TOKEN,
+    }
+    headers_b = {
+        "Accept": "application/json, text/event-stream",
+        "Authorization": "Bearer " + other_token,
+    }
+    with _client(wrapped, base_url="http://127.0.0.1:50826") as client:
+        init_a = client.post("/mcp", json=_mcp_initialize_body(), headers=headers_a)
+        assert init_a.status_code == 200
+        session_a = init_a.headers["mcp-session-id"]
+        session_a_headers = dict(headers_a, **{
+            "mcp-session-id": session_a,
+            "mcp-protocol-version": "2025-03-26",
+        })
+        initialized_a = client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+            headers=session_a_headers,
+        )
+        assert initialized_a.status_code == 202
+
+        # token B 不能复用 token A 创建的 Mcp-Session-Id。
+        hijack = dict(headers_b, **{
+            "mcp-session-id": session_a,
+            "mcp-protocol-version": "2025-03-26",
+        })
+        stolen = client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=hijack
+        )
+        assert stolen.status_code == 404
+        assert "smart3w_fetch" not in stolen.text
+
+        # token A 仍可正常使用自己的会话。
+        listed_a = client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 3, "method": "tools/list"}, headers=session_a_headers
+        )
+        assert listed_a.status_code == 200
+        assert "smart3w_fetch" in listed_a.text
+
+        # token B 新建自己的会话可行，且会话 id 与 A 不同。
+        init_b = client.post("/mcp", json=_mcp_initialize_body(), headers=headers_b)
+        assert init_b.status_code == 200
+        session_b = init_b.headers["mcp-session-id"]
+        assert session_b != session_a
+
+        # 只带 B 自己的会话可用，仍不能劫持 A 的会话。
+        session_b_headers = dict(headers_b, **{
+            "mcp-session-id": session_b,
+            "mcp-protocol-version": "2025-03-26",
+        })
+        listed_b = client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 4, "method": "tools/list"}, headers=session_b_headers
+        )
+        assert listed_b.status_code == 200
+        stolen_again = client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 5, "method": "tools/list"}, headers=hijack
+        )
+        assert stolen_again.status_code == 404
+
+
+def test_auth_middleware_sets_mcp_user_and_restores_scope():
+    import asyncio
+
+    sentinel = object()
+    seen = {}
+    unauthorized_seen = []
+
+    async def app(scope, receive, send):
+        if scope["path"] == "/mcp":
+            seen["user"] = scope.get("user")
+            seen["owner"] = auth.current_owner()
+        else:
+            unauthorized_seen.append(scope.get("user"))
+        await _ok_app(scope, receive, send)
+
+    wrapped = auth.BearerAuthMiddleware(app, auth.TokenRegistry([GOOD_TOKEN]))
+
+    async def call(path: str, headers):
+        scope = {"type": "http", "path": path, "method": "GET", "headers": headers, "user": sentinel}
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        await wrapped(scope, receive, send)
+        return scope, sent
+
+    async def run():
+        auth_headers = [(b"authorization", ("Bearer " + GOOD_TOKEN).encode("latin-1"))]
+        scope_auth, sent_auth = await call("/mcp", auth_headers)
+        assert sent_auth[0]["status"] == 200
+        assert scope_auth["user"] is sentinel
+        assert auth.current_owner() == auth.OWNER_LOCAL
+
+        # 未认证请求保持 401 且不向下游传入 user。
+        scope_unauth, sent_unauth = await call("/mcp", [])
+        assert sent_unauth[0]["status"] == 401
+        assert scope_unauth["user"] is sentinel
+        assert unauthorized_seen == []
+
+        # /healthz 直接返回，不受鉴权上下文影响。
+        scope_health, sent_health = await call("/healthz", [])
+        assert sent_health[0]["status"] == 200
+        assert scope_health["user"] is sentinel
+
+        # 原有 user 为 None 时，finally 后应将新增的 user 键移除。
+        scope_none = {"type": "http", "path": "/mcp", "method": "GET", "headers": auth_headers}
+        sent_none = []
+
+        async def receive_none():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send_none(message):
+            sent_none.append(message)
+
+        await wrapped(scope_none, receive_none, send_none)
+        assert "user" not in scope_none
+
+    asyncio.run(run())
+
+    from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+
+    assert isinstance(seen["user"], AuthenticatedUser)
+    assert seen["user"].access_token.client_id == auth.token_owner(GOOD_TOKEN)
+    assert seen["user"].access_token.token == auth.token_owner(GOOD_TOKEN)
+    assert seen["user"].access_token.token != GOOD_TOKEN
+    assert seen["user"].scopes == []
+    assert seen["owner"] == auth.token_owner(GOOD_TOKEN)
+    assert GOOD_TOKEN not in repr(seen["user"].access_token)
+
+
 def test_token_registry_maps_owner_and_rejects_unknown():
     registry = auth.TokenRegistry([GOOD_TOKEN, "unit-token-gamma-444555"])
     assert len(registry) == 2

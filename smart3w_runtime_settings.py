@@ -7,8 +7,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -190,7 +193,7 @@ RUNTIME_KEYS: tuple[str, ...] = tuple(spec.key for spec in RUNTIME_SPECS)
 RUNTIME_DEFAULTS: dict[str, int] = {spec.key: spec.default for spec in RUNTIME_SPECS}
 
 _RESET_HOOKS_LOCK = threading.RLock()
-_RESET_HOOKS: list[Callable[[], None]] = []
+_RESET_HOOKS: list[tuple[Callable[..., None], frozenset[str] | None]] = []
 
 
 class RuntimeSettingsError(ValueError):
@@ -307,6 +310,28 @@ def effective_runtime_settings() -> dict[str, int]:
     return result
 
 
+def runtime_settings_digest(keys: Iterable[str] | str | None = None) -> str:
+    """返回选定生效运行期设置的稳定 SHA-256 摘要，供结果缓存键隔离语义变化。"""
+    effective = effective_runtime_settings()
+    if keys is None:
+        selected = effective
+    else:
+        if isinstance(keys, str):
+            raw_keys: list[str] = [keys]
+        else:
+            try:
+                raw_keys = list(keys)
+            except TypeError as exc:
+                raise RuntimeSettingsError("运行期设置摘要 keys 必须是字符串序列") from exc
+        selected = {}
+        for key in raw_keys:
+            if not isinstance(key, str) or key not in effective:
+                raise RuntimeSettingsError("运行期设置摘要包含未知设置项")
+            selected[key] = effective[key]
+    encoded = json.dumps(selected, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def runtime_settings_state() -> dict[str, Any]:
     """WebUI 状态：每个字段的生效值、保存值、环境/默认来源与范围。"""
     saved = _saved_overrides()
@@ -349,21 +374,47 @@ def runtime_settings_state() -> dict[str, Any]:
     return {"fields": fields}
 
 
-def register_reset_hook(hook: Callable[[], None]) -> None:
-    """注册保存后清理运行缓存的回调（同一回调只注册一次）。"""
+def register_reset_hook(
+    hook: Callable[..., None], keys: Iterable[str] | str | None = None
+) -> None:
+    """注册保存后的回调（同一回调只注册一次）。
+
+    ``keys=None`` 保留旧语义：保存任意设置都无参调用；传入设置名集合时仅在这些
+    设置的**生效值**发生变化时调用，并把变更集合传给回调。
+    """
     if not callable(hook):
         raise TypeError("reset hook 必须可调用")
+    scope: frozenset[str] | None
+    if keys is None:
+        scope = None
+    else:
+        if isinstance(keys, str):
+            raw_keys: list[str] = [keys]
+        else:
+            try:
+                raw_keys = list(keys)
+            except TypeError as exc:
+                raise TypeError("reset hook 的 keys 必须是字符串集合") from exc
+        normalized: set[str] = set()
+        for key in raw_keys:
+            if not isinstance(key, str) or key not in RUNTIME_SPECS_BY_KEY:
+                raise RuntimeSettingsError("reset hook 的 keys 包含未知运行期设置项")
+            normalized.add(key)
+        scope = frozenset(normalized)
     with _RESET_HOOKS_LOCK:
-        if hook not in _RESET_HOOKS:
-            _RESET_HOOKS.append(hook)
+        if not any(existing is hook or existing == hook for existing, _scope in _RESET_HOOKS):
+            _RESET_HOOKS.append((hook, scope))
 
 
-def _run_reset_hooks() -> None:
+def _run_reset_hooks(changed: frozenset[str] | None = None) -> None:
     with _RESET_HOOKS_LOCK:
         hooks = list(_RESET_HOOKS)
-    for hook in hooks:
+    for hook, scope in hooks:
         try:
-            hook()
+            if scope is None:
+                hook()
+            elif changed is None or (scope & changed):
+                hook(frozenset(RUNTIME_KEYS) if changed is None else changed)
         except Exception:  # noqa: BLE001 - 清理失败不回滚已保存配置
             pass
 
@@ -395,6 +446,9 @@ def set_runtime_settings(updates: object) -> dict[str, Any]:
                 runtime[key] = value
         config["runtime"] = runtime
 
+    before = effective_runtime_settings()
     saved = _mutate(mutate)
-    _run_reset_hooks()
+    after = effective_runtime_settings()
+    changed = frozenset(key for key in RUNTIME_KEYS if before.get(key) != after.get(key))
+    _run_reset_hooks(changed)
     return saved

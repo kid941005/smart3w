@@ -84,8 +84,23 @@ PROVIDER_META: dict[str, dict[str, str]] = provider_display_meta()
 # 旧形状展示元数据（label/description/docs_url/accent/monogram），由 smart3w_provider_meta 派生。
 
 
+class WebUISessionCapacityError(RuntimeError):
+    """全表会话容量已满，且当前 owner 没有可淘汰的自有会话。"""
+
+
 class WebUISessionStore:
-    """进程内管理台会话表：随机 token、空闲/绝对过期、容量上限与显式撤销。"""
+    """进程内管理台会话表：随机 token、创建时固定 TTL 的绝对过期、按 owner 的容量上限与显式撤销。
+
+    过期语义：会话只在 create 时写入 `expires_at = created_at + ttl_seconds`，
+    访问/验证不会滑动续期；到期后由 owner_for/create 惰性清理。
+
+    容量语义：
+    - 每个 owner 最多保留 `max_sessions` 个活跃会话，超出时只淘汰该 owner
+      最早到期的会话；
+    - 全表上限 `max_total_sessions`（默认 `max_sessions * 8`，用于内存保护）。
+      全表已满时仍只淘汰当前 owner 自己的旧会话；若当前 owner 没有自有会话
+      可淘汰，则拒绝新建并抛出 WebUISessionCapacityError，绝不驱逐其他 owner。
+    """
 
     COOKIE_NAME = "smart3w_ui_session"
 
@@ -94,6 +109,7 @@ class WebUISessionStore:
         ttl_seconds: int = 12 * 3600,
         max_sessions: int = 128,
         clock: Callable[[], float] | None = None,
+        max_total_sessions: int | None = None,
     ) -> None:
         try:
             ttl = int(ttl_seconds)
@@ -105,6 +121,15 @@ class WebUISessionStore:
             limit = 128
         self.ttl_seconds = max(60, min(ttl, 7 * 24 * 3600))
         self.max_sessions = max(1, min(limit, 4096))
+        if max_total_sessions is None:
+            total_limit = self.max_sessions * 8
+        else:
+            try:
+                total_limit = int(max_total_sessions)
+            except (TypeError, ValueError):
+                total_limit = self.max_sessions * 8
+        # 全表上限至少容纳单个 owner 的配额；上限 65536 防止配置异常放大内存。
+        self.max_total_sessions = max(self.max_sessions, min(total_limit, 65536))
         self._clock = clock or time.time
         self._sessions: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
@@ -114,14 +139,28 @@ class WebUISessionStore:
         for token in expired:
             self._sessions.pop(token, None)
 
+    def _owned_locked(self, owner: str) -> list[str]:
+        return [token for token, item in self._sessions.items() if item["owner"] == owner]
+
+    def _evict_oldest_locked(self, tokens: list[str]) -> None:
+        # 同 TTL 下 expires_at 相同时按插入顺序取最早创建者（dict 保序，min 取首个）。
+        victim = min(tokens, key=lambda token: self._sessions[token]["expires_at"])
+        self._sessions.pop(victim, None)
+
     def create(self, owner: str) -> str:
         token = secrets.token_urlsafe(32)
         now = self._clock()
+        owner = str(owner)
         with self._lock:
             self._purge_locked(now)
-            if len(self._sessions) >= self.max_sessions:
-                oldest = min(self._sessions, key=lambda item: self._sessions[item]["expires_at"])
-                self._sessions.pop(oldest, None)
+            owned = self._owned_locked(owner)
+            if len(owned) >= self.max_sessions:
+                self._evict_oldest_locked(owned)
+                owned = self._owned_locked(owner)
+            if len(self._sessions) >= self.max_total_sessions:
+                if not owned:
+                    raise WebUISessionCapacityError("WebUI 会话容量已满")
+                self._evict_oldest_locked(owned)
             self._sessions[token] = {
                 "owner": owner,
                 "created_at": now,
@@ -542,7 +581,10 @@ def _make_routes(
             response = _error_response(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试")
             response.headers["Retry-After"] = "60"
             return response
-        session_token = sessions.create(owner)
+        try:
+            session_token = sessions.create(owner)
+        except WebUISessionCapacityError:
+            raise _HTTPProblem(503, "SESSION_CAPACITY", "管理台会话容量已满，请稍后再试") from None
         response = JSONResponse({"success": True})
         response.set_cookie(
             sessions.COOKIE_NAME,

@@ -4,6 +4,7 @@
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -64,16 +65,23 @@ from smart3w_discovery import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv
     same_site,
 )
 from smart3w_executors import isolate_mcp_tool
-from smart3w_fetch_cache import PersistentFetchCache, clear_persistent_fetch_cache
+from smart3w_fetch_cache import (
+    PersistentFetchCache,
+    clear_persistent_fetch_cache,
+    fsync_parent_dir,
+)
 from smart3w_fetch_utils import (
     DEFAULT_CACHE_SIZE,
     DEFAULT_CACHE_TTL,
     DEFAULT_RESPECT_ROBOTS,
     DomainRateLimiter,
+    FetchWaitCancelled,
     RobotsChecker,
     TTLCache,
+    allows_with_budget,
     apply_window,
     is_rate_limited,  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
+    wait_with_budget,
 )
 from smart3w_interact import (  # noqa: F401 - 供 smart3w_mcp_tools 通过 srv 动态访问
     InteractionError,
@@ -212,7 +220,21 @@ def _clear_runtime_caches() -> None:
     _sync_runtime_cache_limits()
 
 
-register_reset_hook(_clear_runtime_caches)
+def _on_runtime_settings_changed(changed: frozenset[str]) -> None:
+    """仅容量变化需要驱逐内存/持久缓存；TTL 与搜索语义变化由读取时校验/缓存键自然失效。"""
+    if "cache_max_entries" not in changed:
+        return
+    FETCH_CACHE.clear()
+    SEARCH_CACHE.clear()
+    store = PersistentFetchCache.from_env(
+        max_entries=int(get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE))
+    )
+    if store is not None:
+        store.trim()
+    _sync_runtime_cache_limits()
+
+
+register_reset_hook(_on_runtime_settings_changed, keys={"cache_max_entries"})
 
 mcp = MCPServer("smart3w", version=__version__)
 
@@ -817,15 +839,27 @@ def _run_fetch_file(
     if accept_html is None:
         accept_html = not compress
 
+    def _is_cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
     # robots 检查必须先于缓存：否则 robots 关闭时写入的缓存会绕过后续的 robots 开启请求
-    if respect_robots and not ROBOTS_CHECKER.allows(url):
-        return {
-            "success": False,
-            "url": url,
-            "mode": mode,
-            "error": "robots.txt 禁止抓取该 URL",
-            "error_code": "ROBOTS_BLOCKED",
-        }
+    if respect_robots:
+        try:
+            allowed = allows_with_budget(
+                ROBOTS_CHECKER, url, deadline=deadline, is_cancelled=_is_cancelled
+            )
+        except FetchWaitCancelled as exc:
+            raise FetchCancelledError(str(exc)) from exc
+        except TimeoutError as exc:
+            raise FetchTimeoutError("请求预算已耗尽，抓取已停止") from exc
+        if not allowed:
+            return {
+                "success": False,
+                "url": url,
+                "mode": mode,
+                "error": "robots.txt 禁止抓取该 URL",
+                "error_code": "ROBOTS_BLOCKED",
+            }
 
     if cancel_event is not None and cancel_event.is_set():
         raise FetchCancelledError("抓取已取消")
@@ -906,7 +940,14 @@ def _run_fetch_file(
                 _record_cache_event(EVENT_CONDITIONAL_REQUEST)
 
         def _execute_fetch_once() -> dict[str, Any]:
-            RATE_LIMITER.wait(url)
+            try:
+                wait_with_budget(
+                    RATE_LIMITER, url, deadline=deadline, is_cancelled=_is_cancelled
+                )
+            except FetchWaitCancelled as exc:
+                raise FetchCancelledError(str(exc)) from exc
+            except TimeoutError as exc:
+                raise FetchTimeoutError("请求预算已耗尽，抓取已停止") from exc
             if cancel_event is not None and cancel_event.is_set():
                 raise FetchCancelledError("抓取已取消")
             acquired = FETCH_SEMAPHORE.acquire(
@@ -1067,6 +1108,12 @@ def _compress_html_text(html: str) -> str | None:
 # 异步任务注册表：内存 + JSON 落盘；重启后未完成的任务会标记为失败。
 JOBS: dict[str, dict[str, Any]] = {}
 JOBS_LOCK = threading.Lock()
+JOBS_STATE_VERSION = 1
+# 启动加载状态文件的大小上限：超过时只警告并忽略，避免损坏/恶意文件拖垮启动。
+JOB_STATE_MAX_BYTES = 64 * 1024 * 1024
+JOB_ID_MAX_LEN = 128
+JOB_OWNER_MAX_LEN = 128
+JOB_ERROR_MAX_LEN = 8192
 JOB_MAX_KEEP = 50
 # 每 owner 最多保留 JOB_MAX_KEEP 条；全局硬上限用于兜底内存（跨 owner 只淘汰已完成任务）。
 JOB_MAX_TOTAL = 200
@@ -1113,18 +1160,65 @@ def _job_result_for_persist(result: object) -> object:
 
 
 def _job_view(job: dict, *, persist: bool = False) -> dict:
-    """返回可序列化的任务快照，不暴露内部锁/线程对象。"""
-    return {
+    """返回可序列化的任务快照，不暴露内部锁/线程对象。
+
+    对外快照不包含 owner；持久化记录保留 owner 供重启恢复租户隔离。
+    """
+    view = {
         "job_id": job["job_id"],
-        "owner": job.get("owner", OWNER_LOCAL),
         "status": job["status"],
         "created_at": job["created_at"],
         "started_at": job.get("started_at"),
         "finished_at": job.get("finished_at"),
         "cancel_requested": bool(job.get("cancel_requested")),
         "result": _job_result_for_persist(job.get("result")) if persist else job.get("result"),
-        "error": redact_secrets(job["error"]) if isinstance(job.get("error"), str) else job.get("error"),
+        "error": _job_error_for_view(job.get("error")),
     }
+    if persist:
+        view["owner"] = job.get("owner", OWNER_LOCAL)
+    return view
+
+
+def _job_error_for_view(error: object) -> object:
+    """脱敏并限制任务错误文本长度；非字符串保持原样（仅内存对象可能如此）。"""
+    if not isinstance(error, str):
+        return error
+    text = redact_secrets(error)
+    if len(text) > JOB_ERROR_MAX_LEN:
+        suffix = "…（已截断）"
+        text = text[: max(0, JOB_ERROR_MAX_LEN - len(suffix))] + suffix
+    return text
+
+
+def _job_timestamp(value: object) -> float | None:
+    """校验时间戳为有限数值（拒绝 bool/字符串/NaN/Infinity）；无效返回 None。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _sanitize_loaded_result(result: object) -> object:
+    """保证加载的任务结果可严格 JSON 序列化且不超过 JOB_RESULT_MAX_BYTES。"""
+    if result is None:
+        return None
+    encoded = None
+    try:
+        encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        pass
+    if encoded is not None and len(encoded.encode("utf-8", errors="replace")) <= JOB_RESULT_MAX_BYTES:
+        return result
+    marker = {"result_truncated": True, "note": "任务结果无效或过大，加载时已丢弃"}
+    marker_encoded = json.dumps(marker, ensure_ascii=False)
+    if len(marker_encoded.encode("utf-8", errors="replace")) <= JOB_RESULT_MAX_BYTES:
+        return marker
+    return None
+
+
 
 
 def _persist_jobs_locked() -> None:
@@ -1134,7 +1228,10 @@ def _persist_jobs_locked() -> None:
     cancel_event 等运行期对象不会写入文件。
     """
     try:
-        payload = {"version": 1, "jobs": [_job_view(job, persist=True) for job in JOBS.values()]}
+        payload = {
+            "version": JOBS_STATE_VERSION,
+            "jobs": [_job_view(job, persist=True) for job in JOBS.values()],
+        }
         JOB_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_path = tempfile.mkstemp(
             dir=str(JOB_STATE_PATH.parent), prefix=".jobs-", suffix=".tmp"
@@ -1145,6 +1242,7 @@ def _persist_jobs_locked() -> None:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_path, JOB_STATE_PATH)
+            fsync_parent_dir(JOB_STATE_PATH.parent)
         except BaseException:
             Path(tmp_path).unlink(missing_ok=True)
             raise
@@ -1157,58 +1255,160 @@ def _persist_jobs_locked() -> None:
 
 
 def _load_jobs() -> None:
-    """启动时加载任务快照；queued/running 视为已中断并标记 failed。"""
-    if not JOB_STATE_PATH.exists():
-        return
+    """启动时加载任务快照；queued/running 视为已中断并标记 failed。
+
+    状态文件不可信：读取前限制大小，只接受 JOBS_STATE_VERSION 对应的对象结构，
+    逐条校验字段类型；任何解析/校验/排序异常只记 warning，不阻止服务启动。
+    """
+    skipped = 0
     try:
+        try:
+            stat_result = JOB_STATE_PATH.stat()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            _jobs_logger.warning(
+                "任务状态文件不可访问 path=%s error=%s",
+                redact_secrets(str(JOB_STATE_PATH)),
+                redact_secrets(str(exc)),
+            )
+            return
+        if stat_result.st_size > JOB_STATE_MAX_BYTES:
+            _jobs_logger.warning(
+                "任务状态文件过大，已忽略 path=%s size=%d limit=%d",
+                redact_secrets(str(JOB_STATE_PATH)),
+                stat_result.st_size,
+                JOB_STATE_MAX_BYTES,
+            )
+            return
         raw = json.loads(JOB_STATE_PATH.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            _jobs_logger.warning(
+                "任务状态文件结构无效，已忽略 path=%s", redact_secrets(str(JOB_STATE_PATH))
+            )
+            return
+        version = raw.get("version")
+        if isinstance(version, bool) or not isinstance(version, int) or version != JOBS_STATE_VERSION:
+            _jobs_logger.warning(
+                "任务状态文件版本不受支持，已忽略 path=%s version=%r",
+                redact_secrets(str(JOB_STATE_PATH)),
+                version,
+            )
+            return
+        items = raw.get("jobs")
+        if not isinstance(items, list):
+            _jobs_logger.warning(
+                "任务状态文件 jobs 字段无效，已忽略 path=%s", redact_secrets(str(JOB_STATE_PATH))
+            )
+            return
+
+        loaded: list[dict] = []
+        seen_ids: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            job_id = item.get("job_id")
+            if (
+                not isinstance(job_id, str)
+                or not job_id.strip()
+                or len(job_id) > JOB_ID_MAX_LEN
+                or job_id in seen_ids
+            ):
+                skipped += 1
+                continue
+            status = item.get("status")
+            if status not in ("queued", "running", "completed", "failed", "cancelled"):
+                skipped += 1
+                continue
+            created_at = _job_timestamp(item.get("created_at"))
+            if created_at is None:
+                skipped += 1
+                continue
+            started_raw = item.get("started_at")
+            started_at: float | None = None
+            if started_raw is not None:
+                started_at = _job_timestamp(started_raw)
+                if started_at is None:
+                    skipped += 1
+                    continue
+            finished_raw = item.get("finished_at")
+            finished_at: float | None = None
+            if finished_raw is not None:
+                finished_at = _job_timestamp(finished_raw)
+                if finished_at is None:
+                    skipped += 1
+                    continue
+            cancel_requested = item.get("cancel_requested", False)
+            if not isinstance(cancel_requested, bool):
+                skipped += 1
+                continue
+            raw_owner = item.get("owner")
+            if raw_owner is None or raw_owner == "":
+                owner = OWNER_LOCAL
+            elif isinstance(raw_owner, str):
+                owner = raw_owner.strip()
+                if not owner:
+                    owner = OWNER_LOCAL
+                elif len(owner) > JOB_OWNER_MAX_LEN:
+                    skipped += 1
+                    continue
+            else:
+                skipped += 1
+                continue
+            error = item.get("error")
+            if error is not None:
+                if not isinstance(error, str) or len(error) > JOB_ERROR_MAX_LEN:
+                    skipped += 1
+                    continue
+                error = _job_error_for_view(error)
+            result = item.get("result")
+            if result is not None:
+                result = _sanitize_loaded_result(result)
+            seen_ids.add(job_id)
+            job = {
+                "job_id": job_id,
+                "status": status,
+                "created_at": created_at,
+                "started_at": started_at,
+                "finished_at": finished_at,
+                "cancel_requested": cancel_requested,
+                "owner": owner,
+                "result": result,
+                "error": error,
+                "cancel_event": threading.Event(),
+            }
+            if status in ("queued", "running"):
+                job["status"] = "failed"
+                job["error"] = "服务重启，任务已中断，请重新提交"
+                job["finished_at"] = time.time()
+            loaded.append(job)
+        loaded.sort(key=lambda value: value["created_at"])
+        # 按 owner 分别保留最近 JOB_MAX_KEEP 条，再应用全局上限；避免启动加载时只截断全局尾部。
+        kept: list[dict] = []
+        per_owner: dict[str, int] = {}
+        for job in reversed(loaded):
+            owner = job["owner"]
+            if per_owner.get(owner, 0) >= JOB_MAX_KEEP:
+                continue
+            if len(kept) >= JOB_MAX_TOTAL:
+                break
+            per_owner[owner] = per_owner.get(owner, 0) + 1
+            kept.append(job)
+        kept.reverse()
     except Exception as exc:  # noqa: BLE001 - 损坏的状态文件不应阻止服务启动
         _jobs_logger.warning(
-            "任务状态文件读取失败 path=%s error=%s",
+            "任务状态文件读取/校验失败，已忽略 path=%s error=%s",
             redact_secrets(str(JOB_STATE_PATH)),
             redact_secrets(str(exc)),
         )
         return
-    items = raw.get("jobs") if isinstance(raw, dict) else raw
-    if not isinstance(items, list):
-        return
-    loaded: list[dict] = []
-    for item in items:
-        if not isinstance(item, dict) or not isinstance(item.get("job_id"), str):
-            continue
-        status = item.get("status")
-        if status not in ("queued", "running", "completed", "failed", "cancelled"):
-            continue
-        job = {
-            "job_id": item["job_id"],
-            "status": status,
-            "created_at": item.get("created_at") or time.time(),
-            "started_at": item.get("started_at"),
-            "finished_at": item.get("finished_at"),
-            "cancel_requested": bool(item.get("cancel_requested")),
-            "owner": item.get("owner") or OWNER_LOCAL,
-            "result": item.get("result"),
-            "error": redact_secrets(item["error"]) if isinstance(item.get("error"), str) else item.get("error"),
-            "cancel_event": threading.Event(),
-        }
-        if status in ("queued", "running"):
-            job["status"] = "failed"
-            job["error"] = "服务重启，任务已中断，请重新提交"
-            job["finished_at"] = time.time()
-        loaded.append(job)
-    loaded.sort(key=lambda value: value.get("created_at") or 0)
-    # 按 owner 分别保留最近 JOB_MAX_KEEP 条，再应用全局上限；避免启动加载时只截断全局尾部。
-    kept: list[dict] = []
-    per_owner: dict[str, int] = {}
-    for job in reversed(loaded):
-        owner = str(job.get("owner") or OWNER_LOCAL)
-        if per_owner.get(owner, 0) >= JOB_MAX_KEEP:
-            continue
-        if len(kept) >= JOB_MAX_TOTAL:
-            break
-        per_owner[owner] = per_owner.get(owner, 0) + 1
-        kept.append(job)
-    kept.reverse()
+    if skipped:
+        _jobs_logger.warning(
+            "任务状态文件包含 %d 个无效条目，已忽略 path=%s",
+            skipped,
+            redact_secrets(str(JOB_STATE_PATH)),
+        )
     with JOBS_LOCK:
         for job in kept:
             JOBS[job["job_id"]] = job

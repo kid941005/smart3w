@@ -1018,12 +1018,32 @@ def test_fake_windows_lock_backend_retry_timeout_and_errors(tmp_path, monkeypatc
     fake = _FakeMsvcrt()
     monkeypatch.setattr(fetch_cache, '_LOCK_BACKEND', 'windows')
     monkeypatch.setattr(fetch_cache, '_msvcrt', fake)
+    real_time = fetch_cache.time
+
+    class _FakeLockClock:
+        def __init__(self):
+            self.now = 1000.0
+            self.sleeps: list[float] = []
+
+        def monotonic(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.sleeps.append(seconds)
+            self.now += seconds
+
+        def __getattr__(self, name):
+            return getattr(real_time, name)
+
+    clock = _FakeLockClock()
+    monkeypatch.setattr(fetch_cache, 'time', clock)
     cache = tmp_path / 'fake-win.json'
     store = fetch_cache.PersistentFetchCache(cache, lock_timeout=0.2)
     fake.fail_busy = 2
-    started = time.monotonic()
     assert store.put('k', _result('k')) is True
-    assert time.monotonic() - started >= 0.015
+    # Two busy attempts each wait one deterministic poll interval (never wall clock).
+    assert clock.sleeps == [fetch_cache._LOCK_POLL_INTERVAL_SECONDS] * 2
+    assert clock.now == 1000.0 + 2 * fetch_cache._LOCK_POLL_INTERVAL_SECONDS
     assert [mode for _fd, mode, _n in fake.calls] == [fake.LK_NBLCK] * 3 + [fake.LK_UNLCK]
     assert all(nbytes == 1 for _fd, _mode, nbytes in fake.calls)
     assert fake.offsets == [0, 0, 0, 0]
@@ -1034,11 +1054,11 @@ def test_fake_windows_lock_backend_retry_timeout_and_errors(tmp_path, monkeypatc
     try:
         fake.held[_FakeMsvcrt._key(other_fd)] = other_fd
         short = fetch_cache.PersistentFetchCache(cache, lock_timeout=0.08)
-        started = time.monotonic()
+        started = clock.monotonic()
         assert short.lookup('k') is None
         assert short.put('k2', _result('k2')) is False
         held_view = short.get_metrics()
-        elapsed = time.monotonic() - started
+        elapsed = clock.monotonic() - started
         assert elapsed < 1.0
         assert held_view['lock_timeouts'] == 3
         assert held_view['lookup_misses'] == 1

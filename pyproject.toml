@@ -71,6 +71,8 @@ ignore = ["E501"]
 python_version = "3.10"
 files = [
     "smart3w_activity.py",
+    "smart3w_auth.py",
+    "smart3w_budget.py",
     "mcp_server.py",
     "smart3w_benchmark.py",
     "smart3w_cancellation.py",
@@ -113,6 +115,7 @@ files = [
     "smart3w_runtime_settings.py",
     "smart3w_url_utils.py",
     "smart3w_webui.py",
+    "smart3w_webui_page.py",
     "smart3w_version.py",
     "smart3w_mcp_tools",
 ]

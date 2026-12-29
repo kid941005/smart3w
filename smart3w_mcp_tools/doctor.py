@@ -1,6 +1,23 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
+from collections.abc import Mapping
+from typing import Any
+
 from smart3w_mcp_tools._server import srv
 from smart3w_provider_config import effective_searxng_instance
+from smart3w_redact import redact_secrets, sanitize_error
+
+
+def _redact_value(value: object) -> Any:
+    """递归脱敏字符串，保留原有字段结构与非字符串值（脱敏错误/诊断输出）。"""
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, Mapping):
+        return {key: _redact_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_value(item) for item in value)
+    return value
 
 
 def _check_search_health() -> dict[str, object]:
@@ -9,7 +26,7 @@ def _check_search_health() -> dict[str, object]:
     try:
         data = srv.search_web("smart3w", count=3, instance=instance)
     except Exception as exc:  # pragma: no cover - 诊断信息不应导致工具失败
-        return {"status": "error", "success": False, "error": str(exc)}
+        return {"status": "error", "success": False, "error": sanitize_error(exc)}
     summary: dict[str, object] = {
         "status": "ok" if data.get("success") else "error",
         "success": bool(data.get("success")),
@@ -21,7 +38,8 @@ def _check_search_health() -> dict[str, object]:
         summary["unresponsive_engines"] = unresponsive
         summary["status"] = "degraded"
     if not data.get("success"):
-        summary["error"] = data.get("error")
+        raw_error = data.get("error")
+        summary["error"] = sanitize_error(raw_error) if raw_error is not None else None
     return summary
 
 
@@ -50,8 +68,14 @@ def smart3w_doctor(check_search: bool = False, format: str = "json") -> dict[str
     try:
         output = srv._run_fetch(args)
     except srv.FetchError as exc:
-        return {"success": False, "error": str(exc), "error_code": exc.error_code}
-    result: dict[str, object] = {"success": True, "output": output.strip()}
+        return {
+            "success": False,
+            "error": sanitize_error(exc),
+            "error_code": exc.error_code,
+        }
+    # doctor 子进程 stdout 可能带出环境/代理/URL/userinfo 等敏感信息；
+    # 成功字段保留原格式，只对字符串做脱敏替换。
+    result: dict[str, object] = {"success": True, "output": redact_secrets(output.strip())}
     # 只读健康快照：API key 数量、按 key 的冷却分类与剩余时间；不发起额外请求。
     try:
         result["providers"] = srv.provider_health_status()
@@ -73,7 +97,7 @@ def smart3w_doctor(check_search: bool = False, format: str = "json") -> dict[str
 
         result["rust"] = smart3w_rust.doctor()
     except Exception as exc:  # pragma: no cover - 诊断信息不应导致工具失败
-        result["rust"] = {"available": False, "error": str(exc)}
+        result["rust"] = {"available": False, "error": sanitize_error(exc)}
     try:
         from smart3w_activity import activity_snapshot
         from smart3w_auth import current_owner
@@ -89,4 +113,6 @@ def smart3w_doctor(check_search: bool = False, format: str = "json") -> dict[str
         except Exception as exc:  # pragma: no cover - 诊断文本生成不应导致工具失败
             return {"success": True, "format": "text", "diagnostics": f"Smart3W diagnostics unavailable (errorType: {type(exc).__name__})\n"}
         return {"success": True, "format": "text", "diagnostics": diagnostics}
-    return result
+    # 防御性兜底：providers/cache/activity/search/rust 中的任意错误或字段
+    # 都不得把凭据原样带到 JSON 输出；不删除字段、不改变非敏感值。
+    return _redact_value(result)

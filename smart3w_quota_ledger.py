@@ -19,18 +19,26 @@ import logging
 import os
 import tempfile
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from smart3w_cancellation import attempt_cancelled
+from smart3w_fetch_cache import (
+    DEFAULT_LOCK_TIMEOUT_SECONDS,
+    cross_process_file_lock,
+    fsync_parent_dir,
+)
 from smart3w_provider_config import provider_config_path
 
 LOGGER = logging.getLogger(__name__)
 
 LEDGER_VERSION = 1
 LEDGER_FILENAME = "provider_usage_ledger.json"
+LEDGER_LOCK_FILENAME = ".provider_usage_ledger.lock"
+LEDGER_LOCK_TIMEOUT_SECONDS = DEFAULT_LOCK_TIMEOUT_SECONDS
 MAX_LEDGER_BYTES = 256 * 1024
 MAX_RECORDED_USAGE = 1_000_000_000
 
@@ -249,6 +257,7 @@ def _write_ledger(data: dict[str, Any]) -> None:
             os.fsync(handle.fileno())
         os.replace(temp_path, path)
         temp_path = ""
+        fsync_parent_dir(path.parent)
         if os.name != "nt":
             try:
                 os.chmod(path, 0o600)
@@ -262,6 +271,24 @@ def _write_ledger(data: dict[str, Any]) -> None:
                 os.unlink(temp_path)
             except OSError:
                 pass
+
+
+@contextmanager
+def _ledger_file_lock(path: Path) -> Iterator[None]:
+    """账本读改写期间的跨进程排他锁；失败统一转 QuotaLedgerError 供上层告警降级。"""
+    try:
+        lock_cm = cross_process_file_lock(
+            path,
+            lock_path=path.with_name(LEDGER_LOCK_FILENAME),
+            timeout=LEDGER_LOCK_TIMEOUT_SECONDS,
+        )
+        lock_cm.__enter__()
+    except Exception as exc:  # noqa: BLE001 - 锁故障不能影响已成功的搜索
+        raise QuotaLedgerError(f"无法获取本地用量账本文件锁: {exc}") from exc
+    try:
+        yield
+    finally:
+        lock_cm.__exit__(None, None, None)
 
 
 def record_quota_usage(provider: str, *, now: datetime | None = None, count: int = 1) -> bool:
@@ -282,15 +309,16 @@ def record_quota_usage(provider: str, *, now: datetime | None = None, count: int
     period_key = _iso_utc(period_start)
     try:
         with _LEDGER_LOCK:
-            ledger = _read_ledger()
-            existing = ledger["buckets"].get(bucket_key)
-            used = int(existing["used"]) if existing and existing.get("period_start") == period_key else 0
-            ledger["buckets"][bucket_key] = {
-                "period_start": period_key,
-                "used": min(MAX_RECORDED_USAGE, used + count),
-                "updated_at": now_utc.isoformat(),
-            }
-            _write_ledger(ledger)
+            with _ledger_file_lock(quota_ledger_path()):
+                ledger = _read_ledger()
+                existing = ledger["buckets"].get(bucket_key)
+                used = int(existing["used"]) if existing and existing.get("period_start") == period_key else 0
+                ledger["buckets"][bucket_key] = {
+                    "period_start": period_key,
+                    "used": min(MAX_RECORDED_USAGE, used + count),
+                    "updated_at": now_utc.isoformat(),
+                }
+                _write_ledger(ledger)
         return True
     except QuotaLedgerError as exc:
         LOGGER.warning("Smart3W 本地额度计量未写入（不影响搜索）: %s", exc)

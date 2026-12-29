@@ -43,6 +43,7 @@ from smart3w_page_quality import assess_page_quality
 from smart3w_query import parse_query
 from smart3w_redact import redact_secrets, sanitize_error
 from smart3w_search_providers import KEYLESS_PROVIDERS, PROVIDERS
+from smart3w_url_utils import url_policy_error
 from smart3w_version import __version__
 
 DEFAULT_LIVE_MANIFEST = (
@@ -143,7 +144,11 @@ def _require_unit_interval(value: object, label: str) -> float:
 
 
 def is_public_url(url: object) -> bool:
-    """仅接受带公网主机名的 http(s) URL；拒绝本机、私网、保留地址与 userinfo。"""
+    """离线字面预筛：只接受看起来公网的 http(s) URL，不做 DNS/白名单查询。
+
+    真实抓取前还会由 ``_run_fetch_once`` 调用 ``url_policy_error(allow_private=False)``
+    做生产级 DNS/私网/白名单校验，避免离线 manifest 校验依赖公网 DNS。
+    """
     if not isinstance(url, str) or not url.strip():
         return False
     try:
@@ -667,6 +672,23 @@ def _run_fetch_once(
         raise ValueError(f"不允许的抓取模式: {mode}")
     if not is_public_url(url):
         raise ValueError("真实抓取只允许公网 http(s) URL")
+    # 启动任何子进程之前，用生产 URL 策略同步校验 DNS 解析、私网与白名单；
+    # 解析到内网/保留地址或校验异常时返回结构化失败，绝不拉起 fetch.sh。
+    try:
+        url_error = url_policy_error(url, allow_private=False)
+    except Exception as exc:
+        url_error = f"URL 策略校验异常: {sanitize_error(exc)}"
+    if url_error:
+        return FetchAttempt(
+            rc=2,
+            content="",
+            elapsed_ms=0,
+            method="unknown",
+            http_status=None,
+            content_type="",
+            final_url=_display_url(url),
+            error=sanitize_error(f"URL 策略拒绝: {url_error}"),
+        )
     bash = _find_bash()
     if bash is None:
         return FetchAttempt(
@@ -2215,3 +2237,14 @@ def render_live_markdown(report: Mapping[str, Any]) -> str:
         ]
     )
     return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI 入口：委托给 smart3w_benchmark.main，避免循环导入与静默空跑。"""
+    from smart3w_benchmark import main as benchmark_main
+
+    return benchmark_main(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -96,7 +96,9 @@ def test_record_increments_persists_and_merges_doubao_search_and_fetch_buckets()
     assert saved["buckets"]["anysearch"]["used"] == 1
     assert saved["buckets"]["anysearch"]["period_start"] == "2026-12-22T00:00:00+00:00"
     # 没有任何临时文件遗留，且文件不包含任何凭据/环境信息。
-    assert [path.name for path in ql.quota_ledger_path().parent.iterdir()] == [ql.LEDGER_FILENAME]
+    assert sorted(path.name for path in ql.quota_ledger_path().parent.iterdir()) == sorted(
+        [ql.LEDGER_FILENAME, ql.LEDGER_LOCK_FILENAME]
+    )
     assert "key" not in json.dumps(saved).lower()
 
 
@@ -221,7 +223,9 @@ def test_corrupt_or_invalid_ledger_is_reported_unknown_and_never_overwritten(raw
         assert ql.record_quota_usage("yuanbao", now=now) is False
     assert "不影响搜索" in caplog.text
     assert path.read_text(encoding="utf-8") == raw
-    assert [entry.name for entry in path.parent.iterdir()] == [ql.LEDGER_FILENAME]
+    assert sorted(entry.name for entry in path.parent.iterdir()) == sorted(
+        [ql.LEDGER_FILENAME, ql.LEDGER_LOCK_FILENAME]
+    )
 
 
 def test_oversized_and_directory_ledgers_fail_closed(_isolated_ledger):
@@ -257,7 +261,9 @@ def test_write_failures_return_false_and_do_not_leave_partial_files(monkeypatch,
     with caplog.at_level("WARNING"):
         assert ql.record_quota_usage("yuanbao", now=now) is False
     assert path.read_bytes() == original
-    assert [entry.name for entry in path.parent.iterdir()] == [ql.LEDGER_FILENAME]
+    assert sorted(entry.name for entry in path.parent.iterdir()) == sorted(
+        [ql.LEDGER_FILENAME, ql.LEDGER_LOCK_FILENAME]
+    )
     assert "不影响搜索" in caplog.text
     monkeypatch.setattr(ql.os, "replace", real_replace)
 
@@ -301,7 +307,9 @@ def test_real_concurrent_file_writes_keep_valid_json(_isolated_ledger):
     saved = json.loads(ql.quota_ledger_path().read_text(encoding="utf-8"))
     assert saved["buckets"]["anysearch"]["used"] == 18
     assert _items(ql.local_quota_state(now=now))["anysearch"]["remaining"] == 1982
-    assert [entry.name for entry in ql.quota_ledger_path().parent.iterdir()] == [ql.LEDGER_FILENAME]
+    assert sorted(entry.name for entry in ql.quota_ledger_path().parent.iterdir()) == sorted(
+        [ql.LEDGER_FILENAME, ql.LEDGER_LOCK_FILENAME]
+    )
 
 
 def test_valid_aware_timestamps_are_normalized_to_canonical_utc(_isolated_ledger):
@@ -340,4 +348,3 @@ def test_posix_permissions_are_owner_only(tmp_path, monkeypatch):
     monkeypatch.setenv("SMART3W_PROVIDER_CONFIG_FILE", str(tmp_path / "config" / "provider_config.json"))
     assert ql.record_quota_usage("yuanbao") is True
     assert ql.quota_ledger_path().stat().st_mode & 0o777 == 0o600
-

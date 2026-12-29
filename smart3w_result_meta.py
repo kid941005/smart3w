@@ -1,7 +1,8 @@
 """统一搜索结果附加元数据契约（纯函数，不修改现有结果字段）。
 
 主代理在搜索出口调用 ``build_result_meta`` 派生附加元数据；本模块不读写文件、
-不访问网络、不读取环境变量，输出只取决于入参与 result 中已有字段。
+不访问网络，输出只取决于入参与 result 中已有字段（failureReason 会经
+``smart3w_redact.redact_secrets`` 脱敏，其中环境凭据精确替换会读取当前环境）。
 
 公开 API:
 - ``build_result_meta(result, *, latency_ms=None, engine_used="", fallback_chain=None,
@@ -43,6 +44,8 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+from smart3w_redact import redact_secrets
 
 RESULT_META_KEY = "resultMeta"
 
@@ -127,16 +130,22 @@ def _derive_failure_reason(
     failed: bool,
     provider_failures: object,
 ) -> str | None:
-    candidate = arg_reason or _as_str(result.get("failure_reason")) or _extract_failure_text(result.get("failure"))
+    # 所有失败原因片段在拼接/截断前统一脱敏，避免上游异常携带 token、URL userinfo
+    # 或 Authorization 头进入 resultMeta.failureReason。
+    candidate = (
+        redact_secrets(arg_reason) if arg_reason else ""
+    ) or redact_secrets(_as_str(result.get("failure_reason"))) or redact_secrets(
+        _extract_failure_text(result.get("failure"))
+    )
     if not candidate:
-        candidate = error_text
+        candidate = redact_secrets(error_text) if error_text else ""
     if not candidate and _has_items(provider_failures):
         parts: list[str] = []
         assert isinstance(provider_failures, (list, tuple))
         for item in provider_failures:
             if isinstance(item, Mapping):
-                provider = _as_str(item.get("provider")) or "unknown"
-                detail = (
+                provider = redact_secrets(_as_str(item.get("provider")) or "unknown")
+                detail = redact_secrets(
                     _as_str(item.get("category"))
                     or _as_str(item.get("error_code"))
                     or _as_str(item.get("code"))
@@ -145,14 +154,15 @@ def _derive_failure_reason(
                 )
                 parts.append(f"{provider}: {detail}")
             else:
-                text = _as_str(item)
+                text = redact_secrets(_as_str(item))
                 if text:
                     parts.append(text)
-        candidate = "; ".join(parts)
+        candidate = redact_secrets("; ".join(parts)) if parts else ""
     if not candidate and failed:
         candidate = "unknown_failure"
     if not candidate:
         return None
+    candidate = redact_secrets(candidate)
     if len(candidate) > _MAX_FAILURE_REASON_CHARS:
         return candidate[: _MAX_FAILURE_REASON_CHARS - 1].rstrip() + "…"
     return candidate

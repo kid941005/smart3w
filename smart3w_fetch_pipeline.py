@@ -23,6 +23,7 @@ from typing import Any
 
 from smart3w_dates import extract_page_metadata
 from smart3w_document import DocumentError, NotADocument, extract_document_file
+from smart3w_fetch_utils import FetchWaitCancelled, allows_with_budget
 from smart3w_page_quality import assess_page_quality
 from smart3w_redact import redact_secrets
 from smart3w_url_utils import url_policy_error
@@ -611,16 +612,44 @@ def _browser_once(
         Path(browser_output).unlink(missing_ok=True)
 
 
-def _verify_browser_effective(effective_path: str) -> None:
+def _browser_effective_url(effective_path: str) -> str:
     try:
-        effective = Path(effective_path).read_text(encoding="utf-8", errors="replace").strip()
+        return Path(effective_path).read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
-        return
+        return ""
+
+
+def _verify_browser_effective(effective_path: str) -> None:
+    effective = _browser_effective_url(effective_path)
     if not effective:
         return
     error = url_policy_error(effective)
     if error:
         raise PipelineError(f"最终 URL 被安全策略拒绝: {redact_secrets(error)}", "SSRF_BLOCKED")
+
+
+def _check_browser_robots(
+    url: str,
+    robots_checker: object | None,
+    *,
+    cancel_event: threading.Event | None,
+    deadline: float | None,
+) -> None:
+    """浏览器渲染前/最终 URL 复检 robots；robots_checker 为 None 表示未启用。"""
+    if robots_checker is None:
+        return
+    _raise_if_stopped(cancel_event, deadline)
+    is_cancelled = lambda: bool(cancel_event is not None and cancel_event.is_set())  # noqa: E731
+    try:
+        allowed = allows_with_budget(
+            robots_checker, url, deadline=deadline, is_cancelled=is_cancelled,
+        )
+    except FetchWaitCancelled as exc:
+        raise PipelineCancelled() from exc
+    except TimeoutError as exc:
+        raise PipelineTimeout("请求预算已耗尽，抓取已停止") from exc
+    if not allowed:
+        raise PipelineError("robots.txt 禁止抓取该 URL", "ROBOTS_BLOCKED")
 
 
 def _browser_render(
@@ -633,8 +662,15 @@ def _browser_render(
     max_attempts: int,
     cancel_event: threading.Event | None,
     deadline: float | None,
+    robots_checker: object | None = None,
 ) -> tuple[bool, str]:
-    """返回 (成功, 错误/方法)。rc=2 视为安全拒绝，不重试。"""
+    """返回 (成功, 错误/方法)。rc=2 视为安全拒绝，不重试。
+
+    respect_robots 启用时（robots_checker 非 None），在启动浏览器子进程前先按
+    robots 规则检查目标 URL；渲染完成后再对与目标不同的最终 URL 复检，拒绝时
+    返回 ROBOTS_BLOCKED 且不运行浏览器。
+    """
+    _check_browser_robots(url, robots_checker, cancel_event=cancel_event, deadline=deadline)
     last_error = ""
     for attempt in range(1, max_attempts + 1):
         _raise_if_stopped(cancel_event, deadline)
@@ -649,6 +685,14 @@ def _browser_render(
         if rc == 0 and Path(out_path).is_file() and Path(out_path).stat().st_size > 0:
             try:
                 _verify_browser_effective(effective_path)
+                if robots_checker is not None:
+                    effective = _browser_effective_url(effective_path)
+                    # 重定向/最终 URL 与原始目标不同时需再次遵守同一 robots 语义
+                    if effective and effective != url:
+                        _check_browser_robots(
+                            effective, robots_checker,
+                            cancel_event=cancel_event, deadline=deadline,
+                        )
             except PipelineError:
                 Path(out_path).unlink(missing_ok=True)
                 Path(effective_path).unlink(missing_ok=True)
@@ -673,13 +717,14 @@ def _try_browser_upgrade(
     max_attempts: int,
     cancel_event: threading.Event | None,
     deadline: float | None,
+    robots_checker: object | None = None,
 ) -> tuple[str | None, str]:
     """smart 降级：scrapling-http → stealthy；压缩模式下逐个做页面质量门控。"""
     failures: list[str] = []
     for kind, label in (("fetch", "scrapling-http"), ("stealthy", "scrapling-stealthy")):
         ok, detail = _browser_render(
             kind, url, out_path, effective_path, timeout=timeout, max_attempts=max_attempts,
-            cancel_event=cancel_event, deadline=deadline,
+            cancel_event=cancel_event, deadline=deadline, robots_checker=robots_checker,
         )
         if not ok:
             if detail:
@@ -899,6 +944,7 @@ def fetch_to_file(
                     browser_method, browser_error = _try_browser_upgrade(
                         url, out_path, effective_path, compress=True, timeout=timeout,
                         max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+                        robots_checker=checker,
                     )
                     if browser_method:
                         method, content_type = browser_method, "text/html"
@@ -913,6 +959,7 @@ def fetch_to_file(
             browser_method, browser_error = _try_browser_upgrade(
                 url, out_path, effective_path, compress=compress, timeout=timeout,
                 max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+                robots_checker=checker,
             )
             if browser_method:
                 method, content_type = browser_method, "text/html"
@@ -925,6 +972,7 @@ def fetch_to_file(
         ok, detail = _browser_render(
             "fetch", url, out_path, effective_path, timeout=timeout,
             max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+            robots_checker=checker,
         )
         if not ok:
             _raise_if_stopped(cancel_event, deadline)
@@ -934,6 +982,7 @@ def fetch_to_file(
         ok, detail = _browser_render(
             "stealthy", url, out_path, effective_path, timeout=timeout,
             max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+            robots_checker=checker,
         )
         if not ok:
             _raise_if_stopped(cancel_event, deadline)

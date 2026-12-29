@@ -9,10 +9,26 @@ from typing import cast
 from smart3w_activity import activity_call, record_engine
 from smart3w_auth import current_owner
 from smart3w_mcp_tools._server import srv
-from smart3w_provider_config import effective_searxng_instance, search_routing_signature
+from smart3w_provider_config import (
+    canonical_provider,
+    canonical_provider_chain,
+    effective_searxng_instance,
+    search_routing_signature,
+)
 from smart3w_result_meta import attach_result_meta
-from smart3w_runtime_settings import get_runtime_setting
+from smart3w_runtime_settings import get_runtime_setting, runtime_settings_digest
 from smart3w_time_capabilities import validate_time_range
+
+# 影响搜索结果/写入 TTL 的运行期设置；只读回时使用的 content_max_chars 另行处理。
+SEARCH_CACHE_RUNTIME_KEYS: tuple[str, ...] = (
+    "search_count",
+    "read_top",
+    "read_top_timeout",
+    "search_cache_ttl",
+    "search_recent_cache_ttl",
+    "fusion_search_budget_seconds",
+    "request_budget_seconds",
+)
 
 
 def _attach_search_content(
@@ -532,13 +548,14 @@ def _smart3w_search_impl(
         categories,
         safesearch,
         engines,
-        provider,
-        fallback,
+        canonical_provider(provider),
+        canonical_provider_chain(fallback),
         intent,
         want_content,
         include_raw,
         fusion_mode,
         search_routing_signature(provider),
+        runtime_settings_digest(SEARCH_CACHE_RUNTIME_KEYS),
     )
     cached_entry = srv.SEARCH_CACHE.get_with_age(cache_key)
     if cached_entry is not None:

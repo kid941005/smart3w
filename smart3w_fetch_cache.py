@@ -19,8 +19,10 @@
 - 指标单独存于 ``<cache>.metrics.json``（受同一把锁保护，避免每次计数都重写大缓存）。
   固定计数器：lookup_hits, lookup_misses, stale_lookups, stores, store_rejections,
   evictions, corrupt_entries, lock_timeouts；另有有界的请求级事件表 events（最多 64 个
-  合法名字），供 mcp_server 通过 ``record_event(name, count)`` 记录 memory_hit / disk_hit /
-  revalidate / http_304 / revalidated / coalesced / circuit_open 等。
+  合法名字），供调用方通过 ``record_event(name, count)`` 记录请求级事件。事件名常量统一
+  由 ``smart3w_cache_metrics`` 定义（fetch_request / cache_lookup / memory_hit / disk_hit /
+  conditional_request / upstream_fetch / not_modified_304 / revalidated / coalesced 等）；
+  本模块不再保留未使用的重复常量。
 - 指标增量先追加到 ``<cache>.metrics.json.journal``（无每次 fsync），达到阈值或读指标时
   合并为原子快照；日志行绑定快照内容摘要，快照被外部改写/损坏/删除后旧日志自动失效。
   日志尾部撕裂会被丢弃；周期性 fsync 限制异常掉电时仅丢失短窗口内的可观测计数，
@@ -44,8 +46,9 @@ import re
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 PERSISTENCE_VERSION = 1
 METRICS_VERSION = 1
@@ -70,14 +73,7 @@ CORE_METRICS: tuple[str, ...] = (
     "corrupt_entries",
     "lock_timeouts",
 )
-# mcp_server 可直接引用的事件名常量；任意符合 _EVENT_NAME_RE 的名字也可记录。
-EVENT_MEMORY_HIT = "memory_hit"
-EVENT_DISK_HIT = "disk_hit"
-EVENT_REVALIDATE = "revalidate"
-EVENT_HTTP_304 = "http_304"
-EVENT_REVALIDATED = "revalidated"
-EVENT_COALESCED = "coalesced"
-EVENT_CIRCUIT_OPEN = "circuit_open"
+# 事件名常量统一由 smart3w_cache_metrics 提供；任意符合 _EVENT_NAME_RE 的名字仍可记录。
 # 只包含可从缓存重建的内部状态；查询筛选/窗口切片不进入持久层。
 _EPHEMERAL_KEYS = ("cached", "cache_age", "cache_source", "revalidated", "not_modified", "coalesced")
 _EVENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
@@ -111,6 +107,10 @@ class _LockBusy(Exception):
 
 class _LockTimedOut(Exception):
     """等待锁超过预算。"""
+
+
+class CrossProcessLockError(RuntimeError):
+    """跨进程文件锁等待超时或无法获取。"""
 
 
 class _CacheFileTooLarge(Exception):
@@ -331,6 +331,87 @@ def _unlock_fd(fd: int, kind: str) -> None:
         pass
 
 
+def fsync_parent_dir(parent: Path) -> None:
+    """尽力 fsync 目录项，保证 os.replace 的改名在掉电后仍可见；Windows 跳过。
+
+    目录无法打开或 fsync 失败时按尽力而为处理，不把已完成的原子替换判为失败。
+    """
+    if os.name == "nt":
+        return
+    try:
+        dir_fd = os.open(str(parent), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        try:
+            os.close(dir_fd)
+        except OSError:
+            pass
+
+
+@contextmanager
+def cross_process_file_lock(
+    path: Path,
+    *,
+    timeout: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
+    lock_path: Path | None = None,
+) -> Iterator[None]:
+    """对 ``path`` 获取跨进程排他文件锁（先每路径线程锁，再 OS 文件锁）。
+
+    锁文件默认是 ``<path>.lock``，可显式指定；固定 sidecar、不 unlink，释放时只解锁并
+    关闭句柄。超时或打开锁文件失败时抛出 ``CrossProcessLockError``，并保证不泄漏锁。
+    """
+    target = Path(path)
+    state = _state_for_path(target)
+    sidecar = Path(lock_path) if lock_path is not None else target.with_name(target.name + ".lock")
+    wait = max(0.0, float(timeout))
+    deadline = time.monotonic() + wait
+    if not state.thread_lock.acquire(timeout=wait):
+        raise CrossProcessLockError("进程内文件锁等待超时")
+    fd = -1
+    kind = "none"
+    locked = False
+    try:
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        kind = _resolve_lock_kind()
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
+        fd = os.open(str(sidecar), flags, 0o600)
+        while True:
+            try:
+                _try_lock_fd(fd, kind)
+                locked = True
+                break
+            except _LockBusy:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise CrossProcessLockError("跨进程文件锁等待超时") from None
+                time.sleep(min(_LOCK_POLL_INTERVAL_SECONDS, remaining))
+    except BaseException:
+        if fd >= 0:
+            if locked:
+                _unlock_fd(fd, kind)
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        state.thread_lock.release()
+        raise
+    try:
+        yield
+    finally:
+        if locked:
+            _unlock_fd(fd, kind)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        state.thread_lock.release()
+
+
 def _cleanup_orphan_temps(parent: Path, filename: str) -> None:
     """清理本缓存文件专属的 .tmp 残留；调用方必须已持锁，避免误删其他写者的临时文件。"""
     prefix = "." + filename + "."
@@ -370,17 +451,7 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
         except OSError:
             pass
         raise
-    if os.name != "nt":
-        try:
-            dir_fd = os.open(str(parent), os.O_RDONLY)
-        except OSError:
-            return
-        try:
-            os.fsync(dir_fd)
-        except OSError:
-            pass
-        finally:
-            os.close(dir_fd)
+    fsync_parent_dir(parent)
 
 
 def _valid_entry(entry: Any) -> bool:
@@ -799,6 +870,39 @@ class PersistentFetchCache:
                 state.reset_journal_sync()
             else:
                 state.remember_gauges((0, 0))
+        finally:
+            self._release(state, fd, kind)
+
+    def trim(self, *, now: float | None = None) -> bool:
+        """锁内按当前 max_entries/max_bytes/保留期重写缓存，仅在确有条目被裁剪时落盘。
+
+        用于运行期容量设置变更：保留未受影响条目，不整库清空；锁忙/损坏/失败返回 False，
+        不影响抓取主流程。
+        """
+        if not self.path.exists():
+            return False
+        acquired = self._acquire()
+        if acquired is None:
+            return False
+        state, fd, kind = acquired
+        try:
+            raw_entries, payload_corrupt, readable = self._read_raw_locked()
+            if not readable:
+                return False
+            current = time.time() if now is None else float(now)
+            kept, corrupt_dropped, evicted_keys = self._prune(raw_entries, now=current)
+            if len(kept) == len(raw_entries) and not corrupt_dropped and not evicted_keys:
+                return False
+            self._write_entries_locked(kept)
+            delta = {
+                "corrupt_entries": payload_corrupt + corrupt_dropped,
+                "evictions": len(evicted_keys),
+            }
+            self._apply_metrics_locked(state, delta, None)
+            return True
+        except Exception as exc:  # noqa: BLE001 - 持久缓存故障不能影响抓取主流程
+            _logger.warning("抓取持久缓存裁剪失败，已忽略: %s", type(exc).__name__)
+            return False
         finally:
             self._release(state, fd, kind)
 

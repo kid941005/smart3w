@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+from smart3w_fetch_cache import fsync_parent_dir
 from smart3w_provider_health import key_fingerprint
 from smart3w_provider_meta import EXTERNAL_PROVIDER_ORDER, PROVIDER_NAMES, SEARXNG
 from smart3w_runtime_settings import RuntimeSettingsError, normalize_runtime_settings
@@ -69,6 +70,14 @@ def canonical_provider(value: object) -> str:
         return ""
     name = value.strip().lower()
     return PROVIDER_ALIASES.get(name, name)
+
+
+def canonical_provider_chain(value: object) -> str:
+    """规范化逗号分隔的 provider/fallback 链；保留顺序、去空项，不丢弃未知 token。"""
+    if not isinstance(value, str):
+        return ""
+    parts = [canonical_provider(part) for part in value.split(",")]
+    return ",".join(part for part in parts if part)
 
 
 def provider_config_path() -> Path:
@@ -289,6 +298,7 @@ def save_provider_config(config: dict[str, Any]) -> dict[str, Any]:
             os.fsync(handle.fileno())
         os.replace(temp_path, path)
         temp_path = ""
+        fsync_parent_dir(path.parent)
         if os.name != "nt":
             try:
                 os.chmod(path, 0o600)
@@ -494,21 +504,26 @@ def search_routing_signature(provider: str = "") -> str:
     仅返回 SHA-256 摘要，不暴露配置或密钥；损坏配置沿用运行时的空配置降级。
     """
     config = load_provider_config(strict=False)
-    explicit = provider.strip().lower() if isinstance(provider, str) else ""
+    # runtime 设置由搜索缓存键的 runtime_settings_digest 单独隔离；此处只保留路由配置，
+    # 避免保存与搜索路由无关的运行期设置时误使所有路由摘要失效。
+    routing_config = {key: value for key, value in config.items() if key != "runtime"}
+    explicit = canonical_provider(provider) if isinstance(provider, str) else ""
     if explicit:
         requested = explicit
     else:
         override = config.get("default_provider")
         if isinstance(override, str) and override.strip():
-            requested = override.strip().lower()
+            requested = canonical_provider(override)
         else:
-            requested = (os.environ.get("SMART3W_SEARCH_PROVIDER") or SEARXNG).strip().lower()
+            requested = canonical_provider(os.environ.get("SMART3W_SEARCH_PROVIDER") or SEARXNG)
+            if not requested:
+                requested = SEARXNG
     payload = {
         "requested": requested,
-        "config": config,
+        "config": routing_config,
         "searxng_instance": effective_searxng_instance(),
-        "env_free": (os.environ.get("SMART3W_SEARCH_FREE_PROVIDERS") or "").strip(),
-        "env_fallback": (os.environ.get("SMART3W_SEARCH_FALLBACKS") or "").strip(),
+        "env_free": canonical_provider_chain(os.environ.get("SMART3W_SEARCH_FREE_PROVIDERS") or ""),
+        "env_fallback": canonical_provider_chain(os.environ.get("SMART3W_SEARCH_FALLBACKS") or ""),
     }
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

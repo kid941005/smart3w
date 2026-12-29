@@ -774,11 +774,29 @@ def test_smart_robots_or_policy_denial_does_not_attempt_browser(
     assert "robots.txt" in execution.error
 
 
-def test_fetch_once_rejects_private_url_and_stealthy_without_subprocess() -> None:
-    with pytest.raises(ValueError, match="公网"):
-        live._run_fetch_once("get", "http://127.0.0.1/secret", timeout_seconds=1, retries=1)
+def test_fetch_once_rejects_private_url_and_stealthy_without_subprocess(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launched: list[object] = []
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        launched.append((args, kwargs))
+        raise AssertionError("subprocess must not be launched for rejected URLs")
+
+    monkeypatch.setattr(live.subprocess, "run", forbidden)
+    monkeypatch.setattr(live, "_find_bash", forbidden)
+    for url in (
+        "http://127.0.0.1/secret",
+        "http://10.0.0.1/",
+        "http://192.168.1.10/",
+        "http://localhost/",
+        "http://[::1]/",
+    ):
+        with pytest.raises(ValueError, match="公网"):
+            live._run_fetch_once("get", url, timeout_seconds=1, retries=1)
     with pytest.raises(ValueError, match="不允许"):
         live._run_fetch_once("stealthy", "https://example.com/", timeout_seconds=1, retries=1)
+    assert launched == []
 
 
 def test_fetch_once_uses_current_python_for_fetch_script(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -792,6 +810,7 @@ def test_fetch_once_uses_current_python_for_fetch_script(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(live, "_find_bash", lambda: "bash")
     monkeypatch.setattr(live.subprocess, "run", fake_run)
+    monkeypatch.setattr(live, "url_policy_error", lambda url, **kwargs: None)
     attempt = live._run_fetch_once(
         "get", "https://example.com/", timeout_seconds=5, retries=1, compress=False
     )
@@ -800,6 +819,133 @@ def test_fetch_once_uses_current_python_for_fetch_script(monkeypatch: pytest.Mon
     assert "--no-compress" in captured["command"]
     assert "--http-meta" in captured["command"]
     assert captured["kwargs"]["cwd"] == str(Path(live.__file__).resolve().parent)
+
+
+def test_fetch_once_rejects_policy_error_before_subprocess(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    policy_calls: list[tuple[str, bool]] = []
+    launched: list[object] = []
+
+    def policy(url: str, **kwargs: Any) -> str:
+        policy_calls.append((url, bool(kwargs.get("allow_private"))))
+        return "目标主机解析到内网/保留地址，已拦截: 10.0.0.5"
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        launched.append((args, kwargs))
+        raise AssertionError("subprocess must not be launched when URL policy rejects")
+
+    monkeypatch.setattr(live, "url_policy_error", policy)
+    monkeypatch.setattr(live.subprocess, "run", forbidden)
+    monkeypatch.setattr(live, "_find_bash", forbidden)
+    attempt = live._run_fetch_once(
+        "get", "https://public.example/page", timeout_seconds=5, retries=1
+    )
+    assert attempt.rc == 2
+    assert attempt.content == ""
+    assert attempt.method == "unknown"
+    assert attempt.http_status is None
+    assert attempt.final_url == "https://public.example/page"
+    assert "URL 策略拒绝" in attempt.error
+    assert "内网" in attempt.error
+    assert policy_calls == [("https://public.example/page", False)]
+    assert launched == []
+
+
+def test_fetch_once_rejects_dns_private_resolution_via_production_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import smart3w_url_utils as url_utils
+
+    monkeypatch.setattr(url_utils, "resolve_target_ips", lambda host: ["10.1.2.3"])
+    launched: list[object] = []
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        launched.append((args, kwargs))
+        raise AssertionError("subprocess must not be launched for private DNS resolution")
+
+    monkeypatch.setattr(live.subprocess, "run", forbidden)
+    monkeypatch.setattr(live, "_find_bash", forbidden)
+    attempt = live._run_fetch_once(
+        "smart", "https://rebind.example/page", timeout_seconds=5, retries=1
+    )
+    assert attempt.rc == 2
+    assert attempt.content == ""
+    assert "URL 策略拒绝" in attempt.error
+    assert "内网" in attempt.error
+    assert "10.1.2.3" in attempt.error
+    assert launched == []
+
+
+def test_fetch_once_policy_exception_fails_closed_without_subprocess(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launched: list[object] = []
+
+    def explode(url: str, **kwargs: Any) -> str:
+        raise RuntimeError("resolver exploded")
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        launched.append((args, kwargs))
+        raise AssertionError("subprocess must not be launched when policy check raises")
+
+    monkeypatch.setattr(live, "url_policy_error", explode)
+    monkeypatch.setattr(live.subprocess, "run", forbidden)
+    monkeypatch.setattr(live, "_find_bash", forbidden)
+    attempt = live._run_fetch_once(
+        "fetch", "https://public.example/page", timeout_seconds=5, retries=1
+    )
+    assert attempt.rc == 2
+    assert attempt.content == ""
+    assert "策略" in attempt.error
+    assert launched == []
+
+
+def test_live_benchmark_cli_main_delegates_and_help_works(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[list[str] | None] = []
+
+    def fake_main(argv: list[str] | None = None) -> int:
+        seen.append(argv)
+        return 7
+
+    monkeypatch.setattr(benchmark, "main", fake_main)
+    assert live.main(["--live"]) == 7
+    assert seen == [["--live"]]
+    assert capsys.readouterr().out == ""
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "smart3w_live_benchmark", "--help"],
+        cwd=str(Path(live.__file__).resolve().parent),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "usage:" in completed.stdout.lower()
+    assert "--live" in completed.stdout
+    assert "--live-manifest" in completed.stdout
+
+
+def test_live_benchmark_cli_live_fixture_routing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = _disabled_manifest(tmp_path)
+    rc = live.main(["--live", "--live-manifest", str(manifest), "--json", "-"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["benchmark"] == live.LIVE_BENCHMARK_NAME
+    assert payload["mode"] == "live"
+    assert payload["allow_live"] is True
+    assert payload["network_used"] is False
+
+    # 离线模式不允许 live 专属参数，确保入口确实委托了 benchmark 的参数解析。
+    rc = live.main(["--live-manifest", str(manifest)])
+    assert rc == 2
+    assert "仅在显式" in capsys.readouterr().err
 
 
 def test_exec_fetch_marks_explicit_browser_attempt_even_when_dependency_missing(

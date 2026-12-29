@@ -2,6 +2,7 @@
 import asyncio
 import time
 
+from smart3w_fetch_utils import allows_with_budget
 from smart3w_mcp_tools._server import srv
 from smart3w_runtime_settings import get_runtime_setting
 
@@ -34,7 +35,7 @@ async def smart3w_interact(
         profile: 登录状态名称（仅字母数字下划线点和短横线，1-64）；空表示不保存
         cookies: 初始 Cookie 数组，元素需包含 name/value 与 url 或 domain
         return_cookies: 是否在结果中返回当前所有 Cookie
-        respect_robots: 是否检查起始 URL 的 robots.txt
+        respect_robots: 是否检查起始 URL、goto 动作目标与最终 URL 的 robots.txt
 
     Returns:
         dict: {success, url, final_url, title, content, content_format,
@@ -91,8 +92,33 @@ async def smart3w_interact(
         normalized_cookies = srv.normalize_cookies(cookies or [])
     except srv.InteractionError as exc:
         return {"success": False, "url": url, "error": str(exc), "error_code": exc.code}
-    if respect_robots and not await asyncio.to_thread(srv.ROBOTS_CHECKER.allows, url):
-        return {"success": False, "url": url, "error": "robots.txt 禁止抓取该 URL", "error_code": "ROBOTS_BLOCKED"}
+    robot_urls: list[str] = [url]
+    if respect_robots:
+        # 启动浏览器前覆盖起始 URL 与所有 goto 目标，任一被 robots 拒绝都不执行动作
+        for action in normalized_actions:
+            if action.get("type") == "goto":
+                target = action.get("url")
+                if isinstance(target, str) and target not in robot_urls:
+                    robot_urls.append(target)
+        for target in robot_urls:
+            try:
+                allowed = await asyncio.to_thread(
+                    allows_with_budget, srv.ROBOTS_CHECKER, target, deadline=deadline,
+                )
+            except TimeoutError:
+                return {
+                    "success": False,
+                    "url": url,
+                    "error": "浏览器交互总时长超限",
+                    "error_code": "INTERACTION_TIMEOUT",
+                }
+            if not allowed:
+                return {
+                    "success": False,
+                    "url": url,
+                    "error": "robots.txt 禁止抓取该 URL",
+                    "error_code": "ROBOTS_BLOCKED",
+                }
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return {"success": False, "url": url, "error": "浏览器交互总时长超限", "error_code": "INTERACTION_TIMEOUT"}
@@ -129,4 +155,29 @@ async def smart3w_interact(
     if profile and display_profile and "profile" in result:
         result["profile"] = display_profile
     result.setdefault("success", True)
+    if respect_robots and result.get("success") is not False:
+        # 浏览器内重定向可能落到未预检的最终 URL，同样遵守 robots 契约
+        final_url = result.get("final_url")
+        if isinstance(final_url, str):
+            final_url = final_url.strip()
+            if final_url and final_url not in robot_urls:
+                try:
+                    allowed = await asyncio.to_thread(
+                        allows_with_budget, srv.ROBOTS_CHECKER, final_url, deadline=deadline,
+                    )
+                except TimeoutError:
+                    return {
+                        "success": False,
+                        "url": url,
+                        "error": "浏览器交互总时长超限",
+                        "error_code": "INTERACTION_TIMEOUT",
+                    }
+                if not allowed:
+                    return {
+                        "success": False,
+                        "url": url,
+                        "final_url": final_url,
+                        "error": "robots.txt 禁止抓取最终 URL",
+                        "error_code": "ROBOTS_BLOCKED",
+                    }
     return result
