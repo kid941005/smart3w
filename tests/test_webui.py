@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 
 import smart3w_quota_ledger as quota_ledger
 import smart3w_webui as ui
-from smart3w_auth import AuthRateLimiter, BearerAuthMiddleware, TokenRegistry, resolve_admin_tokens
+from smart3w_auth import AuthRateLimiter, BearerAuthMiddleware, TokenRegistry, resolve_admin_tokens, token_owner
 from smart3w_search_providers import PROVIDERS, anonymous_fingerprint, key_fingerprint
 from smart3w_version import __version__
 
@@ -1429,7 +1429,7 @@ def test_activity_state_is_auth_protected_and_redacted(make_ui, monkeypatch):
     long_query = 'alpha beta gamma delta ' * 12 + 'FULL_QUERY_TAIL_MARKER'
     secret_value = 'WEBUI_ACTIVITY_SECRET_VALUE_42'
     try:
-        with activity.activity_call(long_query + ' api_key=' + secret_value, owner='mcp') as call:
+        with activity.activity_call(long_query + ' api_key=' + secret_value, owner=token_owner(TOKEN)) as call:
             activity.record_engine('tavily', status='ok', result_count=2, latency_ms=12)
             call.finish(status='ok', result_count=2, provider='tavily', latency_ms=18)
         anonymous = make_ui().client.get('/ui/api/state')

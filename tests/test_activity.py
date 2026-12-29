@@ -13,6 +13,7 @@ import pytest
 import mcp_server
 import smart3w_activity as activity
 import smart3w_core as core
+from smart3w_auth import current_owner
 from smart3w_mcp_tools import search as search_mod
 from smart3w_provider_health import ProviderHealthStore
 from smart3w_search_providers import ProviderError
@@ -510,7 +511,7 @@ def test_core_fallback_chain_records_statuses_without_raw_error(monkeypatch):
     calls = _call_records(snap)
     assert len(calls) == 1
     call_record = calls[0]
-    assert call_record["owner"] == "core"
+    assert call_record["owner"] == current_owner()
     assert call_record["status"] == "ok"
     assert call_record["provider"] == "brave"
     assert call_record["resultCount"] == 1
@@ -619,8 +620,8 @@ def test_mcp_cache_hit_records_original_provider_cached(monkeypatch):
     calls_recorded = _call_records(snap)
     assert len(calls_recorded) == 2
     first_call, second_call = calls_recorded
-    assert first_call["owner"] == "mcp" and first_call["cached"] is False
-    assert second_call["owner"] == "mcp" and second_call["cached"] is True
+    assert first_call["owner"] == current_owner() and first_call["cached"] is False
+    assert second_call["owner"] == current_owner() and second_call["cached"] is True
     cached_engines = [
         item for item in _engine_records(snap) if item["cached"] is True
     ]
@@ -643,7 +644,7 @@ def test_mcp_validation_failure_records_failed_call_and_redacts_query():
     calls = _call_records(snap)
     assert len(calls) == 1
     record = calls[0]
-    assert record["owner"] == "mcp"
+    assert record["owner"] == current_owner()
     assert record["status"] == "failed"
     assert record["errorCode"] == "INVALID_ARGUMENT"
     assert len(record["queryPreview"]) <= 80
@@ -672,14 +673,14 @@ def test_mcp_and_core_share_one_call_without_duplicate(monkeypatch):
     calls = _call_records(snap)
     assert len(calls) == 1
     call_record = calls[0]
-    assert call_record["owner"] == "mcp"
+    assert call_record["owner"] == current_owner()
     assert call_record["status"] == "ok"
     engines = _engine_records(snap)
     assert len(engines) == 1
     assert engines[0]["name"] == "searxng"
     assert engines[0]["status"] == "ok"
     assert engines[0]["callId"] == call_record["id"]
-    assert engines[0]["owner"] == "mcp"
+    assert engines[0]["owner"] == current_owner()
 
 
 def test_mcp_singleflight_follower_records_reused_engine(monkeypatch):
@@ -808,7 +809,7 @@ def test_fusion_initial_and_top_up_attempts_attributed(monkeypatch, isolated_hea
         assert engine["status"] == "ok"
         assert engine["resultCount"] == 1
         assert engine["callId"] == call_record["id"]
-    assert call_record["owner"] == "core"
+    assert call_record["owner"] == current_owner()
     assert call_record["status"] == "ok"
 
 
@@ -925,7 +926,7 @@ def test_doctor_includes_activity_summary(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "smart3w_rust.doctor", lambda: {"available": False, "mode": "missing"}
     )
-    with activity.activity_call("doctor activity probe", owner="core") as call:
+    with activity.activity_call("doctor activity probe", owner=current_owner()) as call:
         activity.record_engine("tavily", status="ok", result_count=1, latency_ms=1)
         call.finish(status="ok", result_count=1, latency_ms=1)
     out = doctor_mod.smart3w_doctor()

@@ -1849,27 +1849,42 @@ _JATS_BLOCK_TAGS = {
 
 
 def _strip_jats_element(element: ET.Element) -> None:
-    for child in list(element):
-        tag = child.tag.rsplit("}", 1)[-1].lower() if isinstance(child.tag, str) else ""
-        if tag in _JATS_DROP_TAGS:
-            element.remove(child)
-        else:
-            _strip_jats_element(child)
+    # 显式栈遍历：恶意/异常的深层嵌套不能触发 Python 递归上限。
+    stack: list[ET.Element] = [element]
+    while stack:
+        current = stack.pop()
+        for child in list(current):
+            tag = child.tag.rsplit("}", 1)[-1].lower() if isinstance(child.tag, str) else ""
+            if tag in _JATS_DROP_TAGS:
+                current.remove(child)
+            else:
+                stack.append(child)
 
 
 def _jats_walk(element: ET.Element, parts: list[str]) -> None:
-    tag = element.tag.rsplit("}", 1)[-1].lower() if isinstance(element.tag, str) else ""
-    block = tag in _JATS_BLOCK_TAGS
-    if block:
-        parts.append("\n")
-    if element.text:
-        parts.append(element.text)
-    for child in element:
-        _jats_walk(child, parts)
-        if child.tail:
-            parts.append(child.tail)
-    if block:
-        parts.append("\n")
+    # 与递归前序输出保持一致（进入块级标签换行、text、子节点、tail、退出换行），
+    # 但使用显式栈，避免深嵌套 XML 触发 RecursionError。
+    stack: list[tuple[bool, ET.Element | str]] = [(False, element)]
+    while stack:
+        is_text, payload = stack.pop()
+        if is_text:
+            parts.append(str(payload))
+            continue
+        current = payload
+        if not isinstance(current, ET.Element):
+            continue
+        tag = current.tag.rsplit("}", 1)[-1].lower() if isinstance(current.tag, str) else ""
+        block = tag in _JATS_BLOCK_TAGS
+        if block:
+            parts.append("\n")
+        if current.text:
+            parts.append(current.text)
+        if block:
+            stack.append((True, "\n"))
+        for child in reversed(list(current)):
+            if child.tail:
+                stack.append((True, child.tail))
+            stack.append((False, child))
 
 
 def _jats_to_text(value: str) -> str:

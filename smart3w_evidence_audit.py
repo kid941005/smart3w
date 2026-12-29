@@ -15,9 +15,10 @@
 
 URL 约定
 --------
-* 从报告提取 HTTP(S) URL（Markdown 链接、图片链接、裸 URL、尖括号 autolink），
-  复用 ``smart3w_url_utils.normalize_url`` 归一化（小写 scheme/host、去默认端口、
-  去 fragment、去追踪参数、排序 query、去 userinfo）后去重匹配。
+* 从报告提取 HTTP(S) URL（Markdown 内联/引用式链接、图片链接、引用定义、裸 URL、
+  尖括号 autolink），复用 ``smart3w_url_utils.normalize_url`` 归一化（小写
+  scheme/host、去默认端口、去 fragment、去追踪参数、排序 query、去 userinfo）
+  后去重匹配。引用定义中的 URL 本身也计入审计，不能借定义行隐藏未知链接。
 * 不在来源集合中的 URL 进入 ``unknownUrls``；回答引用到的来源正文为空或
   ``fetched=False`` 时进入 ``unfetchedUrls``。
 
@@ -73,7 +74,9 @@ _QUOTE_RE = re.compile('\"([^\"\n]+)\"|“([^”\n]+)”|「([^」\n]+)」|『([
 _INLINE_CODE_RE = re.compile(r"`+[^`\n]*`+")
 _LINK_TARGET_RE = re.compile(r"!?\[([^\]\n]*)\]\([^)\n]*\)")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>]*>")
-_REF_DEF_RE = re.compile(r"^\s*\[[^\]\n]+\]:\s*\S+")
+_REF_DEF_RE = re.compile(r"^\s{0,3}\[([^\]\n]+)\]:\s*(?:<([^>\n]+)>|(\S+))")
+_FULL_REF_LINK_RE = re.compile(r"(!?)\[([^\]\n]+)\]\[([^\]\n]*)\]")
+_SHORTCUT_REF_LINK_RE = re.compile(r"(!?)\[([^\]\n]+)\](?!\s*[:(\[])")
 _LINE_PREFIX_RE = re.compile(r"^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+|\d{1,3}[.)]\s+)?")
 _QUOTE_OPEN_TO_CLOSE = {'"': '"', "“": "”", "「": "」", "『": "』", "‘": "’"}
 _TRAILING_URL_PUNCT = ".,;:!?'\"*_~"
@@ -282,13 +285,65 @@ def _split_units(line: str) -> list[str]:
     return [unit for unit in (item.strip() for item in units) if unit]
 
 
+def _ref_label(label: str) -> str:
+    return " ".join(label.split()).casefold()
+
+
+def _reference_definitions(report: str) -> dict[str, str]:
+    """收集引用式链接定义：规范化 label -> 目标 URL（首次定义生效）。"""
+    definitions: dict[str, str] = {}
+    for raw_line in _strip_fenced_code(report).splitlines():
+        match = _REF_DEF_RE.match(raw_line)
+        if match is None:
+            continue
+        label = _ref_label(match.group(1))
+        destination = _trim_url((match.group(2) or match.group(3) or "").strip())
+        if label and destination and label not in definitions:
+            definitions[label] = destination
+    return definitions
+
+
+def _resolve_reference_links(line: str, definitions: dict[str, str]) -> str:
+    """把引用式链接展开成内联链接，让断言按位置归属到对应来源 URL。"""
+    if not definitions:
+        return line
+
+    def replace_full(match: re.Match[str]) -> str:
+        bang, text, label = match.groups()
+        key = _ref_label(label or text)
+        destination = definitions.get(key)
+        if destination is None:
+            return match.group(0)
+        # [E1][E2] 这类证据 ID 连写保持原语义，由证据 ID 绑定决定来源。
+        if label and _EVIDENCE_TOKEN_RE.match(label.strip()):
+            return match.group(0)
+        return f"{bang}[{text}]({destination})"
+
+    def replace_shortcut(match: re.Match[str]) -> str:
+        bang, label = match.groups()
+        destination = definitions.get(_ref_label(label))
+        if destination is None:
+            return match.group(0)
+        return f"{bang}[{label}]({destination})"
+
+    line = _FULL_REF_LINK_RE.sub(replace_full, line)
+    return _SHORTCUT_REF_LINK_RE.sub(replace_shortcut, line)
+
+
 def _iter_units(report: str) -> list[str]:
     units: list[str] = []
+    definitions = _reference_definitions(report)
     for raw_line in _strip_fenced_code(report).splitlines():
-        if _REF_DEF_RE.match(raw_line):
+        definition = _REF_DEF_RE.match(raw_line)
+        if definition is not None:
+            destination = _trim_url((definition.group(2) or definition.group(3) or "").strip())
+            # 引用定义行不产生断言，但其中的 HTTP(S) URL 必须进入 URL 审计。
+            if _normalize_http_url(destination):
+                units.append(destination)
             continue
         line = _INLINE_CODE_RE.sub(" ", raw_line)
         line = _LINE_PREFIX_RE.sub("", line)
+        line = _resolve_reference_links(line, definitions)
         units.extend(_split_units(line))
     return units
 

@@ -208,7 +208,7 @@ Tavily、Exa、Firecrawl 与 AnySearch 支持匿名免 Key 档（`KEYLESS_PROVID
 
 **第三批借鉴增强（活动轨迹、provider 元数据与缓存全文检索）**
 
-- **轻量搜索活动轨迹（只读）**：`smart3w_activity.py` 在进程内用有界缓冲记录搜索调用与引擎尝试，默认最多 256 条 / 128 KiB（`SMART3W_ACTIVITY_MAX_ENTRIES` / `SMART3W_ACTIVITY_MAX_BYTES` 可调），包含状态、耗时、结果数、阶段、错误码/分类、provider 与缓存标记；查询仅保留脱敏后的 ≤80 字符摘要，不保存完整查询、正文、片段、异常原文或密钥。`totals.byStatus.cached` 是叠加维度：缓存命中的记录 `status` 仍为 `ok` 或 `empty`，同时计入 `cached`，不是互斥分类。WebUI 新增“搜索活动轨迹”只读面板（最近 20 条与统计），`smart3w_doctor` 的 JSON 增加 `activity` 摘要（最近 5 条）。设置 `SMART3W_ACTIVITY_LOG` 可额外追加脱敏 JSONL 并按大小轮转为 `.N.gz`，写入或轮转失败静默、不影响搜索。
+- **轻量搜索活动轨迹（只读）**：`smart3w_activity.py` 在进程内用有界缓冲记录搜索调用与引擎尝试，默认最多 256 条 / 128 KiB（`SMART3W_ACTIVITY_MAX_ENTRIES` / `SMART3W_ACTIVITY_MAX_BYTES` 可调），包含状态、耗时、结果数、阶段、错误码/分类、provider 与缓存标记；查询仅保留脱敏后的 ≤80 字符预览（短查询可能完整显示），不保存结果正文、片段、异常原文或密钥。快照按当前 owner 过滤（recent/totals/storedCount/droppedCount 仅统计该 owner），WebUI 与 doctor 不展示其他 token 的查询摘要。`totals.byStatus.cached` 是叠加维度：缓存命中的记录 `status` 仍为 `ok` 或 `empty`，同时计入 `cached`，不是互斥分类。WebUI 新增“搜索活动轨迹”只读面板（最近 20 条与统计），`smart3w_doctor` 的 JSON 增加 `activity` 摘要（最近 5 条）。设置 `SMART3W_ACTIVITY_LOG` 可额外追加脱敏 JSONL 并按大小轮转为 `.N.gz`，写入或轮转失败静默、不影响搜索。
 - **provider 元数据单一来源**：新增 `smart3w_provider_meta.py`（冻结的 `ProviderMeta` 与 `PROVIDER_METAS`），统一 9 个搜索来源的展示字段（label/description/docs_url/accent/monogram）、匿名免 Key 标记、访问档、时间能力、单/多 key 环境变量名与显式启用标记；provider 配置、搜索 provider、健康分类、时间能力、官方用量查询与 WebUI 均从该处派生，保留原有导出与行为兼容。
 - **已抓正文全文检索（第 11 个 MCP 工具）**：新增 `smart3w_fulltext.py` 与 `smart3w_cache_search(query, limit=5, max_snippet_chars=300)`（`query` 非空且 ≤500 字符并含可检索词，`limit` 1-20，`max_snippet_chars` 80-2000）。只读检索已启用持久抓取缓存（`SMART3W_FETCH_CACHE_FILE`）中 `success=true`、未过期且非原始 HTML 的正文，采用 BM25（k1=1.5、b=0.75）、NFKC+casefold 与 CJK unigram+bigram 分词，优先匹配全部查询词，无命中时回退任一词匹配。返回 `results[{url,title?,snippet,score,matched_terms,age_seconds,content_length,format?,stored_at}]`、`result_count`、`cache_entries`、`searched_entries`、`engine="cache-bm25"` 与 `cached_only=true`，不返回完整正文；不联网、不写缓存，未启用或不可读返回 `CACHE_UNAVAILABLE`，锁忙返回 `CACHE_BUSY`；不检索仅存在进程内、未落盘的抓取缓存。
 
@@ -629,7 +629,7 @@ $env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
 | `SMART3W_CACHE_SIZE` | `64` | 抓取结果缓存最大条目数（LRU 淘汰） |
 | `SMART3W_ACTIVITY_MAX_ENTRIES` | `256` | 搜索活动轨迹内存环形缓冲最大条数（正整数，上限 100000，非法或非正值回退默认）；搜索调用与引擎尝试共用容量，满额淘汰最旧记录 |
 | `SMART3W_ACTIVITY_MAX_BYTES` | `131072` | 活动轨迹内存缓冲估算字节上限（正整数，上限 64 MiB，非法或非正值回退默认）；超出时淘汰最旧记录 |
-| `SMART3W_ACTIVITY_LOG` | 空（仅内存） | 可选活动轨迹 JSONL 追加日志路径（新建文件权限 `0600`）；只写脱敏摘要，不写正文、完整查询或密钥；写入/轮转失败静默，不影响搜索 |
+| `SMART3W_ACTIVITY_LOG` | 空（仅内存） | 可选活动轨迹 JSONL 追加日志路径（新建文件权限 `0600`）；只写脱敏摘要（查询仅 ≤80 字符预览，短查询可能完整显示），不写结果正文或密钥；写入/轮转失败静默，不影响搜索 |
 | `SMART3W_ACTIVITY_LOG_MAX_BYTES` | `262144` | 活动日志单文件轮转阈值（正整数，上限 64 MiB，非法或非正值回退默认）；超过后轮转为 `.N.gz` 归档 |
 | `SMART3W_ACTIVITY_LOG_MAX_ARCHIVES` | `3` | 活动日志保留的 gzip 归档数量上限（正整数，上限 64，非法或非正值回退默认）；更旧归档自动清理 |
 | `SMART3W_RESPECT_ROBOTS` | `0` | 单个 `smart3w_fetch` 是否默认遵守 robots.txt（`1` 开启；`smart3w_crawl` 默认开启） |
@@ -990,6 +990,14 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 - **WebUI 管理员角色（P1-3）**：新增 `SMART3W_ADMIN_TOKEN` / `SMART3W_ADMIN_TOKENS` 与管理员/只读角色。此前任一有效 token 登录 `/ui` 即可修改全局配置、密钥与 SearXNG 地址；现在仅管理员 token 可写（写接口统一 403 `FORBIDDEN`），其余 token 只读且前端禁用写控件并显示只读提示。管理员判定优先级：显式管理员 token > `SMART3W_AUTH_TOKEN` > 单 token 自动管理员；多 token 未指定管理员时 fail-closed 全部只读；`SMART3W_ALLOW_INSECURE=1` 本地无 token 模式视为管理员。
 - **SearXNG SSRF 防护（P1-3）**：SearXNG 搜索（含备用实例与回退）、连通性测试与 `doctor --check-search` 现在对每一跳目标执行 URL 策略校验：默认拒绝私网/回环/链路本地/云元数据地址，直连时固定本轮解析出的 IP 防止 DNS 重绑定，并限制响应大小与超时；确需内网 SearXNG 时用独立开关 `SMART3W_ALLOW_PRIVATE_SEARXNG=1` 显式放行，不影响抓取与其他搜索的私网拦截。
 - **登录限流分桶（P2-6）**：无效 token 按来源 IP 计数（防爆破），有效 token 按 owner 计数；反向代理后匿名失败不再耗尽共享 IP 桶锁住管理员登录。
+- **活动轨迹租户隔离（P2-4）**：`activity_snapshot` 新增 owner 过滤，recent/totals/storedCount/droppedCount 只统计该 owner；搜索调用记录真实 `current_owner()`，`smart3w_doctor` 与 WebUI `/api/state` 仅展示当前 token 可见的活动，跨租户无法读取其他 token 的查询摘要。
+- **后台任务每租户配额（P2-5）**：每 owner 保留最近 `JOB_MAX_KEEP`（默认 50）条，并新增全局硬上限 `JOB_MAX_TOTAL`（默认 200）；满额时只淘汰该 owner 自己最早完成的任务（全局满额才跨 owner 淘汰已完成任务），启动加载同样按 owner 配额截断，单一 token 无法挤掉其他租户任务。
+- **搜索缓存质量门控（P2-7 / P2-8）**：融合结果被查询条件过滤为空时返回 `success=false`、`low_confidence=true` 与 `search_quality` 而非缓存空结果；融合或单源顶层 `low_confidence=true` 与空结果均不写入搜索缓存。
+- **融合超时取消记账（P2-9）**：新增 `smart3w_cancellation.py`（ContextVar 取消事件）；融合等待超时后标记各来源取消，迟到 worker 不再写本地额度账本、provider 健康/冷却或活动轨迹。
+- **auto 回退标记（P2-10）**：`provider="auto"` 实际使用来源不是动态链首时 `fallback_used=true`，直接命中链首为 `false`。
+- **证据审计引用式链接（P2-14）**：Markdown 引用式链接/图片/快捷引用及引用定义中的 URL 均纳入审计，未知 URL 不能再借 `[E1]: https://...` 引用定义绕过。
+- **JATS 深嵌套（P2-16）**：JATS 节点剪枝与文本遍历改为显式栈迭代，深层嵌套 XML 不再触发 `RecursionError`。
+- **Rust HTML 样式表隐藏（P2-18）**：Rust `html2md` 解析 `<style>` 顶层普通规则中 `display:none`/`visibility:hidden` 的 class/id/属性/后代选择器并剪除匹配节点；跳过 `@media` 等 at-rule，避免打印样式误删屏幕正文。
 
 ### 2.27.2
 
@@ -1003,7 +1011,7 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 
 #### 第三批借鉴增强
 
-- **轻量搜索活动轨迹与只读面板**：新增 `smart3w_activity.py`，在进程内有界缓冲（默认 256 条 / 128 KiB，环境变量可调）记录搜索调用与引擎尝试，包含状态、耗时、结果数、阶段、错误码/分类与缓存标记；查询只保留脱敏后的 ≤80 字符摘要，不保存完整查询、正文、片段、异常原文或密钥。缓存命中是独立叠加维度（`totals.byStatus.cached` 与 `ok`/`empty` 同时计数，不互斥）。WebUI 新增“搜索活动轨迹”只读面板（最近 20 条与统计）；`smart3w_doctor` JSON 增加 `activity` 摘要（最近 5 条）。可选 `SMART3W_ACTIVITY_LOG` 追加 JSONL 并轮转为 `.N.gz`，日志故障静默不影响搜索。
+- **轻量搜索活动轨迹与只读面板**：新增 `smart3w_activity.py`，在进程内有界缓冲（默认 256 条 / 128 KiB，环境变量可调）记录搜索调用与引擎尝试，包含状态、耗时、结果数、阶段、错误码/分类与缓存标记；查询只保留脱敏后的 ≤80 字符预览（短查询可能完整显示），不保存结果正文、片段、异常原文或密钥；快照按当前 owner 过滤，WebUI/doctor 只展示当前 token 可见的活动。缓存命中是独立叠加维度（`totals.byStatus.cached` 与 `ok`/`empty` 同时计数，不互斥）。WebUI 新增“搜索活动轨迹”只读面板（最近 20 条与统计）；`smart3w_doctor` JSON 增加 `activity` 摘要（最近 5 条）。可选 `SMART3W_ACTIVITY_LOG` 追加 JSONL 并轮转为 `.N.gz`，日志故障静默不影响搜索。
 - **provider 元数据单一来源**：新增 `smart3w_provider_meta.py`（冻结 `ProviderMeta` 与 `PROVIDER_METAS`），统一 9 个来源的展示字段、匿名免 Key、访问档、时间能力、单/多 key 环境变量与显式启用标记；provider 配置、搜索 provider、健康分类、时间能力、官方用量查询与 WebUI 均从该处派生，保留原有导出与行为兼容。
 - **已抓正文全文检索（第 11 个 MCP 工具）**：新增 `smart3w_fulltext.py` 与 `smart3w_cache_search(query, limit=5, max_snippet_chars=300)`，对已启用持久抓取缓存中的成功、未过期、非原始 HTML 正文做只读 BM25（k1=1.5、b=0.75）检索，NFKC+casefold、CJK unigram+bigram，AND 优先并在无命中时回退 ANY。结果仅返回 URL、标题、命中片段、分数、匹配词、年龄、正文长度与存储时间，不返回完整正文；不联网、不写缓存，未启用/不可读返回 `CACHE_UNAVAILABLE`，锁忙返回 `CACHE_BUSY`；不检索仅存在进程内的抓取缓存。
 - **验证**：`ruff check .` 通过；`mypy` 54 个源文件通过；全量 Python 测试 1718 passed, 4 skipped；新增测试覆盖活动轨迹、只读活动面板与脱敏、provider 元数据一致性、持久缓存全文检索与边界、WebUI 页面钩子。

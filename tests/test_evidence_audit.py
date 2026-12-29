@@ -319,6 +319,55 @@ def test_unknown_url_without_assertion_is_reported_without_claim() -> None:
     assert result["passRate"] == 0.0
 
 
+def test_reference_style_definition_unknown_url_cannot_hide_from_audit() -> None:
+    """P2-14：引用定义里的未知 URL 必须被审计，不能借定义行绕过。"""
+    sources = [{"url": "https://a.example/page", "id": "E1", "content": "alpha"}]
+    report = '"alpha" [E1].\n\n[E1]: https://unknown-evil.example/fake\n'
+
+    result = audit_report(report, sources)
+
+    # [E1] 在 Markdown 中也是指向该定义的快捷引用，因此断言同时带上了未知 URL。
+    assert result["verifiedClaims"] == 0
+    assert result["flaggedClaims"] == 1
+    assert result["claims"][0]["reason"] == "unknown_url"
+    assert result["unknownUrls"] == ["https://unknown-evil.example/fake"]
+    assert result["urlsChecked"] == 1
+    assert result["success"] is False
+
+
+def test_reference_style_links_resolve_known_source_urls() -> None:
+    """P2-14：完整/折叠/快捷引用链接应按目标 URL 归属到来源。"""
+    sources = [{"url": "https://a.example/page", "content": "alpha 42"}]
+    report = (
+        '"alpha" [report][src]. 42 [src][]. "alpha" [src].\n\n'
+        '[src]: <https://a.example/page> "Source"\n'
+    )
+
+    result = audit_report(report, sources)
+
+    assert [claim["status"] for claim in result["claims"]] == [
+        "verified", "verified", "verified",
+    ]
+    assert result["unknownUrls"] == []
+    assert result["unfetchedUrls"] == []
+    assert result["urlsChecked"] == 1
+    assert result["success"] is True
+
+
+def test_reference_style_link_unknown_target_flags_claim() -> None:
+    """P2-14：引用式链接指向未知 URL 时断言应被标记 unknown_url。"""
+    sources = [{"url": "https://a.example/page", "content": "alpha"}]
+    report = '"alpha" [report][evil].\n\n[evil]: https://unknown-evil.example/fake\n'
+
+    result = audit_report(report, sources)
+
+    assert result["unknownUrls"] == ["https://unknown-evil.example/fake"]
+    assert result["flaggedClaims"] == 1
+    assert result["claims"][0]["reason"] == "unknown_url"
+    assert result["claims"][0]["unknown_urls"] == ["https://unknown-evil.example/fake"]
+    assert result["success"] is False
+
+
 def test_curly_single_quotes_and_ascii_sentence_punctuation() -> None:
     sources = [{"url": "https://example.com", "id": "E1", "content": "quote. here 42"}]
     report = "It said ‘Quote. Here’ [E1] and 42 [E1]! Really?"

@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
+from smart3w_cancellation import attempt_cancelled
 from smart3w_provider_config import provider_config_path
 
 LOGGER = logging.getLogger(__name__)
@@ -269,6 +270,9 @@ def record_quota_usage(provider: str, *, now: datetime | None = None, count: int
     provider 必须是纳入本地计量的名称；count 仅用于内部批量补充，默认 1。
     若已有账本损坏，拒绝覆盖（避免把未知用量伪造成 0），等待人工修复或移走账本。
     """
+    if attempt_cancelled():
+        # 融合等待预算已放弃本次尝试：迟到的成功响应不应计入本地额度。
+        return False
     bucket_key = _PROVIDER_TO_BUCKET.get((provider or "").strip().lower())
     if not bucket_key or isinstance(count, bool) or not isinstance(count, int) or count <= 0:
         return False

@@ -76,8 +76,9 @@ def smart3w_doctor(check_search: bool = False, format: str = "json") -> dict[str
         result["rust"] = {"available": False, "error": str(exc)}
     try:
         from smart3w_activity import activity_snapshot
+        from smart3w_auth import current_owner
 
-        result["activity"] = activity_snapshot(limit=5)
+        result["activity"] = activity_snapshot(limit=5, owner=current_owner())
     except Exception as exc:  # pragma: no cover - 观测诊断不能拖垮 doctor
         result["activity"] = {"error": type(exc).__name__}
     if format == "text":

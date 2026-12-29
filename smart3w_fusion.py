@@ -22,10 +22,13 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 import urllib.parse
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import Any, Callable, Iterable, Mapping
+
+from smart3w_cancellation import attempt_cancellation
 
 FUSION_PROVIDER_LIMITS: dict[str, int] = {"balanced": 3, "deep": 6}
 FUSION_BUDGET_SETTING_KEY = "fusion_search_budget_seconds"
@@ -261,12 +264,15 @@ def _provider_error_text(exc: Exception) -> str:
 
 
 def _call_provider_safely(
-    call_provider: Callable[[str], Any], provider: str
+    call_provider: Callable[[str], Any],
+    provider: str,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[object, str | None]:
-    try:
-        return call_provider(provider), None
-    except Exception as exc:
-        return None, _provider_error_text(exc)
+    with attempt_cancellation(cancel_event):
+        try:
+            return call_provider(provider), None
+        except Exception as exc:
+            return None, _provider_error_text(exc)
 
 
 def _normalize_run_providers(providers: Iterable[str] | str) -> list[str]:
@@ -542,6 +548,9 @@ def run_fusion(
 
     deadline = started + budget
     futures: dict[Future[tuple[object, str | None]], str] = {}
+    cancel_events: dict[str, threading.Event] = {
+        name: threading.Event() for name in provider_list
+    }
     executor = ThreadPoolExecutor(
         max_workers=len(provider_list), thread_name_prefix="smart3w-fusion"
     )
@@ -550,13 +559,17 @@ def run_fusion(
     timed_out_names: set[str] = set()
     try:
         for name in provider_list:
-            future = executor.submit(_call_provider_safely, call_provider, name)
+            future = executor.submit(
+                _call_provider_safely, call_provider, name, cancel_events[name]
+            )
             futures[future] = name
         remaining = max(0.0, deadline - time.monotonic())
         done, _pending = wait(list(futures), timeout=remaining)
         for future, name in futures.items():
             if future not in done and not future.done():
                 timed_out_names.add(name)
+                # 通知被放弃的工作线程：稍后返回时不得再写额度/健康/活动。
+                cancel_events[name].set()
                 future.cancel()
                 continue
             try:

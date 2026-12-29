@@ -85,6 +85,30 @@ def test_pdf_to_markdown_fixture():
     assert pages == 1
 
 
+def test_html_to_markdown_omits_stylesheet_hidden_elements():
+    """P2-18：<style> 中 display:none/visibility:hidden 命中的元素不能进入 Markdown。"""
+    html = (
+        "<html><head><title>CSS Visibility</title><style>"
+        ".secret { display: none; }"
+        "#ad { visibility: hidden !important; }"
+        "article .nested { display:none; }"
+        "@media print { .print-visible { display:none } }"
+        "</style></head><body><main><article><h1>Visible heading</h1>"
+        "<p>Visible body copy.</p>"
+        '<div class="secret"><p>CSSCLASSLEAK</p></div>'
+        '<div id="ad"><p>CSSIDLEAK</p></div>'
+        '<section><span class="nested">CSSDESCENDANTLEAK</span></section>'
+        '<p class="print-visible">PRINTVISIBLE</p>'
+        "</article></main></body></html>"
+    )
+    md = smart3w_rust.html_to_markdown(html)
+    assert md
+    assert "Visible heading" in md and "Visible body copy." in md
+    assert "PRINTVISIBLE" in md
+    for marker in ("CSSCLASSLEAK", "CSSIDLEAK", "CSSDESCENDANTLEAK"):
+        assert marker not in md, f"{marker} leaked: {md}"
+
+
 def test_xlsx_to_markdown(tmp_path):
     openpyxl = pytest.importorskip("openpyxl")
     path = tmp_path / "sample.xlsx"

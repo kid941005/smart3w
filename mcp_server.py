@@ -1067,6 +1067,8 @@ def _compress_html_text(html: str) -> str | None:
 JOBS: dict[str, dict[str, Any]] = {}
 JOBS_LOCK = threading.Lock()
 JOB_MAX_KEEP = 50
+# 每 owner 最多保留 JOB_MAX_KEEP 条；全局硬上限用于兜底内存（跨 owner 只淘汰已完成任务）。
+JOB_MAX_TOTAL = 200
 JOB_STATE_PATH = Path(
     os.getenv("SMART3W_JOB_STATE") or (Path.home() / ".smart3w" / "jobs.json")
 ).expanduser()
@@ -1194,8 +1196,20 @@ def _load_jobs() -> None:
             job["finished_at"] = time.time()
         loaded.append(job)
     loaded.sort(key=lambda value: value.get("created_at") or 0)
+    # 按 owner 分别保留最近 JOB_MAX_KEEP 条，再应用全局上限；避免启动加载时只截断全局尾部。
+    kept: list[dict] = []
+    per_owner: dict[str, int] = {}
+    for job in reversed(loaded):
+        owner = str(job.get("owner") or OWNER_LOCAL)
+        if per_owner.get(owner, 0) >= JOB_MAX_KEEP:
+            continue
+        if len(kept) >= JOB_MAX_TOTAL:
+            break
+        per_owner[owner] = per_owner.get(owner, 0) + 1
+        kept.append(job)
+    kept.reverse()
     with JOBS_LOCK:
-        for job in loaded[-JOB_MAX_KEEP:]:
+        for job in kept:
             JOBS[job["job_id"]] = job
         _persist_jobs_locked()
 
@@ -1211,15 +1225,26 @@ def _new_job(owner: str | None = None) -> dict[str, Any]:
         "cancel_event": threading.Event(),
     }
     with JOBS_LOCK:
-        # 控制内存：先按登记顺序淘汰已完成任务，再判断是否仍达到上限
-        finished = [
-            key for key, value in JOBS.items()
-            if value.get("status") in ("completed", "failed", "cancelled")
-        ]
-        while len(JOBS) >= JOB_MAX_KEEP and finished:
-            JOBS.pop(finished.pop(0), None)
-        if len(JOBS) >= JOB_MAX_KEEP:
+        # 每 owner 独立配额：只淘汰该 owner 自己最早完成的任务，其他租户无法挤占。
+        owner = job["owner"]
+        def _finished_for(owner_filter: str | None = None) -> list[str]:
+            return [
+                key for key, value in JOBS.items()
+                if (owner_filter is None or value.get("owner") == owner_filter)
+                and value.get("status") in ("completed", "failed", "cancelled")
+            ]
+
+        own_finished = _finished_for(owner)
+        while sum(1 for value in JOBS.values() if value.get("owner") == owner) >= JOB_MAX_KEEP and own_finished:
+            JOBS.pop(own_finished.pop(0), None)
+        if sum(1 for value in JOBS.values() if value.get("owner") == owner) >= JOB_MAX_KEEP:
             raise JobLimitError(f"后台任务数量已达上限 {JOB_MAX_KEEP}，请稍后重试")
+        # 全局兜底：只在总量达到硬上限时淘汰任意 owner 最早完成的任务。
+        any_finished = _finished_for()
+        while len(JOBS) >= JOB_MAX_TOTAL and any_finished:
+            JOBS.pop(any_finished.pop(0), None)
+        if len(JOBS) >= JOB_MAX_TOTAL:
+            raise JobLimitError("后台任务总量已达服务上限，请稍后重试")
         JOBS[job["job_id"]] = job
         _persist_jobs_locked()
     return job

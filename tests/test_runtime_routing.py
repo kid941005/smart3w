@@ -107,7 +107,12 @@ def test_mcp_search_cache_separates_results_before_and_after_default_strategy_ch
 
     def fake_search(*args, **kwargs):
         calls.append(kwargs.get("provider"))
-        return {"success": True, "provider": f"route-{len(calls)}", "results": [], "result_count": 0}
+        return {
+            "success": True,
+            "provider": f"route-{len(calls)}",
+            "results": [{"title": "Route result", "url": "https://example.com/route", "snippet": "route"}],
+            "result_count": 1,
+        }
 
     monkeypatch.setattr(mcp_server, "search_web", fake_search)
     query = "routing-cache-regression-config-change-v1"

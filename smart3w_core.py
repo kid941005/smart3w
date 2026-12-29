@@ -23,6 +23,8 @@ from typing import TypedDict
 import httpx
 
 from smart3w_activity import ActivityCall, activity_call, current_activity, record_engine
+from smart3w_auth import current_owner
+from smart3w_cancellation import attempt_cancelled
 from smart3w_dates import normalize_published_at
 from smart3w_fusion import (
     FUSION_PROVIDER_LIMITS,
@@ -1749,6 +1751,10 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
             error_code: object = "",
             category: object = "",
         ) -> None:
+            if attempt_cancelled():
+                # 工作线程已被融合等待预算放弃：由主线程记录 TIMEOUT，迟到的
+                # 成功/失败不得再追加活动轨迹。
+                return
             if phase == "initial":
                 with fusion_activity_lock:
                     if name in fusion_activity_recorded:
@@ -2013,12 +2019,57 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
             out["fallback_used"] = False
             return out
         results = finalize_results(list(fused.get("results") or []), parsed, count, intent)
+        modes_used = [attempt_modes.get(name, "") for name in succeeded]
+        unique_modes = sorted({mode for mode in modes_used if mode})
+        fusion_access_mode = (
+            unique_modes[0] if len(unique_modes) == 1 else "mixed" if unique_modes else ""
+        )
+        threshold = _low_quality_threshold()
+        if not results:
+            # 融合原始结果存在，但被查询操作符/意图过滤后为空：不能报告成功或写入缓存。
+            out.update({
+                "success": False,
+                "provider": "fusion",
+                "engine": "fusion",
+                "results": [],
+                "result_count": 0,
+                "access_mode": fusion_access_mode,
+                "low_confidence": True,
+                "search_quality": {
+                    "threshold": threshold,
+                    "average_score": 0.0,
+                    "low_quality": True,
+                    "low_confidence": True,
+                    "flags": [],
+                },
+                "error": "搜索结果均被查询条件过滤",
+                "fallback_used": False,
+            })
+            out["log"] = "; ".join(errors) if errors else out["error"]
+            if searxng_unresponsive:
+                out["unresponsive_engines"] = searxng_unresponsive
+            return out
+        fusion_quality = _assess_search_quality(results, threshold)
+        fusion_low = bool(fusion_meta.get("low_confidence"))
+        fusion_low_confidence = bool(
+            fusion_low or fusion_quality["low_confidence"] or fusion_quality["low_quality"]
+        )
+        fusion_quality_meta = {
+            "threshold": threshold,
+            "average_score": fusion_quality["average_score"],
+            "low_quality": bool(fusion_quality["low_quality"]),
+            "low_confidence": fusion_low_confidence,
+            "flags": fusion_quality["flags"],
+        }
         out.update({
             "success": True,
             "provider": "fusion",
             "engine": "fusion",
             "results": results,
             "result_count": len(results),
+            "access_mode": fusion_access_mode,
+            "search_quality": fusion_quality_meta,
+            "low_confidence": fusion_low_confidence,
             "params": {
                 "language": language,
                 "time_range": time_range,
@@ -2385,8 +2436,11 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
     elif requested == "priority":
         # 已过滤掉停用/缺配置来源；只有首个可用来源失败后落到后续来源才算回退。
         out["fallback_used"] = used_provider != chain[0]
+    elif requested == "auto":
+        # auto 按查询特征动态选择首选来源；实际使用的不是链首来源即发生了回退。
+        out["fallback_used"] = used_provider != chain[0]
     else:
-        out["fallback_used"] = requested not in ("auto", used_provider)
+        out["fallback_used"] = used_provider != requested
     if first_searxng is not None and used_provider == "searxng":
         out["instance"] = first_searxng.get("instance")
         for key in ("answers", "corrections", "suggestions", "infoboxes"):
@@ -2416,7 +2470,7 @@ def search_web(query, count=10, instance=None, language="", time_range="",
             include_raw, fusion_mode,
         )
     else:
-        with activity_call(query, owner="core") as activity:
+        with activity_call(query, owner=current_owner()) as activity:
             result = _search_web_impl(
                 query, count, instance, language, time_range, categories, safesearch,
                 engines, provider, fallback, intent, need_content, deadline,

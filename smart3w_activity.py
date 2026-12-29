@@ -4,12 +4,14 @@
 - 默认只保存在进程内存中；仅当 SMART3W_ACTIVITY_LOG 非空时才追加 JSONL 摘要行。
 - 环形缓冲同时受条目数（SMART3W_ACTIVITY_MAX_ENTRIES，默认 256）与估算序列化
   字节数（SMART3W_ACTIVITY_MAX_BYTES，默认 131072）约束，超限淘汰最旧并累计 droppedCount。
-- 只保存白名单摘要字段：绝不保存完整查询正文、结果正文/snippet、原始请求响应、
-  API key、指纹或异常原文；失败只保存分类与安全错误码。
+- 只保存白名单摘要字段：查询仅保留脱敏后的 ≤80 字符预览（短查询可能完整显示），
+  绝不保存结果正文/snippet、原始请求响应、API key、指纹或异常原文；
+  失败只保存分类与安全错误码。
 - 线程安全；顶层调用通过 contextvars 隔离，并发融合等 worker 线程需显式传入活动上下文。
 
 公开 API：
-- activity_snapshot(limit=20) -> dict：JSON 可序列化的只读摘要。
+- activity_snapshot(limit=20, *, owner=None) -> dict：JSON 可序列化的只读摘要；
+  指定 owner 时 recent/totals/storedCount/droppedCount 仅统计该 owner。
 - activity_call(query="", *, owner="core")：顶层调用上下文管理器，yield ActivityCall。
 - record_engine(provider, *, status, ...)：记录一次 provider 尝试（engine）。
 - current_activity() -> ActivityCall | None：当前调用上下文。
@@ -210,6 +212,7 @@ class _ActivityStore:
         self._bytes = 0
         self._seq = 0
         self._dropped = 0
+        self._dropped_by_owner: dict[str, int] = {}
         self._calls = 0
         self._engines = 0
         self._by_status: dict[str, int] = {"ok": 0, "empty": 0, "failed": 0, "cached": 0}
@@ -247,6 +250,11 @@ class _ActivityStore:
                 _old, old_size = self._entries.popleft()
                 self._bytes -= old_size
                 self._dropped += 1
+                old_owner = _old.get("owner")
+                if isinstance(old_owner, str) and old_owner:
+                    self._dropped_by_owner[old_owner] = (
+                        self._dropped_by_owner.get(old_owner, 0) + 1
+                    )
         if self.log_path:
             self._persist(record)
 
@@ -274,25 +282,72 @@ class _ActivityStore:
             if cached:
                 bucket["cached"] += 1
 
-    def snapshot(self, limit: int) -> dict[str, Any]:
+    def _totals_for_locked(self, records: list[dict[str, Any]]) -> dict[str, Any]:
+        """按给定记录集合重新汇总；owner 视图只统计属于该 owner 的记录。"""
+        calls = 0
+        engines = 0
+        by_status: dict[str, int] = {"ok": 0, "empty": 0, "failed": 0, "cached": 0}
+        by_provider: dict[str, dict[str, int]] = {}
+        for record in records:
+            kind = record.get("kind")
+            if kind == "call":
+                calls += 1
+            else:
+                engines += 1
+            status = record.get("status")
+            if status in _STATUSES:
+                by_status[status] += 1
+            cached = record.get("cached") is True
+            if cached:
+                by_status["cached"] += 1
+            if kind == "engine":
+                name = record.get("name")
+                key = name if isinstance(name, str) and name else "unknown"
+                bucket = by_provider.get(key)
+                if bucket is None:
+                    bucket = {"ok": 0, "empty": 0, "failed": 0, "cached": 0}
+                    by_provider[key] = bucket
+                if status in _STATUSES:
+                    bucket[status] += 1
+                if cached:
+                    bucket["cached"] += 1
+        return {
+            "calls": calls,
+            "engines": engines,
+            "byStatus": by_status,
+            "byProvider": dict(sorted(by_provider.items())),
+        }
+
+    def snapshot(self, limit: int, owner: str | None = None) -> dict[str, Any]:
+        """返回摘要；指定 owner 时 recent/totals/storedCount/droppedCount 均按该 owner 过滤。"""
         with self._lock:
             items = list(self._entries)
+            if owner is not None:
+                items = [
+                    (record, size) for record, size in items if record.get("owner") == owner
+                ]
+                records = [record for record, _size in items]
+                totals = self._totals_for_locked(records)
+                dropped = self._dropped_by_owner.get(owner, 0)
+            else:
+                records = [record for record, _size in items]
+                totals = {
+                    "calls": self._calls,
+                    "engines": self._engines,
+                    "byStatus": dict(self._by_status),
+                    "byProvider": {
+                        name: dict(bucket) for name, bucket in sorted(self._by_provider.items())
+                    },
+                }
+                dropped = self._dropped
             selected = items[-limit:] if limit > 0 else []
             recent = [dict(record) for record, _size in selected]
-            totals = {
-                "calls": self._calls,
-                "engines": self._engines,
-                "byStatus": dict(self._by_status),
-                "byProvider": {
-                    name: dict(bucket) for name, bucket in sorted(self._by_provider.items())
-                },
-            }
             return {
                 "enabled": True,
                 "capacity": self.capacity,
                 "maxBytes": self.max_bytes,
-                "storedCount": len(self._entries),
-                "droppedCount": self._dropped,
+                "storedCount": len(items),
+                "droppedCount": dropped,
                 "totals": totals,
                 "recent": recent,
             }
@@ -610,13 +665,20 @@ def record_engine(
         return
 
 
-def activity_snapshot(limit: int = 20) -> dict[str, Any]:
-    """返回只读活动摘要（JSON 可序列化）；limit 非法回退 20，最大 500。"""
+def activity_snapshot(limit: int = 20, *, owner: str | None = None) -> dict[str, Any]:
+    """返回只读活动摘要（JSON 可序列化）；limit 非法回退 20，最大 500。
+
+    owner 非空时只返回该 owner 的 recent/totals/storedCount/droppedCount；
+    owner=None 保留全局视图（仅内部/测试使用）。
+    """
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         limit = 20
     limit = min(limit, MAX_SNAPSHOT_LIMIT)
+    owner_filter = _safe_name(owner, "") if owner is not None else None
+    if owner is not None and not owner_filter:
+        owner_filter = ""
     try:
-        return _get_store().snapshot(limit)
+        return _get_store().snapshot(limit, owner=owner_filter)
     except Exception as exc:
         return {
             "enabled": True,

@@ -22,7 +22,14 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 
 from smart3w_activity import activity_snapshot
-from smart3w_auth import OWNER_LOCAL, AuthRateLimiter, TokenRegistry, reset_owner, set_owner
+from smart3w_auth import (
+    OWNER_LOCAL,
+    AuthRateLimiter,
+    TokenRegistry,
+    current_owner,
+    reset_owner,
+    set_owner,
+)
 from smart3w_cache_metrics import snapshot as cache_metrics_snapshot
 from smart3w_fetch_cache import PersistentFetchCache
 from smart3w_fetch_utils import DEFAULT_CACHE_SIZE
@@ -371,7 +378,7 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
         "runtime": runtime_settings_state(),
         "local_quota": local_quota_state(),
         "cache_metrics": _cache_metrics_state(),
-        "activity": activity_snapshot(limit=20),
+        "activity": activity_snapshot(limit=20, owner=current_owner()),
         "providers": providers,
     }
 

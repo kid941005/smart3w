@@ -236,8 +236,13 @@ def _record_follower_failure(error_code: str, category: str) -> None:
 
 def _cache_search_result(cache_key: object, data: dict, time_range: str) -> None:
     fusion_info = data.get("fusion")
-    low_confidence = isinstance(fusion_info, dict) and fusion_info.get("low_confidence") is True
-    if data.get("success") and not low_confidence:
+    fusion_low = isinstance(fusion_info, dict) and fusion_info.get("low_confidence") is True
+    # 单源/融合都可能给出顶层 low_confidence（仅布尔 True 视为低置信）；
+    # 空结果也不应进入缓存，否则后续查询会把“无可用结果”当成命中。
+    low_confidence = data.get("low_confidence") is True or fusion_low
+    results = data.get("results")
+    has_results = isinstance(results, list) and len(results) > 0
+    if data.get("success") and has_results and not low_confidence:
         if time_range in ("day", "week"):
             ttl = get_runtime_setting("search_recent_cache_ttl", srv.SEARCH_CACHE_RECENT_TTL)
         else:
@@ -629,7 +634,7 @@ def smart3w_search(
     fusion_mode: str = "balanced",
 ) -> dict[str, object]:
     started = time.perf_counter()
-    with activity_call(query, owner="mcp") as activity:
+    with activity_call(query, owner=current_owner()) as activity:
         result = _smart3w_search_impl(
             query,
             count=count,

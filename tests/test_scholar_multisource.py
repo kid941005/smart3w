@@ -849,6 +849,21 @@ def test_fulltext_candidates_order_and_jats_cleaning(monkeypatch):
     assert scholar._jats_to_text(malformed) == "Keep body text."
 
 
+def test_jats_deep_nesting_does_not_recurse():
+    """P2-16：深层嵌套 JATS 不能触发 RecursionError，同时仍清洗 back/ref-list。"""
+    depth = 1500
+    nested = (
+        "<article><body>"
+        + "<sec>" * depth
+        + "<p>deep body</p>"
+        + "</sec>" * depth
+        + "</body><back><ref-list>Drop reference</ref-list></back></article>"
+    )
+    cleaned = scholar._jats_to_text(nested)
+    assert "deep body" in cleaned
+    assert "Drop reference" not in cleaned
+
+
 def test_fulltext_europepmc_xml_is_cleaned_and_returned(monkeypatch):
     api_calls: list[dict[str, Any]] = []
 

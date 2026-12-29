@@ -22,6 +22,8 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from smart3w_cancellation import attempt_cancelled
+
 # 失败分类（对外的稳定取值）
 AUTH = "auth"
 QUOTA = "quota"
@@ -666,6 +668,9 @@ class ProviderHealthStore:
         }
 
     def record_success(self, provider: str, key_id: str) -> None:
+        if attempt_cancelled():
+            # 已超时放弃的融合尝试：迟到结果不得刷新健康/冷却状态。
+            return
         now = self._now()
         with self._lock:
             entry = self._entry(provider, key_id)
@@ -680,9 +685,16 @@ class ProviderHealthStore:
 
     def record_failure(self, provider: str, key_id: str, error: BaseException | object) -> dict[str, Any]:
         """记录一次真实请求失败并返回冷却决策（不含异常原文与密钥）。"""
-        now = self._now()
         category = classify_provider_error(error)
         seconds = cooldown_seconds_for(error, category)
+        if attempt_cancelled():
+            return {
+                "category": category,
+                "cooldown_seconds": 0.0,
+                "cooldown_until": None,
+                "cancelled": True,
+            }
+        now = self._now()
         with self._lock:
             entry = self._entry(provider, key_id)
             entry["last_failure_at"] = now
