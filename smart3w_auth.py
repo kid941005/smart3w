@@ -28,9 +28,7 @@ MIN_TOKEN_LENGTH = 16
 DEFAULT_RATE_LIMIT = 600  # 每个 token 每分钟请求数
 HEALTH_PATH = "/healthz"
 
-_owner_var: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "smart3w_owner", default=OWNER_LOCAL
-)
+_owner_var: contextvars.ContextVar[str] = contextvars.ContextVar("smart3w_owner", default=OWNER_LOCAL)
 
 
 def token_owner(token: str) -> str:
@@ -130,7 +128,7 @@ def validate_tokens(tokens: Iterable[str]) -> None:
         if len(token) < MIN_TOKEN_LENGTH:
             raise ValueError(
                 f"SMART3W_AUTH_TOKEN(S) 中有一个 token 长度不足 {MIN_TOKEN_LENGTH} 个字符；"
-                "请使用足够长的随机串（例如 `python -c \"import secrets;print(secrets.token_urlsafe(32))\"`）"
+                '请使用足够长的随机串（例如 `python -c "import secrets;print(secrets.token_urlsafe(32))"`）'
             )
 
 
@@ -212,11 +210,17 @@ class BearerAuthMiddleware:
     非 HTTP scope（lifespan）直接透传。
     """
 
-    def __init__(self, app, registry: TokenRegistry, limiter: AuthRateLimiter | None = None,
-                 health_path: str = HEALTH_PATH, version: str = "",
-                 allow_insecure: bool = False,
-                 delegate_prefixes: Iterable[str] = (),
-                 public_redirects: Mapping[str, str] | None = None):
+    def __init__(
+        self,
+        app,
+        registry: TokenRegistry,
+        limiter: AuthRateLimiter | None = None,
+        health_path: str = HEALTH_PATH,
+        version: str = "",
+        allow_insecure: bool = False,
+        delegate_prefixes: Iterable[str] = (),
+        public_redirects: Mapping[str, str] | None = None,
+    ):
         self.app = app
         self.registry = registry
         self.limiter = limiter
@@ -232,9 +236,13 @@ class BearerAuthMiddleware:
         for source, target in (public_redirects or {}).items():
             src = str(source).strip()
             dst = str(target).strip()
-            if (not src.startswith("/") or src.startswith("//")
-                    or not dst.startswith("/") or dst.startswith("//")
-                    or any(ch in src + dst for ch in "\r\n")):
+            if (
+                not src.startswith("/")
+                or src.startswith("//")
+                or not dst.startswith("/")
+                or dst.startswith("//")
+                or any(ch in src + dst for ch in "\r\n")
+            ):
                 raise ValueError("public_redirects 必须是站内路径到站内路径的映射")
             self.public_redirects[src] = dst
 
@@ -283,8 +291,11 @@ class BearerAuthMiddleware:
         if not len(self.registry):
             if not self.allow_insecure:
                 body, headers = _json_body(
-                    {"error": "unauthorized", "error_code": "AUTH_REQUIRED",
-                     "message": "服务未配置鉴权 token（SMART3W_AUTH_TOKEN）；已拒绝未鉴权请求"},
+                    {
+                        "error": "unauthorized",
+                        "error_code": "AUTH_REQUIRED",
+                        "message": "服务未配置鉴权 token（SMART3W_AUTH_TOKEN）；已拒绝未鉴权请求",
+                    },
                 )
                 headers.append((b"www-authenticate", b'Bearer realm="smart3w"'))
                 await send({"type": "http.response.start", "status": 401, "headers": headers})
@@ -295,8 +306,11 @@ class BearerAuthMiddleware:
             owner = self.registry.owner_for(token)
         if owner is None:
             body, headers = _json_body(
-                {"error": "unauthorized", "error_code": "AUTH_REQUIRED",
-                 "message": "需要 Bearer token（SMART3W_AUTH_TOKEN）"},
+                {
+                    "error": "unauthorized",
+                    "error_code": "AUTH_REQUIRED",
+                    "message": "需要 Bearer token（SMART3W_AUTH_TOKEN）",
+                },
             )
             headers.append((b"www-authenticate", b'Bearer realm="smart3w"'))
             await send({"type": "http.response.start", "status": 401, "headers": headers})
@@ -304,8 +318,7 @@ class BearerAuthMiddleware:
             return
         if self.limiter is not None and not self.limiter.allow(owner):
             body, headers = _json_body(
-                {"error": "rate_limited", "error_code": "RATE_LIMITED",
-                 "message": "请求过于频繁，请稍后重试"},
+                {"error": "rate_limited", "error_code": "RATE_LIMITED", "message": "请求过于频繁，请稍后重试"},
             )
             headers.append((b"retry-after", b"60"))
             await send({"type": "http.response.start", "status": 429, "headers": headers})

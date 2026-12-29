@@ -52,34 +52,40 @@ RESULT_META_KEY = "resultMeta"
 _MAX_FAILURE_REASON_CHARS = 500
 
 # 显式低质/低置信标记：使 quality=low、uncertainty=high。
-_LOW_QUALITY_REASONS = frozenset({
-    "search_quality_low_quality",
-    "search_quality_low_confidence",
-    "low_confidence",
-    "low_quality_final",
-    "fusion_low_confidence",
-})
+_LOW_QUALITY_REASONS = frozenset(
+    {
+        "search_quality_low_quality",
+        "search_quality_low_confidence",
+        "low_confidence",
+        "low_quality_final",
+        "fusion_low_confidence",
+    }
+)
 # 额外使 uncertainty=high 的信号。
-_UNCERTAINTY_HIGH_REASONS = _LOW_QUALITY_REASONS | frozenset({
-    "fusion_low_confidence",
-    "time_filter_unsupported",
-})
+_UNCERTAINTY_HIGH_REASONS = _LOW_QUALITY_REASONS | frozenset(
+    {
+        "fusion_low_confidence",
+        "time_filter_unsupported",
+    }
+)
 # 触发 degraded=True 的信号。
-_DEGRADED_REASONS = _LOW_QUALITY_REASONS | frozenset({
-    "fallback_used",
-    "provider_failures",
-    "unresponsive_engines",
-    "error_present",
-    "fusion_low_confidence",
-    "fusion_confidence_unknown",
-    "fusion_timed_out",
-    "fusion_cooling_skipped",
-    "time_filter_degraded",
-    "provider_config_degraded",
-    "time_filter_approximate",
-    "time_filter_unsupported",
-    "time_filter_unknown",
-})
+_DEGRADED_REASONS = _LOW_QUALITY_REASONS | frozenset(
+    {
+        "fallback_used",
+        "provider_failures",
+        "unresponsive_engines",
+        "error_present",
+        "fusion_low_confidence",
+        "fusion_confidence_unknown",
+        "fusion_timed_out",
+        "fusion_cooling_skipped",
+        "time_filter_degraded",
+        "provider_config_degraded",
+        "time_filter_approximate",
+        "time_filter_unsupported",
+        "time_filter_unknown",
+    }
+)
 
 
 def _as_str(value: object) -> str:
@@ -133,9 +139,9 @@ def _derive_failure_reason(
     # 所有失败原因片段在拼接/截断前统一脱敏，避免上游异常携带 token、URL userinfo
     # 或 Authorization 头进入 resultMeta.failureReason。
     candidate = (
-        redact_secrets(arg_reason) if arg_reason else ""
-    ) or redact_secrets(_as_str(result.get("failure_reason"))) or redact_secrets(
-        _extract_failure_text(result.get("failure"))
+        (redact_secrets(arg_reason) if arg_reason else "")
+        or redact_secrets(_as_str(result.get("failure_reason")))
+        or redact_secrets(_extract_failure_text(result.get("failure")))
     )
     if not candidate:
         candidate = redact_secrets(error_text) if error_text else ""
@@ -339,11 +345,7 @@ def build_result_meta(
         quality_level = "medium"
 
     # --- uncertainty ---
-    high_uncertainty = (
-        failed
-        or result_count == 0
-        or any(code in _UNCERTAINTY_HIGH_REASONS for code in reasons)
-    )
+    high_uncertainty = failed or result_count == 0 or any(code in _UNCERTAINTY_HIGH_REASONS for code in reasons)
     if high_uncertainty:
         uncertainty_level = "high"
     elif degraded or "quality_metadata_missing" in reasons:

@@ -1,6 +1,6 @@
 """Smart3W 搜索 API 控制台页面模板（单文件、无外部资源、CSP nonce 内联样式与脚本）。"""
 
-PAGE_HTML = r'''<!doctype html>
+PAGE_HTML = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -1887,4 +1887,4 @@ a{color:inherit}
 </script>
 </body>
 </html>
-'''
+"""

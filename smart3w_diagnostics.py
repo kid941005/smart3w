@@ -105,7 +105,7 @@ def redact_path(path: object, *, environ: Mapping[str, str] | None = None) -> st
                 text = "<config>"
                 break
             if lowered.startswith(variant_lower + "\\") or lowered.startswith(variant_lower + "/"):
-                text = "<config>" + text[len(variant):]
+                text = "<config>" + text[len(variant) :]
                 break
     if data_dir:
         text = _replace_prefix(text, data_dir, "<data>")

@@ -17,10 +17,20 @@ import urllib.parse
 import urllib.request
 from typing import NamedTuple
 
-TRACKING_PARAMS = frozenset({
-    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-    "fbclid", "gclid", "ref", "spm", "from",
-})
+TRACKING_PARAMS = frozenset(
+    {
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "fbclid",
+        "gclid",
+        "ref",
+        "spm",
+        "from",
+    }
+)
 
 # 内网 / 保留 / 特殊用途地址段（SSRF 防护用）。
 # 参考 modelcontextprotocol/servers/src/fetch 的地址分类，并补充 NAT64 本地前缀、
@@ -48,10 +58,10 @@ PRIVATE_NETWORKS = (
     # 2001::/23 覆盖 Teredo、benchmarking、ORCHID 等特殊用途段。
     ipaddress.ip_network("2001::/23"),
     ipaddress.ip_network("2001:db8::/32"),
-    ipaddress.ip_network("2002::/16"),         # 6to4
+    ipaddress.ip_network("2002::/16"),  # 6to4
     ipaddress.ip_network("fc00::/7"),
     ipaddress.ip_network("fe80::/10"),
-    ipaddress.ip_network("fec0::/10"),         # 已废弃的 site-local
+    ipaddress.ip_network("fec0::/10"),  # 已废弃的 site-local
     ipaddress.ip_network("ff00::/8"),
 )
 
@@ -177,9 +187,9 @@ def _normalize_proxy_url(value: str) -> str:
     """把 socks:// 与 socks5h:// 规范化为 httpx 可识别的 socks5://。"""
     lower = value.lower()
     if lower.startswith("socks5h://"):
-        return "socks5://" + value[len("socks5h://"):]
+        return "socks5://" + value[len("socks5h://") :]
     if lower.startswith("socks://"):
-        return "socks5://" + value[len("socks://"):]
+        return "socks5://" + value[len("socks://") :]
     return value
 
 
@@ -385,9 +395,7 @@ def clear_dns_cache() -> None:
         _DNS_COND.notify_all()
 
 
-def _dns_lookup_worker(
-    key: tuple[str, object], host: str, flight: _DnsLookup, ttl: float
-) -> None:
+def _dns_lookup_worker(key: tuple[str, object], host: str, flight: _DnsLookup, ttl: float) -> None:
     """在 daemon 线程中执行一次 getaddrinfo，并把结果写入缓存/共享给等待方。"""
     ips: tuple[str, ...] = ()
     error: BaseException | None = None
@@ -518,9 +526,7 @@ def _resolve_target_for_pinning(url: str) -> tuple[str, tuple[str, ...]]:
     return host, (host,)
 
 
-def _ssrf_check(
-    url: str, *, capture_targets: bool = False, allow_private: bool | None = None
-) -> UrlPolicyResult:
+def _ssrf_check(url: str, *, capture_targets: bool = False, allow_private: bool | None = None) -> UrlPolicyResult:
     """SSRF 校验核心；capture_targets=True 时返回同一次解析得到的目标地址。
 
     allow_private 为 None 时沿用 SMART3W_ALLOW_PRIVATE_IPS；显式传入 True 仅供
@@ -530,9 +536,7 @@ def _ssrf_check(
     if allow_error:
         return UrlPolicyResult(allow_error)
     allow_private_enabled = (
-        env_flag("SMART3W_ALLOW_PRIVATE_IPS", False)
-        if allow_private is None
-        else bool(allow_private)
+        env_flag("SMART3W_ALLOW_PRIVATE_IPS", False) if allow_private is None else bool(allow_private)
     )
     if allow_private_enabled:
         if not capture_targets:
@@ -579,9 +583,7 @@ def _ssrf_check(
             )
         blocked = [ip for ip in ips if is_private_ip(ip)]
         if blocked:
-            return UrlPolicyResult(
-                f"目标主机解析到内网/保留地址，已拦截: {', '.join(blocked)}", host
-            )
+            return UrlPolicyResult(f"目标主机解析到内网/保留地址，已拦截: {', '.join(blocked)}", host)
         return UrlPolicyResult(None, host, tuple(ips))
     if is_private_ip(host):
         return UrlPolicyResult(f"目标 IP 属于内网/保留地址，已拦截: {host}", host)
@@ -629,9 +631,7 @@ def url_shape_error(url: str, max_length: int = 8192) -> str | None:
     return None
 
 
-def url_policy_error(
-    url: str, max_length: int = 8192, *, allow_private: bool | None = None
-) -> str | None:
+def url_policy_error(url: str, max_length: int = 8192, *, allow_private: bool | None = None) -> str | None:
     """统一 URL 形状 + 主机白名单 + SSRF 校验；MCP 与 HTTP 抓取器共用。"""
     shape_error = url_shape_error(url, max_length=max_length)
     if shape_error:
@@ -639,9 +639,7 @@ def url_policy_error(
     return _ssrf_check(url, allow_private=allow_private).error
 
 
-def url_policy_result(
-    url: str, max_length: int = 8192, *, allow_private: bool | None = None
-) -> UrlPolicyResult:
+def url_policy_result(url: str, max_length: int = 8192, *, allow_private: bool | None = None) -> UrlPolicyResult:
     """与 url_policy_error 同规则的校验，并返回本轮策略解析出的目标快照。
 
     仅 url_shape_error 与 _ssrf_check 通过后，resolved_ips 才可能是非空；
@@ -667,9 +665,7 @@ class PolicyRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         blocked = url_policy_error(newurl)
         if blocked:
-            raise urllib.error.HTTPError(
-                newurl, 403, f"重定向目标被拦截: {blocked}", headers, fp
-            )
+            raise urllib.error.HTTPError(newurl, 403, f"重定向目标被拦截: {blocked}", headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -697,14 +693,15 @@ def normalize_url(url: str) -> str:
         port = parsed.port
     except ValueError:
         return raw  # 端口非法时不尝试“修复”，保持原样交由调用方报错
-    if port is not None and (
-        (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
-    ):
+    if port is not None and ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
         port = None
     host_part = f"[{host}]" if ":" in host else host
     netloc = host_part if port is None else f"{host_part}:{port}"
-    query = urllib.parse.urlencode(sorted(
-        (k, v) for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
-        if k.lower() not in TRACKING_PARAMS
-    ))
+    query = urllib.parse.urlencode(
+        sorted(
+            (k, v)
+            for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+            if k.lower() not in TRACKING_PARAMS
+        )
+    )
     return urllib.parse.urlunsplit((scheme, netloc, parsed.path or "/", query, ""))

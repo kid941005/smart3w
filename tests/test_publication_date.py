@@ -92,9 +92,7 @@ def test_do_fetch_file_propagates_page_meta_and_cleans_sidecars(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_run_fetch", fake_run)
     monkeypatch.setattr(mcp_server, "ssrf_blocked", lambda url: None)
-    result = mcp_server._do_fetch_file(
-        "https://example.com/article", "get", True, 10, respect_robots=False
-    )
+    result = mcp_server._do_fetch_file("https://example.com/article", "get", True, 10, respect_robots=False)
     assert result["published_at"] == "2024-01-02T03:04:05Z"
     assert result["published_at_source"] == "meta:article:published_time"
     for path in captured["paths"]:

@@ -35,9 +35,7 @@ FUSION_BUDGET_SETTING_KEY = "fusion_search_budget_seconds"
 DEFAULT_FUSION_BUDGET_SECONDS = 30
 
 # 仅移除明确的跟踪参数；source 等可能承载业务语义的参数保留。
-FUSION_TRACKING_PARAMS: frozenset[str] = frozenset(
-    {"fbclid", "gclid", "msclkid", "mc_cid", "mc_eid", "ref"}
-)
+FUSION_TRACKING_PARAMS: frozenset[str] = frozenset({"fbclid", "gclid", "msclkid", "mc_cid", "mc_eid", "ref"})
 _ROUTE_TOKENS: frozenset[str] = frozenset({"multi", "fusion", "auto", "free", "priority"})
 _FALLBACK_PROVIDER_NAMES: frozenset[str] = frozenset(
     {
@@ -148,12 +146,15 @@ def select_fusion_providers(
             continue
         if cooling_check is not None:
             mode_name = (access_modes or {}).get(name)
-            if cooling_check(
-                name,
-                health,
-                prefer_keyless=prefer_keyless,
-                access_mode=mode_name,
-            ) is not None:
+            if (
+                cooling_check(
+                    name,
+                    health,
+                    prefer_keyless=prefer_keyless,
+                    access_mode=mode_name,
+                )
+                is not None
+            ):
                 continue
         selected.append(name)
         if len(selected) >= limit:
@@ -195,9 +196,7 @@ def canonicalize_url(url: object) -> str | None:
         return None
     host_part = f"[{host}]" if ":" in host else host
     netloc = host_part
-    if port is not None and not (
-        (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
-    ):
+    if port is not None and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
         netloc = f"{host_part}:{port}"
     path = parsed.path or "/"
     if len(path) > 1:
@@ -522,9 +521,7 @@ def run_fusion(
     if isinstance(count, bool) or not isinstance(count, int) or count < 1:
         raise ValueError("count 必须是正整数")
     if max_results is not None and (
-        isinstance(max_results, bool)
-        or not isinstance(max_results, int)
-        or max_results < 1
+        isinstance(max_results, bool) or not isinstance(max_results, int) or max_results < 1
     ):
         raise ValueError("max_results 必须是正整数或 None")
     if budget_seconds is None:
@@ -548,20 +545,14 @@ def run_fusion(
 
     deadline = started + budget
     futures: dict[Future[tuple[object, str | None]], str] = {}
-    cancel_events: dict[str, threading.Event] = {
-        name: threading.Event() for name in provider_list
-    }
-    executor = ThreadPoolExecutor(
-        max_workers=len(provider_list), thread_name_prefix="smart3w-fusion"
-    )
+    cancel_events: dict[str, threading.Event] = {name: threading.Event() for name in provider_list}
+    executor = ThreadPoolExecutor(max_workers=len(provider_list), thread_name_prefix="smart3w-fusion")
     rows_by_provider: dict[str, list[dict[str, Any]]] = {}
     failures_by_name: dict[str, str] = {}
     timed_out_names: set[str] = set()
     try:
         for name in provider_list:
-            future = executor.submit(
-                _call_provider_safely, call_provider, name, cancel_events[name]
-            )
+            future = executor.submit(_call_provider_safely, call_provider, name, cancel_events[name])
             futures[future] = name
         remaining = max(0.0, deadline - time.monotonic())
         done, _pending = wait(list(futures), timeout=remaining)
@@ -584,9 +575,7 @@ def run_fusion(
             elif isinstance(rows, tuple):
                 rows = list(rows)
             if not isinstance(rows, list):
-                failures_by_name[name] = (
-                    f"provider returned invalid result type: {type(rows).__name__}"
-                )
+                failures_by_name[name] = f"provider returned invalid result type: {type(rows).__name__}"
                 continue
             # 保留原始行序（包括随后会被跳过的非法条目），这样缺失 provider_rank
             # 时使用的枚举下标仍对应来源实际返回的名次。合并阶段会跳过非 dict 行。
@@ -597,16 +586,10 @@ def run_fusion(
     succeeded = [name for name in provider_list if name in rows_by_provider]
     failed = [name for name in provider_list if name in failures_by_name]
     timed_out = [name for name in provider_list if name in timed_out_names]
-    provider_failures = [
-        {"provider": name, "error": failures_by_name[name]} for name in failed
-    ]
-    results = _merge_contributions(
-        provider_list, rows_by_provider, count, max_results=max_results
-    )
+    provider_failures = [{"provider": name, "error": failures_by_name[name]} for name in failed]
+    results = _merge_contributions(provider_list, rows_by_provider, count, max_results=max_results)
     elapsed_ms = int(round((time.monotonic() - started) * 1000))
-    low_confidence = len(succeeded) < 2 or not any(
-        item["agreement_count"] >= 2 for item in results
-    )
+    low_confidence = len(succeeded) < 2 or not any(item["agreement_count"] >= 2 for item in results)
     result_count = len(results)
     return {
         "success": bool(results),

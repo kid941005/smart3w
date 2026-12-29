@@ -101,24 +101,15 @@ def full_report() -> dict:
 
 def test_normalize_result_url_canonicalizes_tracking_defaults_and_invalid() -> None:
     assert (
-        normalize_result_url(
-            "HTTPS://WWW.Example.COM:443/api/docs/?b=2&utm_source=x&a=1&fbclid=z#frag"
-        )
+        normalize_result_url("HTTPS://WWW.Example.COM:443/api/docs/?b=2&utm_source=x&a=1&fbclid=z#frag")
         == "https://example.com/api/docs?a=1&b=2"
     )
     assert normalize_result_url("http://example.com:80/a/") == "http://example.com/a"
     assert normalize_result_url("https://example.com:8443/a/") == "https://example.com:8443/a"
     assert normalize_result_url("https://example.com") == "https://example.com/"
-    assert (
-        normalize_result_url("https://example.com/a?z=1&ref=abc&x=2")
-        == "https://example.com/a?x=2&z=1"
-    )
-    assert normalize_result_url("https://example.com/a?id=1") != normalize_result_url(
-        "https://example.com/a?id=2"
-    )
-    assert normalize_result_url("https://example.com/A") != normalize_result_url(
-        "https://example.com/a"
-    )
+    assert normalize_result_url("https://example.com/a?z=1&ref=abc&x=2") == "https://example.com/a?x=2&z=1"
+    assert normalize_result_url("https://example.com/a?id=1") != normalize_result_url("https://example.com/a?id=2")
+    assert normalize_result_url("https://example.com/A") != normalize_result_url("https://example.com/a")
     for bad in (
         "",
         "ftp://example.com/a",
@@ -146,9 +137,7 @@ def test_normalize_qrels_canonicalizes_and_rejects_bad_input() -> None:
     with pytest.raises(ValueError, match="0-3"):
         normalize_qrels({"https://example.com/a": True})
     with pytest.raises(ValueError, match="重复"):
-        normalize_qrels(
-            {"https://www.example.com/a": 1, "https://example.com/a/": 2}
-        )
+        normalize_qrels({"https://www.example.com/a": 1, "https://example.com/a/": 2})
     with pytest.raises(ValueError, match="URL 非法"):
         normalize_qrels({"not-a-url": 1})
 
@@ -228,9 +217,7 @@ def test_score_ranking_empty_invalid_and_unjudged_results_are_division_safe() ->
     assert noise["hit_at_k"] is False
     assert noise["first_relevant_rank"] == 0
     for missing_qrels in (None, {}, {"https://a.test/doc": 0}):
-        unjudged = score_ranking(
-            [{"url": "https://a.test/doc"}], missing_qrels, k=5
-        )
+        unjudged = score_ranking([{"url": "https://a.test/doc"}], missing_qrels, k=5)
         assert unjudged["has_qrels"] is False
         assert unjudged["ndcg_at_k"] == 0.0
         assert unjudged["mrr"] == 0.0
@@ -305,9 +292,7 @@ def test_evaluate_runs_rejects_bad_run_shapes() -> None:
     with pytest.raises(ValueError, match="重复"):
         evaluate_runs(queries, {"dup": {}, " dup ": {}})
     with pytest.raises(ValueError, match="重复"):
-        evaluate_runs(
-            [queries[0], {"id": " q1 ", "query": "two"}], {"r": {}}
-        )
+        evaluate_runs([queries[0], {"id": " q1 ", "query": "two"}], {"r": {}})
     with pytest.raises(ValueError, match="k"):
         evaluate_runs(queries, {"r": {}}, k=0)
 
@@ -339,9 +324,7 @@ def test_load_runs_file_supported_shapes_and_errors(tmp_path: Path) -> None:
     )
     assert load_runs_file(solo_file) == {"manual": {"q1": [{"url": "https://d.test"}]}}
 
-    direct_file = _write_json(
-        tmp_path / "direct.json", {"q1": [{"url": "https://e.test"}]}
-    )
+    direct_file = _write_json(tmp_path / "direct.json", {"q1": [{"url": "https://e.test"}]})
     assert load_runs_file(direct_file) == {"direct": {"q1": [{"url": "https://e.test"}]}}
 
     with pytest.raises(ValueError, match="没有可评估"):
@@ -391,9 +374,7 @@ def test_load_search_dataset_validation_errors(tmp_path: Path) -> None:
 
 
 def test_search_benchmark_tiny_fixture_is_data_driven(tmp_path: Path) -> None:
-    dataset = benchmark.load_search_dataset(
-        _write_json(tmp_path / "search.json", _tiny_search_payload())
-    )
+    dataset = benchmark.load_search_dataset(_write_json(tmp_path / "search.json", _tiny_search_payload()))
     report = benchmark.run_search_benchmark(dataset)
     assert report["dataset"] == "tiny-search"
     assert report["k"] == 2
@@ -441,9 +422,7 @@ def test_search_benchmark_tiny_fixture_is_data_driven(tmp_path: Path) -> None:
 
 
 def test_search_benchmark_k_override_and_empty_results(tmp_path: Path) -> None:
-    dataset = benchmark.load_search_dataset(
-        _write_json(tmp_path / "search.json", _tiny_search_payload())
-    )
+    dataset = benchmark.load_search_dataset(_write_json(tmp_path / "search.json", _tiny_search_payload()))
     capped = benchmark.run_search_benchmark(dataset, k=1)
     assert capped["k"] == 1
     base_one = capped["runs"]["baseline"]["overall"]
@@ -458,9 +437,7 @@ def test_search_benchmark_k_override_and_empty_results(tmp_path: Path) -> None:
     empty_payload = _tiny_search_payload()
     for query in empty_payload["queries"]:
         query["provider_results"] = {"p1": [], "p2": []}
-    empty_dataset = benchmark.load_search_dataset(
-        _write_json(tmp_path / "empty.json", empty_payload)
-    )
+    empty_dataset = benchmark.load_search_dataset(_write_json(tmp_path / "empty.json", empty_payload))
     empty = benchmark.run_search_benchmark(empty_dataset)
     for name in ("baseline", "optimized", "fusion"):
         overall = empty["runs"][name]["overall"]
@@ -482,15 +459,11 @@ def test_search_benchmark_is_deterministic_and_ignores_query_level_k(tmp_path: P
     second = benchmark.run_search_benchmark(benchmark.load_search_dataset(path))
     assert first == second
     assert first["k"] == 2
-    assert all(
-        row["result_count"] == 2 for row in first["runs"]["baseline"]["queries"]
-    )
+    assert all(row["result_count"] == 2 for row in first["runs"]["baseline"]["queries"])
 
 
 def test_search_benchmark_extra_runs_merge_and_conflicts(tmp_path: Path) -> None:
-    dataset = benchmark.load_search_dataset(
-        _write_json(tmp_path / "search.json", _tiny_search_payload())
-    )
+    dataset = benchmark.load_search_dataset(_write_json(tmp_path / "search.json", _tiny_search_payload()))
     extra_runs = {
         "manual": {
             "q1": [{"url": "https://docs.rs/tokio/latest/tokio/runtime/index.html"}],
@@ -536,9 +509,7 @@ def test_run_benchmark_extra_run_files_and_conflicts(tmp_path: Path) -> None:
                 {
                     "name": "manual",
                     "results": {
-                        "asyncio-eventloop": [
-                            {"url": "https://docs.python.org/3/library/asyncio-eventloop.html"}
-                        ]
+                        "asyncio-eventloop": [{"url": "https://docs.python.org/3/library/asyncio-eventloop.html"}]
                     },
                 }
             ]
@@ -645,10 +616,7 @@ def test_structure_counts_tracks_fences_tables_links_and_headings() -> None:
 
 def test_calculate_extraction_metrics_components_and_weight_renormalization() -> None:
     html = "<p>Fact loop.run_until_complete()</p><p>noise banner</p>"
-    output = (
-        "## Header\n\nFact loop.run\\_until\\_complete()\n\n"
-        "noise banner\n\n[doc](https://x.test)"
-    )
+    output = "## Header\n\nFact loop.run\\_until\\_complete()\n\nnoise banner\n\n[doc](https://x.test)"
     sample = {
         "must_include": ["Fact loop.run_until_complete()", "missing fact"],
         "noise_terms": ["noise banner", "absent ad"],
@@ -690,9 +658,7 @@ def test_calculate_extraction_metrics_components_and_weight_renormalization() ->
     assert no_structure["weights_used"]["cleanliness"] == pytest.approx(1 / 3, abs=6e-5)
     assert no_structure["overall_score"] == pytest.approx(2 / 3, abs=6e-5)
 
-    empty = benchmark.calculate_extraction_metrics(
-        html, "", sample, {"recall": 1, "cleanliness": 1, "structure": 1}
-    )
+    empty = benchmark.calculate_extraction_metrics(html, "", sample, {"recall": 1, "cleanliness": 1, "structure": 1})
     assert empty["recall"] == 0.0
     assert empty["cleanliness"] == 0.0
     assert empty["structure"] == 0.0
@@ -718,18 +684,14 @@ def test_calculate_extraction_metrics_components_and_weight_renormalization() ->
     with pytest.raises(ValueError, match="weights"):
         benchmark.calculate_extraction_metrics(html, output, sample, {"recall": 1})
     with pytest.raises(ValueError, match="有限正数"):
-        benchmark.calculate_extraction_metrics(
-            html, output, sample, {"recall": 0, "cleanliness": 1, "structure": 1}
-        )
+        benchmark.calculate_extraction_metrics(html, output, sample, {"recall": 0, "cleanliness": 1, "structure": 1})
 
 
 def test_calculate_extraction_metrics_does_not_reward_verbose_output() -> None:
     html = "<p>Fact</p>"
     sample = {"must_include": ["Fact"], "noise_terms": ["ad"], "structure": {"headings": 1}}
     concise = benchmark.calculate_extraction_metrics(html, "## Fact", sample)
-    verbose = benchmark.calculate_extraction_metrics(
-        html, "## Fact\n\n" + ("harmless filler " * 200), sample
-    )
+    verbose = benchmark.calculate_extraction_metrics(html, "## Fact\n\n" + ("harmless filler " * 200), sample)
     assert concise["overall_score"] == 1.0
     assert verbose["overall_score"] == concise["overall_score"]
     assert verbose["recall"] == concise["recall"]
@@ -860,9 +822,11 @@ def test_shipped_extraction_fixture_uses_real_compressor(full_report: dict) -> N
 
 
 def test_naive_page_gate_is_case_insensitive_script_heuristic() -> None:
-    assert benchmark.naive_page_gate(
-        "<div id='root'></div><SCRIPT src='app.js'></SCRIPT>"
-    ) == {"suspect": True, "verdict": "suspect", "reasons": ["script_tag_present"]}
+    assert benchmark.naive_page_gate("<div id='root'></div><SCRIPT src='app.js'></SCRIPT>") == {
+        "suspect": True,
+        "verdict": "suspect",
+        "reasons": ["script_tag_present"],
+    }
     assert benchmark.naive_page_gate("plain text", "text/plain") == {
         "suspect": False,
         "verdict": "ok",
@@ -873,8 +837,7 @@ def test_naive_page_gate_is_case_insensitive_script_heuristic() -> None:
 
 def test_assess_page_quality_wrapper_uses_real_gate() -> None:
     shell = benchmark.assess_page_quality(
-        "<!doctype html><html><body><div id='root'></div>"
-        "<script src='/bundle.js'></script></body></html>",
+        "<!doctype html><html><body><div id='root'></div><script src='/bundle.js'></script></body></html>",
         "text/html",
     )
     assert shell["suspect"] is True
@@ -903,9 +866,7 @@ def test_assess_page_quality_wrapper_uses_real_gate() -> None:
     assert challenge["verdict"] == "suspect"
     assert any(reason.startswith("challenge_text:") for reason in challenge["reasons"])
 
-    text_payload = benchmark.assess_page_quality(
-        "Just a moment... <script>alert(1)</script>", "text/plain"
-    )
+    text_payload = benchmark.assess_page_quality("Just a moment... <script>alert(1)</script>", "text/plain")
     assert text_payload["suspect"] is False
     assert text_payload["content_kind"] == "non_html"
     assert text_payload["visible_chars"] == 0
@@ -1166,9 +1127,7 @@ def test_cli_default_all_prints_markdown(capsys: pytest.CaptureFixture[str]) -> 
         assert token in captured.out
 
 
-def test_cli_json_markdown_stdout_and_file_outputs(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_cli_json_markdown_stdout_and_file_outputs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert benchmark.main(["--suite", "search", "--k", "2", "--json", "-"]) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
@@ -1188,12 +1147,7 @@ def test_cli_json_markdown_stdout_and_file_outputs(
 
     json_path = tmp_path / "report.json"
     md_path = tmp_path / "report.md"
-    assert (
-        benchmark.main(
-            ["--suite", "search", "--json", str(json_path), "--markdown", str(md_path)]
-        )
-        == 0
-    )
+    assert benchmark.main(["--suite", "search", "--json", str(json_path), "--markdown", str(md_path)]) == 0
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == ""
@@ -1214,11 +1168,13 @@ def test_cli_accepts_multiple_run_files(tmp_path: Path, capsys: pytest.CaptureFi
     )
     second = _write_json(
         tmp_path / "second.json",
-        {"runs": {"manual-b": {"asyncio-eventloop": [{"url": "https://docs.python.org/3/library/asyncio-eventloop.html"}]}}},
+        {
+            "runs": {
+                "manual-b": {"asyncio-eventloop": [{"url": "https://docs.python.org/3/library/asyncio-eventloop.html"}]}
+            }
+        },
     )
-    rc = benchmark.main(
-        ["--suite", "search", "--runs", str(first), "--runs", str(second), "--json", "-"]
-    )
+    rc = benchmark.main(["--suite", "search", "--runs", str(first), "--runs", str(second), "--json", "-"])
     captured = capsys.readouterr()
     assert rc == 0
     assert captured.err == ""
@@ -1233,9 +1189,7 @@ def test_cli_accepts_multiple_run_files(tmp_path: Path, capsys: pytest.CaptureFi
     assert runs["manual-b"]["overall"]["missing_queries"] == 4
 
 
-def test_cli_errors_return_code_two_and_write_stderr(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_cli_errors_return_code_two_and_write_stderr(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     cases = [
         (["--suite", "pages", "--json", "-", "--markdown", "-"], "不能同时"),
         (["--suite", "pages", "--pages-data", str(tmp_path / "missing.json")], "无法读取"),
@@ -1250,9 +1204,7 @@ def test_cli_errors_return_code_two_and_write_stderr(
         assert captured.err.startswith("错误: ")
         assert expected in captured.err
 
-    rc = benchmark.main(
-        ["--suite", "pages", "--json", str(tmp_path / "missing-dir" / "out.json")]
-    )
+    rc = benchmark.main(["--suite", "pages", "--json", str(tmp_path / "missing-dir" / "out.json")])
     captured = capsys.readouterr()
     assert rc == 2
     assert captured.out == ""
@@ -1276,4 +1228,3 @@ def test_cli_help_lists_suites_and_paths(capsys: pytest.CaptureFixture[str]) -> 
     ):
         assert token in captured.out
     assert not hasattr(benchmark, "run_live_benchmark")
-

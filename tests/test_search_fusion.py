@@ -441,10 +441,7 @@ def test_run_fusion_does_not_double_count_duplicate_rows_from_same_provider():
 
 def test_run_fusion_sorts_consensus_first_and_caps_at_twice_count():
     def fake_call(name: str):
-        rows = [
-            {"title": f"{name}-{index}", "url": f"https://example.com/a{index}"}
-            for index in range(6)
-        ]
+        rows = [{"title": f"{name}-{index}", "url": f"https://example.com/a{index}"} for index in range(6)]
         if name == "beta":
             rows.append({"title": "beta-only", "url": "https://example.com/b-only"})
         return rows
@@ -454,9 +451,7 @@ def test_run_fusion_sorts_consensus_first_and_caps_at_twice_count():
     # count=3 -> max(count*2, count)=6；7 个唯一 URL 中只保留 6 个高共识结果。
     assert out["result_count"] == 6
     assert out["fusion"]["result_count"] == 6
-    assert [row["url"] for row in out["results"]] == [
-        f"https://example.com/a{index}" for index in range(6)
-    ]
+    assert [row["url"] for row in out["results"]] == [f"https://example.com/a{index}" for index in range(6)]
     assert all(row["agreement_count"] == 2 for row in out["results"])
     assert all(row["confidence"] == "medium" for row in out["results"])
     assert all(row["engine"] == "alpha" and row["provider"] == "alpha" for row in out["results"])
@@ -695,24 +690,34 @@ def test_budget_falls_back_when_runtime_read_fails(monkeypatch):
 def test_run_fusion_prefers_materially_richer_text_fields_but_keeps_similar_primary():
     def fake_call(name: str):
         if name == "alpha":
-            return [{
-                "title": "Home",
-                "url": "https://example.com/article",
-                "snippet": "Short summary without details.",
-                "content": "tiny",
-                "published_at": "2026-01-01T00:00:00Z",
-                "provider": "alpha",
-            }]
+            return [
+                {
+                    "title": "Home",
+                    "url": "https://example.com/article",
+                    "snippet": "Short summary without details.",
+                    "content": "tiny",
+                    "published_at": "2026-01-01T00:00:00Z",
+                    "provider": "alpha",
+                }
+            ]
         if name == "beta":
-            return [{
-                "title": "A much richer guide to reliable web search systems",
-                "url": "https://example.com/article?utm_source=beta",
-                "snippet": "Short summary without details. Added context about architecture, budgets and retries.",
-                "content": "A long and complete article body covering search orchestration and providers.",
-                "published_at": "2026-02-01T00:00:00Z",
-                "provider": "beta",
-            }]
-        return [{"title": "Gamma heading", "url": "https://example.com/article?utm_source=gamma", "snippet": "Short summary without details, beta plus gamma."}]
+            return [
+                {
+                    "title": "A much richer guide to reliable web search systems",
+                    "url": "https://example.com/article?utm_source=beta",
+                    "snippet": "Short summary without details. Added context about architecture, budgets and retries.",
+                    "content": "A long and complete article body covering search orchestration and providers.",
+                    "published_at": "2026-02-01T00:00:00Z",
+                    "provider": "beta",
+                }
+            ]
+        return [
+            {
+                "title": "Gamma heading",
+                "url": "https://example.com/article?utm_source=gamma",
+                "snippet": "Short summary without details, beta plus gamma.",
+            }
+        ]
 
     out = run_fusion(["alpha", "beta", "gamma"], fake_call, mode="balanced", budget_seconds=1.0, count=5)
     merged = out["results"][0]

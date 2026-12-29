@@ -1,6 +1,5 @@
 """核心 search_web 的 provider 链、契约与 fallback 行为。"""
 
-
 import smart3w_core as core
 from smart3w_search_providers import ProviderError
 
@@ -119,9 +118,7 @@ def test_search_web_falls_back_after_provider_error(monkeypatch):
         lambda *args, **kwargs: {
             "success": True,
             "instance": "https://searx.example",
-            "results": [
-                {"title": "fallback", "url": "https://example.com/f", "snippet": "fallback"}
-            ],
+            "results": [{"title": "fallback", "url": "https://example.com/f", "snippet": "fallback"}],
             "result_count": 1,
         },
     )

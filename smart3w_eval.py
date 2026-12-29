@@ -65,12 +65,8 @@ def load_queries(path: str | Path | None = None) -> list[dict[str, Any]]:
             raise ValueError(f"评估集 {query_id} 的 expect_terms 必须是字符串数组")
         raw_qrels = item.get("qrels")
         qrels = normalize_qrels(raw_qrels) if raw_qrels is not None else {}
-        if not expect_domains and not expect_terms and not any(
-            grade > 0 for grade in qrels.values()
-        ):
-            raise ValueError(
-                f"评估集 {query_id} 至少需要一个 expect_domains、expect_terms 或正相关 qrels"
-            )
+        if not expect_domains and not expect_terms and not any(grade > 0 for grade in qrels.values()):
+            raise ValueError(f"评估集 {query_id} 至少需要一个 expect_domains、expect_terms 或正相关 qrels")
         normalized.append(
             {
                 "id": query_id.strip(),
@@ -101,9 +97,7 @@ def _domain_matches(url: str, expected: str) -> bool:
 
 
 def _haystack(result: dict[str, Any]) -> str:
-    return " ".join(
-        str(result.get(key) or "") for key in ("title", "snippet", "summary", "content")
-    ).casefold()
+    return " ".join(str(result.get(key) or "") for key in ("title", "snippet", "summary", "content")).casefold()
 
 
 def score_results(
@@ -139,7 +133,9 @@ def score_results(
         "term_rank": term_rank,
         "published_count": sum(1 for item in top if item.get("published_at")),
         "content_count": sum(
-            1 for item in top if isinstance(item.get("summary") or item.get("content"), str)
+            1
+            for item in top
+            if isinstance(item.get("summary") or item.get("content"), str)
             and (item.get("summary") or item.get("content"))
         ),
     }
@@ -236,9 +232,7 @@ def normalize_result_url(url: object) -> str:
     if not host:
         return ""
     netloc = f"[{host}]" if ":" in host else host
-    if port is not None and not (
-        (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
-    ):
+    if port is not None and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
         netloc = f"{netloc}:{port}"
     path = parts.path or "/"
     if len(path) > 1:
@@ -271,14 +265,8 @@ def normalize_qrels(qrels: object) -> dict[str, int]:
         key = normalize_result_url(url)
         if not key:
             raise ValueError(f"qrels URL 非法: {url!r}")
-        if (
-            isinstance(grade, bool)
-            or not isinstance(grade, int)
-            or not 0 <= grade <= MAX_RELEVANCE_GRADE
-        ):
-            raise ValueError(
-                f"qrels[{url!r}] 必须是 0-{MAX_RELEVANCE_GRADE} 的整数"
-            )
+        if isinstance(grade, bool) or not isinstance(grade, int) or not 0 <= grade <= MAX_RELEVANCE_GRADE:
+            raise ValueError(f"qrels[{url!r}] 必须是 0-{MAX_RELEVANCE_GRADE} 的整数")
         if key in normalized:
             raise ValueError(f"qrels URL 规范化后重复: {url!r}")
         normalized[key] = grade
@@ -304,9 +292,7 @@ def score_ranking(
     if not isinstance(results, list):
         raise TypeError("results 必须是结果列表")
     normalized = normalize_qrels(qrels) if qrels else {}
-    positive_grades = sorted(
-        (grade for grade in normalized.values() if grade > 0), reverse=True
-    )
+    positive_grades = sorted((grade for grade in normalized.values() if grade > 0), reverse=True)
     top = [item for item in results if isinstance(item, dict)][:k]
     has_qrels = bool(positive_grades)
     dcg = 0.0
@@ -325,7 +311,7 @@ def score_ranking(
             if grade > 0:
                 if not first_rank:
                     first_rank = rank
-                dcg += ((2 ** grade) - 1) / math.log2(rank + 1)
+                dcg += ((2**grade) - 1) / math.log2(rank + 1)
     return {
         "k": k,
         "has_qrels": has_qrels,
@@ -352,15 +338,9 @@ def summarize_ranking(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
     if judged:
         count = len(judged)
-        summary["ndcg_at_k"] = round(
-            sum(float(row.get("ndcg_at_k") or 0.0) for row in judged) / count, 4
-        )
-        summary["mrr"] = round(
-            sum(float(row.get("mrr") or 0.0) for row in judged) / count, 4
-        )
-        summary["hit_at_k"] = round(
-            sum(1 for row in judged if row.get("hit_at_k")) / count, 4
-        )
+        summary["ndcg_at_k"] = round(sum(float(row.get("ndcg_at_k") or 0.0) for row in judged) / count, 4)
+        summary["mrr"] = round(sum(float(row.get("mrr") or 0.0) for row in judged) / count, 4)
+        summary["hit_at_k"] = round(sum(1 for row in judged if row.get("hit_at_k")) / count, 4)
     return summary
 
 
@@ -383,8 +363,7 @@ def _coerce_run_results(payload: object, *, context: str) -> dict[str, list[dict
         return {}
     if isinstance(payload, Mapping):
         if "results" in payload and (
-            "name" in payload
-            or set(payload.keys()) <= {"name", "provider", "results", "note", "k"}
+            "name" in payload or set(payload.keys()) <= {"name", "provider", "results", "note", "k"}
         ):
             return _coerce_run_results(payload["results"], context=context)
         mapping: dict[str, list[dict[str, Any]]] = {}
@@ -407,9 +386,7 @@ def _coerce_run_results(payload: object, *, context: str) -> dict[str, list[dict
             key = query_id.strip()
             if key in mapping:
                 raise ValueError(f"{context}: query id 重复: {key}")
-            mapping[key] = _coerce_query_results(
-                entry.get("results", []), context=f"{context}[{key}]"
-            )
+            mapping[key] = _coerce_query_results(entry.get("results", []), context=f"{context}[{key}]")
         return mapping
     raise ValueError(f"{context}: 必须是 query_id -> 结果列表的映射或带 id/results 的列表")
 
@@ -456,9 +433,7 @@ def evaluate_runs(
                 "qrels": qrels,
             }
         )
-    qrels_queries = sum(
-        1 for spec in specs if any(grade > 0 for grade in spec["qrels"].values())
-    )
+    qrels_queries = sum(1 for spec in specs if any(grade > 0 for grade in spec["qrels"].values()))
 
     report_runs: dict[str, Any] = {}
     for raw_name, payload in runs.items():
@@ -527,11 +502,7 @@ def load_runs_file(path: str | Path) -> dict[str, dict[str, list[dict[str, Any]]
                 if not isinstance(entry, Mapping):
                     raise ValueError(f"{run_path}: runs[{index}] 必须是对象")
                 raw_name = entry.get("name")
-                name = (
-                    raw_name.strip()
-                    if isinstance(raw_name, str) and raw_name.strip()
-                    else f"{stem}-run-{index + 1}"
-                )
+                name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else f"{stem}-run-{index + 1}"
                 if name in runs:
                     raise ValueError(f"{run_path}: run 名称重复: {name}")
                 if "results" not in entry:
@@ -549,11 +520,7 @@ def load_runs_file(path: str | Path) -> dict[str, dict[str, list[dict[str, Any]]
             raise ValueError(f"{run_path}: runs 必须是对象或数组")
     elif "results" in payload:
         raw_name = payload.get("name")
-        name = (
-            raw_name.strip()
-            if isinstance(raw_name, str) and raw_name.strip()
-            else stem
-        )
+        name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else stem
         runs[name] = _coerce_run_results(payload["results"], context=f"{run_path}:{name}")
     else:
         runs[stem] = _coerce_run_results(payload, context=f"{run_path}:{stem}")

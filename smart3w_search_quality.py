@@ -37,9 +37,7 @@ _ATOM_RE = re.compile(r"[a-z0-9]+[+#]*|[\u3400-\u4dbf\u4e00-\u9fff]")
 _PHRASE_STRIP_RE = re.compile(r"[^0-9a-z\u3400-\u4dbf\u4e00-\u9fff+#]+")
 _WS_RE = re.compile(r"\s+")
 _QUOTE_RE = re.compile(r'"([^"]+)"')
-_OPERATOR_RE = re.compile(
-    r'(?i)(?<!\S)(?:site|lang|after|before):(?:[^\s"]+|"[^"]*")'
-)
+_OPERATOR_RE = re.compile(r'(?i)(?<!\S)(?:site|lang|after|before):(?:[^\s"]+|"[^"]*")')
 _NEGATED_RE = re.compile(r'(?<!\S)-(?:[^\s"]+|"[^"]*")')
 
 _STOPWORDS_EN = frozenset(
@@ -60,12 +58,53 @@ _STOPWORDS_EN = frozenset(
 _CJK_STOP_PHRASES = tuple(
     sorted(
         {
-            "为什么", "怎么样", "怎么", "怎样", "如何", "什么", "哪些", "哪个",
-            "是否", "可以", "能否", "请问", "帮我", "我想", "想要", "关于",
-            "以及", "或者", "还是", "这个", "那个", "这些", "那些", "我们",
-            "你们", "他们", "它们", "一下", "进行", "因为", "所以", "但是",
-            "不过", "如果", "那么", "已经", "正在", "一个", "一种", "需要",
-            "有没有", "有哪些", "是多少", "这么", "多大", "多小", "到底",
+            "为什么",
+            "怎么样",
+            "怎么",
+            "怎样",
+            "如何",
+            "什么",
+            "哪些",
+            "哪个",
+            "是否",
+            "可以",
+            "能否",
+            "请问",
+            "帮我",
+            "我想",
+            "想要",
+            "关于",
+            "以及",
+            "或者",
+            "还是",
+            "这个",
+            "那个",
+            "这些",
+            "那些",
+            "我们",
+            "你们",
+            "他们",
+            "它们",
+            "一下",
+            "进行",
+            "因为",
+            "所以",
+            "但是",
+            "不过",
+            "如果",
+            "那么",
+            "已经",
+            "正在",
+            "一个",
+            "一种",
+            "需要",
+            "有没有",
+            "有哪些",
+            "是多少",
+            "这么",
+            "多大",
+            "多小",
+            "到底",
         },
         key=len,
         reverse=True,
@@ -136,8 +175,17 @@ _CONCEPTS: dict[str, tuple[str, ...]] = {
     "tutorial": ("tutorial", "tutorials", "guide", "guides", "walkthrough", "howto", "教程", "指南", "入门"),
     "spec": ("spec", "specs", "specification", "specifications", "standard", "standards", "规范", "规格", "标准"),
     "config": (
-        "config", "configs", "configuration", "configurations", "configure", "configured",
-        "configuring", "setting", "settings", "配置", "设置",
+        "config",
+        "configs",
+        "configuration",
+        "configurations",
+        "configure",
+        "configured",
+        "configuring",
+        "setting",
+        "settings",
+        "配置",
+        "设置",
     ),
     "install": ("install", "installs", "installed", "installing", "installation", "installer", "setup", "安装"),
     "deploy": ("deploy", "deploys", "deployed", "deploying", "deployment", "deployments", "部署", "上线"),
@@ -154,8 +202,14 @@ _CONCEPTS: dict[str, tuple[str, ...]] = {
     "stage": ("stage", "stages", "阶段"),
     "multistage": ("multistage", "multi-stage", "multi stage", "多阶段"),
     "multithread": (
-        "multithread", "multithreaded", "multithreading", "multi-thread",
-        "multi-threaded", "multi thread", "multi threading", "多线程",
+        "multithread",
+        "multithreaded",
+        "multithreading",
+        "multi-thread",
+        "multi-threaded",
+        "multi thread",
+        "multi threading",
+        "多线程",
     ),
     "thread": ("thread", "threads", "threaded", "threading", "线程"),
     "event": ("event", "events", "事件"),
@@ -426,9 +480,7 @@ def _build_context(name: str, raw: str) -> _FieldContext:
         else:
             cjk_bigrams.update(run[i : i + 2] for i in range(len(run) - 1))
     atoms = tuple(match.group(0) for match in _ATOM_RE.finditer(normalized))
-    fuzzy_tokens = tuple(
-        sorted({token for token in tokens if len(token) >= 4 and token not in _STOPWORDS_EN})
-    )
+    fuzzy_tokens = tuple(sorted({token for token in tokens if len(token) >= 4 and token not in _STOPWORDS_EN}))
     return _FieldContext(
         name=name,
         normalized=normalized,
@@ -484,10 +536,7 @@ def _concept_in_context(concept: str, ctx: _FieldContext) -> bool:
             if joined in ctx.joint_tokens or joined in ctx.token_set:
                 matched = True
                 break
-            if all(
-                part in ctx.token_set or _stem_token(part) in ctx.stem_set
-                for part in parts
-            ):
+            if all(part in ctx.token_set or _stem_token(part) in ctx.stem_set for part in parts):
                 matched = True
                 break
     ctx.concept_cache[concept] = matched
@@ -771,9 +820,7 @@ def _score_units(units: tuple[QueryUnit, ...], contexts: Mapping[str, _FieldCont
         "snippet_coverage": round(field_weighted["snippet"] / total_weight, 4),
         "content_coverage": round(field_weighted["content"] / total_weight, 4),
         "title_share": round(title_matched_weight / matched_weight, 4) if matched_weight > 0 else 0.0,
-        "phrase_coverage": round(phrase_matched_weight / phrase_total_weight, 4)
-        if phrase_total_weight > 0
-        else 0.0,
+        "phrase_coverage": round(phrase_matched_weight / phrase_total_weight, 4) if phrase_total_weight > 0 else 0.0,
         "phrases_total": sum(1 for unit in units if unit.kind == "phrase"),
         "proximity": round(proximity, 4) if proximity is not None else None,
         "matched_terms": matched_terms,
@@ -833,40 +880,131 @@ def analyze_relevance(query: str, result: Mapping[str, Any], intent: str = "") -
 
 _PROMO_CN: dict[str, float] = {
     # 强推广/引流
-    "限时免费领取": 0.6, "限时免费": 0.45, "免费领取": 0.5, "立即领取": 0.5, "点击领取": 0.5,
-    "领取福利": 0.5, "私信领取": 0.55, "扫码领取": 0.55, "扫码关注": 0.55, "扫码加微信": 0.6,
-    "加微信": 0.55, "加我微信": 0.55, "加群交流": 0.5, "扫码加群": 0.5,
-    "一键复制": 0.5, "一键脚本": 0.5, "一键领取": 0.55, "收藏即用": 0.45, "收藏备用": 0.4,
-    "包教包会": 0.5, "包学包会": 0.5, "零基础入门": 0.45, "零基础学": 0.45,
-    "面试题大全": 0.5, "面试题及答案": 0.55, "面试必背": 0.45, "面试宝典": 0.5,
-    "附带课程": 0.45, "营销课程": 0.5, "课程推荐": 0.45, "付费课程": 0.45,
-    "广告推广": 0.55, "广告合作": 0.55, "商务合作": 0.5, "付费推广": 0.55, "软文推广": 0.55,
-    "完整命令合集": 0.5, "命令合集": 0.45, "资源合集": 0.45, "最全合集": 0.5, "全网最全": 0.45,
-    "优惠券": 0.5, "优惠码": 0.5, "立即购买": 0.55, "点击购买": 0.55, "立即抢购": 0.5,
-    "马上购买": 0.55, "立减": 0.4, "满减": 0.4, "限时优惠": 0.5, "特价": 0.3,
-    "公众号": 0.35, "咨询客服": 0.45, "在线客服": 0.35, "扫码": 0.35, "广告": 0.35,
-    "推广": 0.3, "课程": 0.2, "教程": 0.15,
+    "限时免费领取": 0.6,
+    "限时免费": 0.45,
+    "免费领取": 0.5,
+    "立即领取": 0.5,
+    "点击领取": 0.5,
+    "领取福利": 0.5,
+    "私信领取": 0.55,
+    "扫码领取": 0.55,
+    "扫码关注": 0.55,
+    "扫码加微信": 0.6,
+    "加微信": 0.55,
+    "加我微信": 0.55,
+    "加群交流": 0.5,
+    "扫码加群": 0.5,
+    "一键复制": 0.5,
+    "一键脚本": 0.5,
+    "一键领取": 0.55,
+    "收藏即用": 0.45,
+    "收藏备用": 0.4,
+    "包教包会": 0.5,
+    "包学包会": 0.5,
+    "零基础入门": 0.45,
+    "零基础学": 0.45,
+    "面试题大全": 0.5,
+    "面试题及答案": 0.55,
+    "面试必背": 0.45,
+    "面试宝典": 0.5,
+    "附带课程": 0.45,
+    "营销课程": 0.5,
+    "课程推荐": 0.45,
+    "付费课程": 0.45,
+    "广告推广": 0.55,
+    "广告合作": 0.55,
+    "商务合作": 0.5,
+    "付费推广": 0.55,
+    "软文推广": 0.55,
+    "完整命令合集": 0.5,
+    "命令合集": 0.45,
+    "资源合集": 0.45,
+    "最全合集": 0.5,
+    "全网最全": 0.45,
+    "优惠券": 0.5,
+    "优惠码": 0.5,
+    "立即购买": 0.55,
+    "点击购买": 0.55,
+    "立即抢购": 0.5,
+    "马上购买": 0.55,
+    "立减": 0.4,
+    "满减": 0.4,
+    "限时优惠": 0.5,
+    "特价": 0.3,
+    "公众号": 0.35,
+    "咨询客服": 0.45,
+    "在线客服": 0.35,
+    "扫码": 0.35,
+    "广告": 0.35,
+    "推广": 0.3,
+    "课程": 0.2,
+    "教程": 0.15,
     # 中等：常见标题党/SEO 套话，权重低，单独出现不会重罚。
-    "终极指南": 0.2, "保姆级": 0.2, "保姆级教程": 0.25, "万字长文": 0.2, "全网首发": 0.35,
-    "从入门到精通": 0.3, "小白也能": 0.25, "手把手": 0.2, "干货": 0.2, "速查": 0.15,
-    "最佳实践": 0.12, "一文读懂": 0.2, "深度好文": 0.2, "建议收藏": 0.3,
+    "终极指南": 0.2,
+    "保姆级": 0.2,
+    "保姆级教程": 0.25,
+    "万字长文": 0.2,
+    "全网首发": 0.35,
+    "从入门到精通": 0.3,
+    "小白也能": 0.25,
+    "手把手": 0.2,
+    "干货": 0.2,
+    "速查": 0.15,
+    "最佳实践": 0.12,
+    "一文读懂": 0.2,
+    "深度好文": 0.2,
+    "建议收藏": 0.3,
 }
 
 _PROMO_EN: dict[str, float] = {
-    "buy now": 0.55, "order now": 0.55, "click here to buy": 0.55, "click here": 0.25,
-    "limited time offer": 0.55, "act now": 0.45, "get rich quick": 0.6,
-    "make money online": 0.55, "work from home": 0.45, "casino bonus": 0.6,
-    "free spins": 0.6, "crypto giveaway": 0.6, "telegram channel": 0.5,
-    "whatsapp group": 0.5, "subscribe now": 0.45, "download now": 0.4,
-    "special offer": 0.45, "flash sale": 0.5, "promo code": 0.5, "coupon code": 0.5,
-    "discount code": 0.5, "sign up bonus": 0.55, "100% free": 0.5, "risk free": 0.45,
-    "risk-free": 0.45, "money back guarantee": 0.55, "money-back guarantee": 0.55,
-    "best price": 0.5, "lowest price": 0.5, "don't miss out": 0.45,
-    "dont miss out": 0.45, "don’t miss out": 0.45, "limited time": 0.3,
-    "free trial": 0.25, "free download": 0.25, "best deal": 0.35, "cheap price": 0.4,
-    "order today": 0.4, "buy today": 0.4, "sign up now": 0.35, "join now": 0.3,
-    "ultimate guide": 0.18, "complete guide": 0.18, "things you should know": 0.15,
-    "top 10": 0.12, "seo services": 0.4, "backlink": 0.25, "guest post": 0.3,
+    "buy now": 0.55,
+    "order now": 0.55,
+    "click here to buy": 0.55,
+    "click here": 0.25,
+    "limited time offer": 0.55,
+    "act now": 0.45,
+    "get rich quick": 0.6,
+    "make money online": 0.55,
+    "work from home": 0.45,
+    "casino bonus": 0.6,
+    "free spins": 0.6,
+    "crypto giveaway": 0.6,
+    "telegram channel": 0.5,
+    "whatsapp group": 0.5,
+    "subscribe now": 0.45,
+    "download now": 0.4,
+    "special offer": 0.45,
+    "flash sale": 0.5,
+    "promo code": 0.5,
+    "coupon code": 0.5,
+    "discount code": 0.5,
+    "sign up bonus": 0.55,
+    "100% free": 0.5,
+    "risk free": 0.45,
+    "risk-free": 0.45,
+    "money back guarantee": 0.55,
+    "money-back guarantee": 0.55,
+    "best price": 0.5,
+    "lowest price": 0.5,
+    "don't miss out": 0.45,
+    "dont miss out": 0.45,
+    "don’t miss out": 0.45,
+    "limited time": 0.3,
+    "free trial": 0.25,
+    "free download": 0.25,
+    "best deal": 0.35,
+    "cheap price": 0.4,
+    "order today": 0.4,
+    "buy today": 0.4,
+    "sign up now": 0.35,
+    "join now": 0.3,
+    "ultimate guide": 0.18,
+    "complete guide": 0.18,
+    "things you should know": 0.15,
+    "top 10": 0.12,
+    "seo services": 0.4,
+    "backlink": 0.25,
+    "guest post": 0.3,
 }
 
 _PROMO_PATTERNS: tuple[tuple[re.Pattern[str], float, str], ...] = tuple(
@@ -883,16 +1021,54 @@ _PROMO_PATTERNS: tuple[tuple[re.Pattern[str], float, str], ...] = tuple(
 
 _TEMPLATE_KEYS = frozenset(
     {
-        "just a moment", "enable javascript", "enable javascript and cookies to continue",
-        "please enable javascript", "please enable javascript to continue", "javascript is required",
-        "checking your browser", "checking your browser before accessing",
-        "attention required cloudflare", "ddos protection by cloudflare",
-        "no description available", "no description", "no snippet", "no summary", "no content",
-        "description not available", "content not available", "loading", "loading please wait",
-        "n a", "none", "null", "undefined", "not found", "404 not found", "404", "403 forbidden",
-        "access denied", "forbidden", "page not found", "暂无描述", "暂无简介", "暂无内容", "内容为空",
-        "无描述", "无摘要", "登录后查看", "请登录", "请先登录", "访问受限", "验证码", "正在验证",
-        "页面不存在", "请开启 javascript", "请启用 javascript", "安全检查", "人机验证", "访问被拒绝",
+        "just a moment",
+        "enable javascript",
+        "enable javascript and cookies to continue",
+        "please enable javascript",
+        "please enable javascript to continue",
+        "javascript is required",
+        "checking your browser",
+        "checking your browser before accessing",
+        "attention required cloudflare",
+        "ddos protection by cloudflare",
+        "no description available",
+        "no description",
+        "no snippet",
+        "no summary",
+        "no content",
+        "description not available",
+        "content not available",
+        "loading",
+        "loading please wait",
+        "n a",
+        "none",
+        "null",
+        "undefined",
+        "not found",
+        "404 not found",
+        "404",
+        "403 forbidden",
+        "access denied",
+        "forbidden",
+        "page not found",
+        "暂无描述",
+        "暂无简介",
+        "暂无内容",
+        "内容为空",
+        "无描述",
+        "无摘要",
+        "登录后查看",
+        "请登录",
+        "请先登录",
+        "访问受限",
+        "验证码",
+        "正在验证",
+        "页面不存在",
+        "请开启 javascript",
+        "请启用 javascript",
+        "安全检查",
+        "人机验证",
+        "访问被拒绝",
     }
 )
 
@@ -941,11 +1117,7 @@ _CJK_REPEAT_RE = re.compile(r"([\u4e00-\u9fff]{2,4})\1{2,}")
 
 def _stuffing_tokens(text: str) -> list[str]:
     normalized = _nfkc_casefold(text)
-    tokens = [
-        token
-        for token in _LATIN_RE.findall(normalized)
-        if len(token) >= 2 and token not in _STOPWORDS_EN
-    ]
+    tokens = [token for token in _LATIN_RE.findall(normalized) if len(token) >= 2 and token not in _STOPWORDS_EN]
     for run in _CJK_RUN_RE.findall(normalized):
         # 中文按不重叠二元组计数，避免重叠窗口人为放大重复率。
         for index in range(0, len(run) - 1, 2):
@@ -954,16 +1126,10 @@ def _stuffing_tokens(text: str) -> list[str]:
 
 
 def _latin_compact(text: str) -> str:
-    return "".join(
-        token
-        for token in _LATIN_RE.findall(_nfkc_casefold(text))
-        if token not in _STOPWORDS_EN
-    )
+    return "".join(token for token in _LATIN_RE.findall(_nfkc_casefold(text)) if token not in _STOPWORDS_EN)
 
 
-def _detect_stuffing(
-    query_model: QueryModel, title: str, body: str
-) -> tuple[float, list[tuple[str, float]]]:
+def _detect_stuffing(query_model: QueryModel, title: str, body: str) -> tuple[float, list[tuple[str, float]]]:
     combined_tokens = _stuffing_tokens(title) + _stuffing_tokens(body)
     total = len(combined_tokens)
     if total == 0:
@@ -1295,9 +1461,7 @@ def recommend_search_strategy(metrics: Mapping[str, Any]) -> dict[str, Any]:
     if paid_provider in _RESERVED_PAID_NAMES:
         paid_provider = None
 
-    quality_gain = _first_number(
-        metrics, ("quality_gain", "fusion_quality_gain", "ndcg_gain", "ndcg_quality_gain")
-    )
+    quality_gain = _first_number(metrics, ("quality_gain", "fusion_quality_gain", "ndcg_gain", "ndcg_quality_gain"))
     if quality_gain is None:
         fusion_ndcg = _first_number(
             metrics, ("fusion_ndcg", "fusion_ndcg_at_k", "fusion_ndcg_at_5", "fusion_ndcg_at_10")
@@ -1325,8 +1489,7 @@ def recommend_search_strategy(metrics: Mapping[str, Any]) -> dict[str, Any]:
     else:
         free_healthy = True
         reasons.append(
-            f"免费源健康: 成功率 {free_success:.4f}≥{min_free_success:.4f}, "
-            f"p95 {free_p95:.0f}ms≤{latency_budget:.0f}ms"
+            f"免费源健康: 成功率 {free_success:.4f}≥{min_free_success:.4f}, p95 {free_p95:.0f}ms≤{latency_budget:.0f}ms"
         )
 
     paid_healthy = False
@@ -1375,9 +1538,7 @@ def recommend_search_strategy(metrics: Mapping[str, Any]) -> dict[str, Any]:
                 f"{combined:.0f}ms≤{latency_budget:.0f}ms"
             )
         else:
-            reasons.append(
-                f"融合组合延迟 {combined:.0f}ms 超过预算 {latency_budget:.0f}ms"
-            )
+            reasons.append(f"融合组合延迟 {combined:.0f}ms 超过预算 {latency_budget:.0f}ms")
     else:
         reasons.append("缺少免费/付费延迟，无法确认融合组合延迟")
 

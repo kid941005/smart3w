@@ -50,8 +50,15 @@ def test_snapshot_rates_and_no_raw_content() -> None:
     assert rates["origin_body_rate"] == 0.2
     assert rates["not_modified_rate"] == 0.5
     assert set(snap["events"]) == {
-        "fetch_request", "cache_lookup", "memory_hit", "disk_hit", "coalesced",
-        "revalidated", "not_modified_304", "conditional_request", "upstream_fetch",
+        "fetch_request",
+        "cache_lookup",
+        "memory_hit",
+        "disk_hit",
+        "coalesced",
+        "revalidated",
+        "not_modified_304",
+        "conditional_request",
+        "upstream_fetch",
     }
     assert "https://" not in repr(snap)
 

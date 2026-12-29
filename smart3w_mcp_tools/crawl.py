@@ -47,9 +47,7 @@ def _crawl_site(
     # 队列上限按 max_pages 放大但仍封顶，防止宽站/站群把 URL 与原始 HTML 无界堆积
     queue_limit = max(100, min(5000, max_pages * 10))
     truncated = False
-    deadline = time.monotonic() + get_runtime_setting(
-        "max_crawl_seconds", srv.MAX_CRAWL_SECONDS
-    )
+    deadline = time.monotonic() + get_runtime_setting("max_crawl_seconds", srv.MAX_CRAWL_SECONDS)
     deadline_exceeded = False
     budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
     budget_exceeded = False
@@ -429,9 +427,7 @@ def smart3w_crawl(
             "error_code": "INVALID_ARGUMENT",
         }
 
-    deadline = srv.request_deadline(
-        get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
-    )
+    deadline = srv.request_deadline(get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS))
     budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
     state = {"budget_exceeded": False}
 

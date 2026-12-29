@@ -4,6 +4,7 @@
 文档解析与正文压缩都在当前进程中完成，仅在确实需要浏览器渲染时启动 scrapling。
 安全策略、逐跳 SSRF/robots/DNS 固定、条件请求和最终 URL 复检仍由既有模块统一负责。
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -30,13 +31,18 @@ from smart3w_url_utils import url_policy_error
 
 SCRIPT_DIR = Path(__file__).resolve().parent / "scripts"
 DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
-DOCUMENT_TYPES = frozenset({
-    "application/pdf", "application/msword", "application/vnd.ms-excel",
-    "application/vnd.ms-powerpoint", "text/csv", "application/csv",
-})
+DOCUMENT_TYPES = frozenset(
+    {
+        "application/pdf",
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "text/csv",
+        "application/csv",
+    }
+)
 DOCUMENT_SUFFIXES = (".pdf", ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt", ".csv")
 
 
@@ -262,7 +268,10 @@ def _attach_windows_job(proc: subprocess.Popen) -> int | None:
         kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
         kernel32.CreateJobObjectW.restype = wintypes.HANDLE
         kernel32.SetInformationJobObject.argtypes = [
-            wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.LPVOID,
+            wintypes.DWORD,
         ]
         kernel32.SetInformationJobObject.restype = wintypes.BOOL
         kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
@@ -426,52 +435,123 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
 _SENSITIVE_ENV_NAME_RE = re.compile(
     r"(?i)(?:_API_?KEY|APIKEY|_ACCESS_KEY|_PRIVATE_KEY|TOKEN|SECRET|BEARER|PASSWORD|PASSWD)"
 )
-_FORBIDDEN_ENV_NAMES = frozenset({
-    "SMART3W_AUTH_TOKEN",
-    "SMART3W_AUTH_TOKENS",
-    "SMART3W_PROVIDER_CONFIG_FILE",
-})
-_CHILD_ENV_EXACT = frozenset({
-    # OS / shell / 临时目录 / 用户目录
-    "PATH", "PATHEXT", "SystemRoot", "SystemDrive", "windir", "ComSpec", "OS",
-    "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
-    "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
-    "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "PUBLIC",
-    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER",
-    "PROCESSOR_LEVEL", "PROCESSOR_REVISION",
-    # Linux/桌面浏览器运行所需
-    "USER", "LOGNAME", "SHELL", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
-    "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS",
-    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "FONTCONFIG_PATH",
-    # locale / 时区
-    "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_TIME",
-    "LC_NUMERIC", "LC_MONETARY", "LC_COLLATE", "TZ",
-    # Python / 虚拟环境
-    "VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT", "CONDA_PREFIX", "CONDA_DEFAULT_ENV",
-    "PYTHONIOENCODING",
-    # 代理 / 证书
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
-    "NODE_EXTRA_CA_CERTS",
-    # Playwright / 浏览器
-    "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
-    "SMART3W_CHROME_PATH",
-})
+_FORBIDDEN_ENV_NAMES = frozenset(
+    {
+        "SMART3W_AUTH_TOKEN",
+        "SMART3W_AUTH_TOKENS",
+        "SMART3W_PROVIDER_CONFIG_FILE",
+    }
+)
+_CHILD_ENV_EXACT = frozenset(
+    {
+        # OS / shell / 临时目录 / 用户目录
+        "PATH",
+        "PATHEXT",
+        "SystemRoot",
+        "SystemDrive",
+        "windir",
+        "ComSpec",
+        "OS",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "HOME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMFILES(X86)",
+        "PUBLIC",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "PROCESSOR_IDENTIFIER",
+        "PROCESSOR_LEVEL",
+        "PROCESSOR_REVISION",
+        # Linux/桌面浏览器运行所需
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
+        "FONTCONFIG_PATH",
+        # locale / 时区
+        "LANG",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_MESSAGES",
+        "LC_TIME",
+        "LC_NUMERIC",
+        "LC_MONETARY",
+        "LC_COLLATE",
+        "TZ",
+        # Python / 虚拟环境
+        "VIRTUAL_ENV",
+        "VIRTUAL_ENV_PROMPT",
+        "CONDA_PREFIX",
+        "CONDA_DEFAULT_ENV",
+        "PYTHONIOENCODING",
+        # 代理 / 证书
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        # Playwright / 浏览器
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
+        "SMART3W_CHROME_PATH",
+    }
+)
 _CHILD_ENV_UPPER_EXACT = frozenset(key.upper() for key in _CHILD_ENV_EXACT)
 _CHILD_ENV_PREFIXES = ("PYTHON", "LC_", "PLAYWRIGHT_")
 # 仅传递抓取/浏览器确实需要的 SMART3W_* 配置；不包含任何凭据或 MCP 服务配置。
-_CHILD_ENV_SMART3W = frozenset({
-    "SMART3W_PYTHON", "SMART3W_PROXY_URL", "SMART3W_SSL_VERIFY",
-    "SMART3W_ALLOW_PRIVATE_IPS", "SMART3W_ALLOW_UNRESOLVED", "SMART3W_ALLOWED_HOSTS",
-    "SMART3W_TRUST_PROXY_DNS", "SMART3W_DNS_PIN", "SMART3W_DNS_TIMEOUT",
-    "SMART3W_DNS_CACHE_TTL",
-    "SMART3W_MAX_DOWNLOAD_BYTES", "SMART3W_MAX_REDIRECTS",
-    "SMART3W_RETRY_BASE_MS", "SMART3W_RETRY_MAX_MS", "SMART3W_RETRY_AFTER_MAX_MS",
-    "SMART3W_RESPECT_ROBOTS", "SMART3W_ACCEPT_HTML", "SMART3W_TMP_DIR",
-    "SMART3W_USER_AGENT", "SMART3W_CHROME", "SMART3W_CHROME_PATH",
-    "SEARXNG_INSTANCE",
-})
+_CHILD_ENV_SMART3W = frozenset(
+    {
+        "SMART3W_PYTHON",
+        "SMART3W_PROXY_URL",
+        "SMART3W_SSL_VERIFY",
+        "SMART3W_ALLOW_PRIVATE_IPS",
+        "SMART3W_ALLOW_UNRESOLVED",
+        "SMART3W_ALLOWED_HOSTS",
+        "SMART3W_TRUST_PROXY_DNS",
+        "SMART3W_DNS_PIN",
+        "SMART3W_DNS_TIMEOUT",
+        "SMART3W_DNS_CACHE_TTL",
+        "SMART3W_MAX_DOWNLOAD_BYTES",
+        "SMART3W_MAX_REDIRECTS",
+        "SMART3W_RETRY_BASE_MS",
+        "SMART3W_RETRY_MAX_MS",
+        "SMART3W_RETRY_AFTER_MAX_MS",
+        "SMART3W_RESPECT_ROBOTS",
+        "SMART3W_ACCEPT_HTML",
+        "SMART3W_TMP_DIR",
+        "SMART3W_USER_AGENT",
+        "SMART3W_CHROME",
+        "SMART3W_CHROME_PATH",
+        "SEARXNG_INSTANCE",
+    }
+)
 
 
 def is_sensitive_env_name(name: str) -> bool:
@@ -504,11 +584,7 @@ def build_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         if is_sensitive_env_name(key):
             continue
         upper = key.upper()
-        if (
-            upper in _CHILD_ENV_UPPER_EXACT
-            or upper in _CHILD_ENV_SMART3W
-            or upper.startswith(_CHILD_ENV_PREFIXES)
-        ):
+        if upper in _CHILD_ENV_UPPER_EXACT or upper in _CHILD_ENV_SMART3W or upper.startswith(_CHILD_ENV_PREFIXES):
             env[key] = value
     env.setdefault("PYTHONIOENCODING", "utf-8")
     return merge_child_env(env, extra)
@@ -555,7 +631,9 @@ def _browser_once(
     try:
         with tempfile.TemporaryFile() as stdout_handle, tempfile.TemporaryFile() as stderr_handle:
             try:
-                proc = subprocess.Popen(args, stdout=stdout_handle, stderr=stderr_handle, env=_browser_env(), **popen_kwargs)
+                proc = subprocess.Popen(
+                    args, stdout=stdout_handle, stderr=stderr_handle, env=_browser_env(), **popen_kwargs
+                )
             except OSError as exc:
                 return 1, redact_secrets(f"无法启动浏览器抓取器: {exc}")
             if os.name == "nt":
@@ -642,7 +720,10 @@ def _check_browser_robots(
     is_cancelled = lambda: bool(cancel_event is not None and cancel_event.is_set())  # noqa: E731
     try:
         allowed = allows_with_budget(
-            robots_checker, url, deadline=deadline, is_cancelled=is_cancelled,
+            robots_checker,
+            url,
+            deadline=deadline,
+            is_cancelled=is_cancelled,
         )
     except FetchWaitCancelled as exc:
         raise PipelineCancelled() from exc
@@ -675,8 +756,13 @@ def _browser_render(
     for attempt in range(1, max_attempts + 1):
         _raise_if_stopped(cancel_event, deadline)
         rc, detail = _browser_once(
-            kind, url, out_path, effective_path, timeout=_attempt_timeout(timeout, deadline),
-            cancel_event=cancel_event, deadline=deadline,
+            kind,
+            url,
+            out_path,
+            effective_path,
+            timeout=_attempt_timeout(timeout, deadline),
+            cancel_event=cancel_event,
+            deadline=deadline,
         )
         if rc == 2:
             Path(out_path).unlink(missing_ok=True)
@@ -690,8 +776,10 @@ def _browser_render(
                     # 重定向/最终 URL 与原始目标不同时需再次遵守同一 robots 语义
                     if effective and effective != url:
                         _check_browser_robots(
-                            effective, robots_checker,
-                            cancel_event=cancel_event, deadline=deadline,
+                            effective,
+                            robots_checker,
+                            cancel_event=cancel_event,
+                            deadline=deadline,
                         )
             except PipelineError:
                 Path(out_path).unlink(missing_ok=True)
@@ -723,8 +811,15 @@ def _try_browser_upgrade(
     failures: list[str] = []
     for kind, label in (("fetch", "scrapling-http"), ("stealthy", "scrapling-stealthy")):
         ok, detail = _browser_render(
-            kind, url, out_path, effective_path, timeout=timeout, max_attempts=max_attempts,
-            cancel_event=cancel_event, deadline=deadline, robots_checker=robots_checker,
+            kind,
+            url,
+            out_path,
+            effective_path,
+            timeout=timeout,
+            max_attempts=max_attempts,
+            cancel_event=cancel_event,
+            deadline=deadline,
+            robots_checker=robots_checker,
         )
         if not ok:
             if detail:
@@ -794,9 +889,7 @@ def _maybe_document(raw_path: str, url: str, content_type: str) -> bool:
         try:
             with zipfile.ZipFile(raw_path) as archive:
                 names = set(archive.namelist())
-            return "[Content_Types].xml" in names and any(
-                name.startswith(("word/", "xl/", "ppt/")) for name in names
-            )
+            return "[Content_Types].xml" in names and any(name.startswith(("word/", "xl/", "ppt/")) for name in names)
         except (OSError, zipfile.BadZipFile, ValueError):
             return False
     return False
@@ -906,9 +999,17 @@ def fetch_to_file(
             engines = ("python", "curl")
         for engine_name in engines:
             status, used_method, detail = _http_via(
-                engine_name, url, out_path, effective_path, http_meta_path,
-                timeout=timeout, max_attempts=max_attempts, accept_html=accept_html,
-                conditional=conditional, cancel_event=cancel_event, deadline=deadline,
+                engine_name,
+                url,
+                out_path,
+                effective_path,
+                http_meta_path,
+                timeout=timeout,
+                max_attempts=max_attempts,
+                accept_html=accept_html,
+                conditional=conditional,
+                cancel_event=cancel_event,
+                deadline=deadline,
                 robots_checker=checker,
             )
             if status == "ok":
@@ -938,12 +1039,19 @@ def fetch_to_file(
                     backup = Path(out_path).read_bytes()
                     backup_effective = (
                         Path(effective_path).read_text(encoding="utf-8", errors="replace")
-                        if effective_path and Path(effective_path).is_file() else None
+                        if effective_path and Path(effective_path).is_file()
+                        else None
                     )
                     original_method, original_type = method, content_type
                     browser_method, browser_error = _try_browser_upgrade(
-                        url, out_path, effective_path, compress=True, timeout=timeout,
-                        max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+                        url,
+                        out_path,
+                        effective_path,
+                        compress=True,
+                        timeout=timeout,
+                        max_attempts=max_attempts,
+                        cancel_event=cancel_event,
+                        deadline=deadline,
                         robots_checker=checker,
                     )
                     if browser_method:
@@ -957,21 +1065,35 @@ def fetch_to_file(
                         log.append(f"浏览器未得到更高质量的页面，保留原 {method} 结果: {redact_secrets(browser_error)}")
         else:
             browser_method, browser_error = _try_browser_upgrade(
-                url, out_path, effective_path, compress=compress, timeout=timeout,
-                max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+                url,
+                out_path,
+                effective_path,
+                compress=compress,
+                timeout=timeout,
+                max_attempts=max_attempts,
+                cancel_event=cancel_event,
+                deadline=deadline,
                 robots_checker=checker,
             )
             if browser_method:
                 method, content_type = browser_method, "text/html"
             else:
                 _raise_if_stopped(cancel_event, deadline)
-                details = [detail for detail in ("HTTP: " + "; ".join(failures) if failures else "", browser_error) if detail]
+                details = [
+                    detail for detail in ("HTTP: " + "; ".join(failures) if failures else "", browser_error) if detail
+                ]
                 raise PipelineError("smart 模式所有策略均失败" + (": " + "; ".join(details) if details else ""))
 
     if mode == "fetch":
         ok, detail = _browser_render(
-            "fetch", url, out_path, effective_path, timeout=timeout,
-            max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+            "fetch",
+            url,
+            out_path,
+            effective_path,
+            timeout=timeout,
+            max_attempts=max_attempts,
+            cancel_event=cancel_event,
+            deadline=deadline,
             robots_checker=checker,
         )
         if not ok:
@@ -980,8 +1102,14 @@ def fetch_to_file(
         method, content_type = "scrapling-http", "text/html"
     elif mode == "stealthy":
         ok, detail = _browser_render(
-            "stealthy", url, out_path, effective_path, timeout=timeout,
-            max_attempts=max_attempts, cancel_event=cancel_event, deadline=deadline,
+            "stealthy",
+            url,
+            out_path,
+            effective_path,
+            timeout=timeout,
+            max_attempts=max_attempts,
+            cancel_event=cancel_event,
+            deadline=deadline,
             robots_checker=checker,
         )
         if not ok:

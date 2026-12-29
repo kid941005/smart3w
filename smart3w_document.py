@@ -28,6 +28,7 @@ PDF OCR（可选，失败安全；不安装/不配置 tesseract 时保持原有�
   ocr_skipped（未尝试的低文字页）、ocr_empty（识别为空的页，仅大于 0 时出现）、
   ocr_errors（错误摘要列表，仅失败时出现）、ocr_available（仅存在低文字页时出现）。
 """
+
 from __future__ import annotations
 
 import csv as _csv
@@ -556,7 +557,9 @@ class _DocxNumbering:
     @staticmethod
     def _style_trailing_level(values: list[str]) -> int | None:
         for value in values:
-            match = re.search(r"(?:list\s*(?:bullet|number)|\u9879\u76ee\u7b26\u53f7|\u7de8\u865f|\u7f16\u53f7)\s*(\d+)", value, re.I)
+            match = re.search(
+                r"(?:list\s*(?:bullet|number)|\u9879\u76ee\u7b26\u53f7|\u7de8\u865f|\u7f16\u53f7)\s*(\d+)", value, re.I
+            )
             if match:
                 return max(0, min(int(match.group(1)) - 1, 8))
         return None
@@ -829,9 +832,7 @@ class _DocxExtractor:
                         pieces.append(text)
                 elif tag == "tbl":
                     if table_depth >= _DOCX_MAX_TABLE_NESTING:
-                        raise DocumentError(
-                            f"DOCX 嵌套表格超过 {_DOCX_MAX_TABLE_NESTING} 层上限，已拒绝解析"
-                        )
+                        raise DocumentError(f"DOCX 嵌套表格超过 {_DOCX_MAX_TABLE_NESTING} 层上限，已拒绝解析")
                     self.stats["nested_tables"] += 1
                     nested = self._table_markdown(child, part, table_depth=table_depth + 1)
                     if nested:
@@ -1160,9 +1161,7 @@ def _kill_ocr_process_tree(proc: Any) -> None:
         pass
 
 
-def _run_tesseract(
-    image_path: str, command: list[str], *, lang: str, timeout: float, tsv: bool = False
-) -> str:
+def _run_tesseract(image_path: str, command: list[str], *, lang: str, timeout: float, tsv: bool = False) -> str:
     """调用 tesseract 识别单页 PNG；tsv=True 时请求 TSV 词框布局；不经过 shell。"""
     argv = [*command, str(image_path), "stdout", "-l", lang]
     if tsv:
@@ -1206,6 +1205,7 @@ def _render_pdf_page_png(path: Path, page_index: int, output_path: Path, dpi: in
     Pdfium: Any = None
     try:
         import pypdfium2 as _ImportedPdfium
+
         Pdfium = _ImportedPdfium
     except ImportError:
         pass
@@ -1437,15 +1437,9 @@ def _is_table_candidate_row(row: dict[str, Any], gap_threshold: float) -> bool:
         # 两列正文（报纸/论文栏）与两列表格在词框上很难区分：只接受像字段值的
         # 短行，且每个单元格不超过两个词，避免把双栏段落误判成表格。
         return (
-            max(lengths) <= 28
-            and sum(lengths) / len(lengths) <= 22
-            and all(len(text.split()) <= 2 for text in texts)
+            max(lengths) <= 28 and sum(lengths) / len(lengths) <= 22 and all(len(text.split()) <= 2 for text in texts)
         )
-    return (
-        max(lengths) <= 60
-        and sum(lengths) / len(lengths) <= 40
-        and all(len(text.split()) <= 5 for text in texts)
-    )
+    return max(lengths) <= 60 and sum(lengths) / len(lengths) <= 40 and all(len(text.split()) <= 5 for text in texts)
 
 
 def _same_table_layout(previous: dict[str, Any], current: dict[str, Any], line_height: float) -> bool:
@@ -1547,9 +1541,7 @@ def _xycut_ocr_objects(
         bottom_objects = [obj for obj in objects if (float(obj["top"]) + float(obj["bottom"])) / 2.0 >= split]
         if top_objects and bottom_objects:
             top_order, top_columns = _xycut_ocr_objects(top_objects, path, line_height, depth + 1)
-            bottom_order, bottom_columns = _xycut_ocr_objects(
-                bottom_objects, path, line_height, depth + 1
-            )
+            bottom_order, bottom_columns = _xycut_ocr_objects(bottom_objects, path, line_height, depth + 1)
             return top_order + bottom_order, max(top_columns, bottom_columns)
     x_gaps = _interval_gaps(
         [(float(obj["left"]), float(obj["right"])) for obj in objects],
@@ -1561,12 +1553,8 @@ def _xycut_ocr_objects(
         left_objects = [obj for obj in objects if (float(obj["left"]) + float(obj["right"])) / 2.0 < split]
         right_objects = [obj for obj in objects if (float(obj["left"]) + float(obj["right"])) / 2.0 >= split]
         if left_objects and right_objects:
-            left_order, left_columns = _xycut_ocr_objects(
-                left_objects, (*path, 0), line_height, depth + 1
-            )
-            right_order, right_columns = _xycut_ocr_objects(
-                right_objects, (*path, 1), line_height, depth + 1
-            )
+            left_order, left_columns = _xycut_ocr_objects(left_objects, (*path, 0), line_height, depth + 1)
+            right_order, right_columns = _xycut_ocr_objects(right_objects, (*path, 1), line_height, depth + 1)
             return left_order + right_order, left_columns + right_columns
     ordered = sorted(objects, key=lambda obj: (float(obj["top"]), float(obj["left"])))
     return [(obj, path) for obj in ordered], 1
@@ -1600,9 +1588,7 @@ def _render_ocr_layout(objects: list[dict[str, Any]], line_height: float) -> dic
             rows: list[list[str]] = obj["rows"]
             width = len(rows[0])
             table_columns = max(table_columns, width)
-            rendered_rows = [
-                [cell.replace("|", "\\|").replace("\n", " ").strip() for cell in row] for row in rows
-            ]
+            rendered_rows = [[cell.replace("|", "\\|").replace("\n", " ").strip() for cell in row] for row in rows]
             lines = [
                 "| " + " | ".join(rendered_rows[0]) + " |",
                 "| " + " | ".join(["---"] * width) + " |",
@@ -1685,6 +1671,7 @@ def _pdf_page_texts(path: Path) -> list[str]:
     PdfReader: Any = None
     try:
         from pypdf import PdfReader as _ImportedPdfReader
+
         PdfReader = _ImportedPdfReader
     except ImportError:
         pass
@@ -1785,9 +1772,7 @@ def _pdf_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
                             layout_result: dict[str, Any] | None = None
                             try:
                                 _render_pdf_page_png(path, page_index, png_path, dpi)
-                                ocr_text = _run_tesseract(
-                                    str(png_path), command, lang=lang, timeout=page_timeout
-                                )
+                                ocr_text = _run_tesseract(str(png_path), command, lang=lang, timeout=page_timeout)
                                 cleaned = ocr_text.replace("\r\n", "\n").replace("\r", "\n").strip()
                                 plain_lines = [line for line in cleaned.split("\n") if line.strip()]
                                 if len(plain_lines) >= 2:
@@ -1817,9 +1802,7 @@ def _pdf_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
                             if layout_result is not None:
                                 layout_text = str(layout_result["markdown"]).strip()
                                 if layout_text:
-                                    page_texts[page_index] = _merge_page_text(
-                                        page_texts[page_index], layout_text
-                                    )
+                                    page_texts[page_index] = _merge_page_text(page_texts[page_index], layout_text)
                                     ocr_pages += 1
                                     layout_pages += 1
                                     layout_lines += int(layout_result["lines"])
@@ -1891,14 +1874,8 @@ def _xlsx_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
             except Exception:
                 dimension = ""
             size = _dimension_size(dimension) if dimension else None
-            if size and (
-                size[0] > max_rows
-                or size[1] > max_cols
-                or size[0] * size[1] > max_cells
-            ):
-                raise DocumentError(
-                    f"XLSX 工作表过大（{worksheet.title}: {size[0]} 行 x {size[1]} 列）"
-                )
+            if size and (size[0] > max_rows or size[1] > max_cols or size[0] * size[1] > max_cells):
+                raise DocumentError(f"XLSX 工作表过大（{worksheet.title}: {size[0]} 行 x {size[1]} 列）")
             rows: list[list[str]] = []
             cell_count = 0
             for row in worksheet.iter_rows(values_only=True):
@@ -1910,14 +1887,10 @@ def _xlsx_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
                     values.pop()
                 if any(values):
                     if len(values) > max_cols:
-                        raise DocumentError(
-                            f"XLSX 工作表列数过多（{worksheet.title}: {len(values)} > {max_cols}）"
-                        )
+                        raise DocumentError(f"XLSX 工作表列数过多（{worksheet.title}: {len(values)} > {max_cols}）")
                     cell_count += len(values)
                     if cell_count > max_cells:
-                        raise DocumentError(
-                            f"XLSX 工作表单元格过多（{worksheet.title}: 超过 {max_cells}）"
-                        )
+                        raise DocumentError(f"XLSX 工作表单元格过多（{worksheet.title}: 超过 {max_cells}）")
                     rows.append([value.replace("|", "\\|").replace("\n", "<br>") for value in values])
             if not rows:
                 continue
@@ -1965,9 +1938,7 @@ def _pptx_to_markdown(path: Path) -> tuple[str, dict[str, Any]]:
         for shape in slide.shapes:
             if getattr(shape, "has_text_frame", False):
                 text = "\n".join(
-                    paragraph.text
-                    for paragraph in shape.text_frame.paragraphs
-                    if (paragraph.text or "").strip()
+                    paragraph.text for paragraph in shape.text_frame.paragraphs if (paragraph.text or "").strip()
                 ).strip()
                 if text:
                     parts.append(text)
@@ -2134,9 +2105,7 @@ def extract_document_file(
 
     # OCR 启用且有可用引擎时，PDF 逐页走 Python 文本提取 + OCR，避免 Rust
     # 仅返回文本页或在空文本时提前返回、绕过扫描页 OCR。
-    pdf_ocr_active = (
-        kind == "pdf" and _ocr_enabled() and _resolve_tesseract_command() is not None
-    )
+    pdf_ocr_active = kind == "pdf" and _ocr_enabled() and _resolve_tesseract_command() is not None
     extracted = None if pdf_ocr_active else _extract_with_rust(kind, source)
     if extracted is not None:
         markdown, meta = extracted

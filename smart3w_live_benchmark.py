@@ -46,9 +46,7 @@ from smart3w_search_providers import KEYLESS_PROVIDERS, PROVIDERS
 from smart3w_url_utils import url_policy_error
 from smart3w_version import __version__
 
-DEFAULT_LIVE_MANIFEST = (
-    Path(__file__).resolve().with_name("eval") / "live_benchmark_manifest.json"
-)
+DEFAULT_LIVE_MANIFEST = Path(__file__).resolve().with_name("eval") / "live_benchmark_manifest.json"
 LIVE_BENCHMARK_NAME = "smart3w-live-benchmark"
 _SEARCH_MODES = ("tavily", "exa", "firecrawl", "anysearch")
 _FETCH_MODES = ("get", "smart", "fetch")
@@ -78,6 +76,7 @@ _PRIVACY_NOTE = (
     "隐私：报告不包含页面正文、Cookie、请求头或 token；仅含公开 URL、内容 SHA256、"
     "UTF-8 字节数、指标、方法、延迟与脱敏错误摘要。fixture 仅保存公开页面脱敏截断摘录。"
 )
+
 
 @dataclass
 class FetchAttempt:
@@ -358,12 +357,9 @@ def _validate_search(raw: object) -> dict[str, Any]:
         raise ValueError("search.fusion_mode 必须是 balanced 或 deep")
     if len(fusion_providers) > _FUSION_LIMITS[str(fusion_mode)]:
         raise ValueError(
-            f"search.fusion_providers 数量超过 {fusion_mode} 模式上限 "
-            f"{_FUSION_LIMITS[str(fusion_mode)]}，请显式裁剪"
+            f"search.fusion_providers 数量超过 {fusion_mode} 模式上限 {_FUSION_LIMITS[str(fusion_mode)]}，请显式裁剪"
         )
-    budget = _require_positive_number(
-        raw.get("fusion_budget_seconds", 30), "search.fusion_budget_seconds"
-    )
+    budget = _require_positive_number(raw.get("fusion_budget_seconds", 30), "search.fusion_budget_seconds")
     raw_pricing = raw.get("pricing", {})
     if not isinstance(raw_pricing, Mapping):
         raise ValueError("search.pricing 必须是对象")
@@ -388,9 +384,7 @@ def _validate_search(raw: object) -> dict[str, Any]:
             per_call[provider] = float(rate)
     unknown_rate_providers = sorted(set(raw_rates) - set(providers))
     if unknown_rate_providers:
-        raise ValueError(
-            "search.pricing.per_call 含未声明 provider: " + ", ".join(unknown_rate_providers)
-        )
+        raise ValueError("search.pricing.per_call 含未声明 provider: " + ", ".join(unknown_rate_providers))
     pricing_note = raw_pricing.get("note", "")
     if not isinstance(pricing_note, str):
         raise ValueError("search.pricing.note 必须是字符串")
@@ -457,16 +451,12 @@ def _validate_fetch(raw: object) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         raise ValueError("fetch 必须是对象")
     enabled = _require_bool(raw.get("enabled", True), "fetch.enabled")
-    timeout = _require_positive_number(
-        raw.get("timeout_seconds", 15), "fetch.timeout_seconds"
-    )
+    timeout = _require_positive_number(raw.get("timeout_seconds", 15), "fetch.timeout_seconds")
     retries = raw.get("retries", 1)
     if isinstance(retries, bool) or not isinstance(retries, int) or not 1 <= retries <= 10:
         raise ValueError("fetch.retries 必须是 1-10 的整数")
     thresholds = {
-        "recall": _require_unit_interval(
-            raw.get("success_recall_threshold", 0.8), "fetch.success_recall_threshold"
-        ),
+        "recall": _require_unit_interval(raw.get("success_recall_threshold", 0.8), "fetch.success_recall_threshold"),
         "accuracy": _require_unit_interval(
             raw.get("success_accuracy_threshold", 0.8), "fetch.success_accuracy_threshold"
         ),
@@ -502,15 +492,11 @@ def _validate_fetch(raw: object) -> dict[str, Any]:
         for raw_mode in raw_modes:
             mode = _require_str(raw_mode, f"fetch.samples[{sample_id}].modes").lower()
             if mode not in _FETCH_MODES:
-                raise ValueError(
-                    f"fetch.samples[{sample_id}].modes 只允许 {', '.join(_FETCH_MODES)}: {mode}"
-                )
+                raise ValueError(f"fetch.samples[{sample_id}].modes 只允许 {', '.join(_FETCH_MODES)}: {mode}")
             if mode in modes:
                 raise ValueError(f"fetch.samples[{sample_id}].modes 重复: {mode}")
             modes.append(mode)
-        expect_success = _require_bool(
-            item.get("expect_success", True), f"fetch.samples[{sample_id}].expect_success"
-        )
+        expect_success = _require_bool(item.get("expect_success", True), f"fetch.samples[{sample_id}].expect_success")
         expected_terms = _validate_terms(
             item.get("expected_terms", []),
             f"fetch.samples[{sample_id}].expected_terms",
@@ -541,9 +527,7 @@ def _validate_fetch(raw: object) -> dict[str, Any]:
             f"fetch.samples[{sample_id}].public_fixture",
         )
         if public_fixture and (not expect_success or kind == "failure_control"):
-            raise ValueError(
-                f"fetch.samples[{sample_id}].public_fixture 仅允许期望成功的公开页面"
-            )
+            raise ValueError(f"fetch.samples[{sample_id}].public_fixture 仅允许期望成功的公开页面")
         note = item.get("note", "")
         if not isinstance(note, str):
             raise ValueError(f"fetch.samples[{sample_id}].note 必须是字符串")
@@ -799,9 +783,7 @@ def _run_fetch_once(
 
 
 def _exec_get(url: str, timeout_seconds: float, retries: int) -> ModeExecution:
-    attempt = _run_fetch_once(
-        "get", url, timeout_seconds=timeout_seconds, retries=retries, compress=True
-    )
+    attempt = _run_fetch_once("get", url, timeout_seconds=timeout_seconds, retries=retries, compress=True)
     content = attempt.content if attempt.rc == 0 else ""
     if not content:
         return ModeExecution(
@@ -827,9 +809,7 @@ def _exec_get(url: str, timeout_seconds: float, retries: int) -> ModeExecution:
 
 
 def _exec_fetch(url: str, timeout_seconds: float, retries: int) -> ModeExecution:
-    attempt = _run_fetch_once(
-        "fetch", url, timeout_seconds=timeout_seconds, retries=retries, compress=True
-    )
+    attempt = _run_fetch_once("fetch", url, timeout_seconds=timeout_seconds, retries=retries, compress=True)
     content = attempt.content if attempt.rc == 0 else ""
     if not content:
         return ModeExecution(
@@ -860,9 +840,7 @@ def _exec_fetch(url: str, timeout_seconds: float, retries: int) -> ModeExecution
 def _exec_smart(url: str, timeout_seconds: float, retries: int) -> ModeExecution:
     """安全智能路由：HTTP-only → 质量门控 → 显式非 stealthy 浏览器；绝不调用 stealthy。"""
     started = time.monotonic()
-    get_attempt = _run_fetch_once(
-        "get", url, timeout_seconds=timeout_seconds, retries=retries, compress=False
-    )
+    get_attempt = _run_fetch_once("get", url, timeout_seconds=timeout_seconds, retries=retries, compress=False)
     raw_ok = get_attempt.rc == 0 and bool(get_attempt.content)
     if get_attempt.rc in (2, 4) and not raw_ok:
         return ModeExecution(
@@ -878,9 +856,7 @@ def _exec_smart(url: str, timeout_seconds: float, retries: int) -> ModeExecution
     quality_verdict = ""
     quality_reasons: list[str] = []
     if raw_ok:
-        quality = assess_page_quality(
-            get_attempt.content, get_attempt.content_type or "text/html"
-        )
+        quality = assess_page_quality(get_attempt.content, get_attempt.content_type or "text/html")
         quality_verdict = str(quality.get("verdict") or "")
         raw_reasons = quality.get("reasons")
         if isinstance(raw_reasons, list):
@@ -908,9 +884,7 @@ def _exec_smart(url: str, timeout_seconds: float, retries: int) -> ModeExecution
             )
 
     browser_attempted = True
-    fetch_attempt = _run_fetch_once(
-        "fetch", url, timeout_seconds=timeout_seconds, retries=retries, compress=True
-    )
+    fetch_attempt = _run_fetch_once("fetch", url, timeout_seconds=timeout_seconds, retries=retries, compress=True)
     if fetch_attempt.rc == 0 and fetch_attempt.content:
         elapsed = int(round((time.monotonic() - started) * 1000))
         return ModeExecution(
@@ -966,9 +940,7 @@ def _exec_smart(url: str, timeout_seconds: float, retries: int) -> ModeExecution
     )
 
 
-def _execute_fetch_mode(
-    url: str, mode: str, timeout_seconds: float, retries: int
-) -> ModeExecution:
+def _execute_fetch_mode(url: str, mode: str, timeout_seconds: float, retries: int) -> ModeExecution:
     if mode == "get":
         return _exec_get(url, timeout_seconds, retries)
     if mode == "fetch":
@@ -985,9 +957,7 @@ def _domain_matches(url: str, expected_domains: Sequence[str]) -> bool:
         return False
     if host.startswith("www."):
         host = host[4:]
-    return bool(host) and any(
-        host == domain or host.endswith("." + domain) for domain in expected_domains
-    )
+    return bool(host) and any(host == domain or host.endswith("." + domain) for domain in expected_domains)
 
 
 def _evaluate_fetch_sample(
@@ -1011,15 +981,9 @@ def _evaluate_fetch_sample(
             matched_groups.append(name)
         else:
             missing_groups.append(name)
-    recall: float | None = (
-        round(len(matched_groups) / len(expected_groups), 4) if expected_groups else None
-    )
+    recall: float | None = round(len(matched_groups) / len(expected_groups), 4) if expected_groups else None
     forbidden = [str(term) for term in sample.get("forbidden_terms", [])]
-    forbidden_found = [
-        term
-        for term in forbidden
-        if has_content and _normalize_matching_text(term) in normalized
-    ]
+    forbidden_found = [term for term in forbidden if has_content and _normalize_matching_text(term) in normalized]
     if not has_content:
         accuracy: float | None = 0.0
     elif forbidden:
@@ -1036,9 +1000,7 @@ def _evaluate_fetch_sample(
             passed_structure.append(str(key))
         else:
             failed_structure.append(str(key))
-    structure_fidelity: float | None = (
-        round(len(passed_structure) / len(expectations), 4) if expectations else None
-    )
+    structure_fidelity: float | None = round(len(passed_structure) / len(expectations), 4) if expectations else None
     expect_success = bool(sample.get("expect_success", True))
     failure_reasons: list[str] = []
     if expect_success:
@@ -1048,19 +1010,14 @@ def _evaluate_fetch_sample(
             failure_reasons.append("recall_below_threshold")
         if accuracy is not None and accuracy < float(thresholds["accuracy"]):
             failure_reasons.append("accuracy_below_threshold")
-        if (
-            structure_fidelity is not None
-            and structure_fidelity < float(thresholds["structure"])
-        ):
+        if structure_fidelity is not None and structure_fidelity < float(thresholds["structure"]):
             failure_reasons.append("structure_below_threshold")
         success = not failure_reasons
     else:
         expected_status = sample.get("expected_status")
         base_handled = (not has_content) and execution.rc != 0
         status_matches = (
-            expected_status is None
-            or execution.http_status is None
-            or execution.http_status == expected_status
+            expected_status is None or execution.http_status is None or execution.http_status == expected_status
         )
         success = base_handled and status_matches
         if not base_handled:
@@ -1089,9 +1046,7 @@ def _evaluate_fetch_sample(
         "content_type": execution.content_type,
         "final_url": execution.final_url,
         "content_bytes": content_bytes,
-        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest()
-        if has_content
-        else None,
+        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest() if has_content else None,
         "error": sanitize_error(execution.error) if execution.error else "",
         "browser_attempted": execution.browser_attempted,
         "browser_error": sanitize_error(execution.browser_error) if execution.browser_error else "",
@@ -1105,7 +1060,11 @@ def _evaluate_fetch_sample(
 
 
 def _fit_check_fixture(sample: Mapping[str, Any]) -> bool:
-    return bool(sample.get("public_fixture")) and bool(sample.get("expect_success", True)) and sample.get("kind") != "failure_control"
+    return (
+        bool(sample.get("public_fixture"))
+        and bool(sample.get("expect_success", True))
+        and sample.get("kind") != "failure_control"
+    )
 
 
 def _write_fixture(
@@ -1216,10 +1175,7 @@ def _search_row(
         if key in qrels and grade > 0:
             matched.append({"rank": rank, "url": key, "relevance": grade})
     domains = [str(domain) for domain in query.get("expected_domains", [])]
-    domain_hit = any(
-        isinstance(item.get("url"), str) and _domain_matches(str(item["url"]), domains)
-        for item in top
-    )
+    domain_hit = any(isinstance(item.get("url"), str) and _domain_matches(str(item["url"]), domains) for item in top)
     row: dict[str, Any] = {
         "query_id": str(query.get("id", "")),
         "query": str(query.get("query", "")),
@@ -1251,9 +1207,7 @@ def _run_live_search(search_cfg: Mapping[str, Any]) -> dict[str, Any]:
     per_call: dict[str, float | None] = dict(pricing["per_call"])
     queries: list[dict[str, Any]] = list(search_cfg["queries"])
     rows: list[dict[str, Any]] = []
-    calls_by_mode: dict[str, dict[str, int]] = {
-        mode: {name: 0 for name in providers} for mode in providers
-    }
+    calls_by_mode: dict[str, dict[str, int]] = {mode: {name: 0 for name in providers} for mode in providers}
     calls_by_mode["fusion"] = {name: 0 for name in fusion_providers}
 
     for query in queries:
@@ -1352,9 +1306,7 @@ def _run_live_search(search_cfg: Mapping[str, Any]) -> dict[str, Any]:
             "budget_seconds": float(search_cfg["fusion_budget_seconds"]),
             "providers_tried": tried,
             "providers_succeeded": succeeded,
-            "providers_timed_out": [
-                str(name) for name in fusion_meta_map.get("timed_out", [])
-            ]
+            "providers_timed_out": [str(name) for name in fusion_meta_map.get("timed_out", [])]
             if isinstance(fusion_meta_map.get("timed_out"), list)
             else [],
             "provider_failures": failures,
@@ -1384,14 +1336,8 @@ def _run_live_search(search_cfg: Mapping[str, Any]) -> dict[str, Any]:
         estimated_calls = sum(calls.values())
         summary[mode] = {
             **ranking,
-            "success_rate": round(
-                sum(1 for row in mode_rows if row["success"]) / total, 4
-            )
-            if total
-            else 0.0,
-            "expected_domain_hit_rate": round(
-                sum(1 for row in mode_rows if row["expected_domain_hit"]) / total, 4
-            )
+            "success_rate": round(sum(1 for row in mode_rows if row["success"]) / total, 4) if total else 0.0,
+            "expected_domain_hit_rate": round(sum(1 for row in mode_rows if row["expected_domain_hit"]) / total, 4)
             if total
             else 0.0,
             "latency_ms": latency,
@@ -1480,9 +1426,7 @@ def _run_live_fetch(fetch_cfg: Mapping[str, Any], record_dir: Path | None) -> di
             "mean_latency_ms": latency["mean_ms"],
             "p95_latency_ms": latency["p95_ms"],
             "browser_attempted": sum(1 for row in rows if row["browser_attempted"]),
-            "browser_failures": sum(
-                1 for row in rows if row["browser_attempted"] and row.get("browser_error")
-            ),
+            "browser_failures": sum(1 for row in rows if row["browser_attempted"] and row.get("browser_error")),
             "fallbacks": sum(1 for row in rows if row["fallback_used"]),
         }
 
@@ -1490,18 +1434,10 @@ def _run_live_fetch(fetch_cfg: Mapping[str, Any], record_dir: Path | None) -> di
     static_by_mode: dict[str, Any] = {}
     js_by_mode: dict[str, Any] = {}
     for mode in _FETCH_MODES:
-        mode_rows = [
-            row
-            for row in all_rows
-            if row["mode"] == mode and bool(row["expect_success"])
-        ]
+        mode_rows = [row for row in all_rows if row["mode"] == mode and bool(row["expect_success"])]
         by_mode[mode] = summarize_rows(mode_rows)
-        static_by_mode[mode] = summarize_rows(
-            [row for row in mode_rows if row["kind"] == "static"]
-        )
-        js_by_mode[mode] = summarize_rows(
-            [row for row in mode_rows if row["kind"] == "js"]
-        )
+        static_by_mode[mode] = summarize_rows([row for row in mode_rows if row["kind"] == "static"])
+        js_by_mode[mode] = summarize_rows([row for row in mode_rows if row["kind"] == "js"])
     controls = [row for row in all_rows if not bool(row["expect_success"])]
     control_summary = summarize_rows(controls)
     return {
@@ -1571,8 +1507,7 @@ def _build_observations(report: Mapping[str, Any]) -> tuple[list[str], list[str]
                     )
                 else:
                     recommendations.append(
-                        "本轮融合指标不低于最佳单源，但查询数仍少；建议仅做小流量灰度或按需启用，"
-                        "不要直接改为全局默认。"
+                        "本轮融合指标不低于最佳单源，但查询数仍少；建议仅做小流量灰度或按需启用，不要直接改为全局默认。"
                     )
     fetch = report.get("fetch")
     if isinstance(fetch, Mapping) and fetch.get("enabled"):
@@ -1612,9 +1547,7 @@ def _build_observations(report: Mapping[str, Any]) -> tuple[list[str], list[str]
                                 "保持 HTTP-only 优先、仅对疑似外壳按质量门控升级浏览器；"
                                 "智能升级的延迟高于纯 HTTP，应继续用真实页面衡量收益，不全局启用浏览器。"
                             )
-                    elif (
-                        int(get_js.get("successes") or 0) < int(get_js.get("attempted") or 0)
-                    ):
+                    elif int(get_js.get("successes") or 0) < int(get_js.get("attempted") or 0):
                         observations.append(
                             "智能路由在本轮 JS 样本上未触发浏览器升级（browser_attempted=0），"
                             "成功率与 HTTP-only 相同；实测 page_quality 门控未将这些低可见文本的 JS 外壳判为 suspect，"
@@ -1645,7 +1578,7 @@ def _build_observations(report: Mapping[str, Any]) -> tuple[list[str], list[str]
                 )
             browser_attempts = 0
             browser_failures = 0
-            for mode_item in (by_mode.values() if isinstance(by_mode, Mapping) else ()):
+            for mode_item in by_mode.values() if isinstance(by_mode, Mapping) else ():
                 if isinstance(mode_item, Mapping):
                     browser_attempts += int(mode_item.get("browser_attempted") or 0)
                     browser_failures += int(mode_item.get("browser_failures") or 0)
@@ -1664,9 +1597,7 @@ def _build_observations(report: Mapping[str, Any]) -> tuple[list[str], list[str]
                 )
             else:
                 browser_note = "本轮没有浏览器尝试，暂无显式渲染可用性证据；"
-            recommendations.append(
-                browser_note + "不建议把 stealthy、解验证码或绕过反爬作为默认或 Benchmark 路径。"
-            )
+            recommendations.append(browser_note + "不建议把 stealthy、解验证码或绕过反爬作为默认或 Benchmark 路径。")
     if not recommendations:
         recommendations.append("样本不足或未启用对应套件，建议保持保守默认并先扩大真实评测样本。")
     return observations, recommendations
@@ -1704,15 +1635,9 @@ def run_live_benchmark(
         "disclaimer": _LIVE_DISCLAIMER,
         "limitations": list(_LIMITATIONS),
         "privacy": _PRIVACY_NOTE,
-        "suites_run": [
-            name
-            for name, cfg in (("search", search_cfg), ("fetch", fetch_cfg))
-            if cfg["enabled"]
-        ],
+        "suites_run": [name for name, cfg in (("search", search_cfg), ("fetch", fetch_cfg)) if cfg["enabled"]],
         "search": _run_live_search(search_cfg) if search_cfg["enabled"] else {"enabled": False},
-        "fetch": _run_live_fetch(fetch_cfg, record_dir)
-        if fetch_cfg["enabled"]
-        else {"enabled": False},
+        "fetch": _run_live_fetch(fetch_cfg, record_dir) if fetch_cfg["enabled"] else {"enabled": False},
     }
     observations, recommendations = _build_observations(report)
     report["observations"] = observations
@@ -1853,11 +1778,7 @@ def _markdown_live_search(search: Mapping[str, Any]) -> list[str]:
             info = {}
         failures = info.get("provider_failures")
         failure_text = (
-            "; ".join(
-                f"{item.get('provider')}: {item.get('error')}"
-                for item in failures
-                if isinstance(item, Mapping)
-            )
+            "; ".join(f"{item.get('provider')}: {item.get('error')}" for item in failures if isinstance(item, Mapping))
             if isinstance(failures, list)
             else ""
         )
@@ -2030,9 +1951,7 @@ def _markdown_live_fetch(fetch: Mapping[str, Any]) -> list[str]:
         for row in sample.get("results", []):
             if not isinstance(row, Mapping):
                 continue
-            reason = row.get("error") or ", ".join(
-                str(item) for item in row.get("failure_reasons", [])
-            )
+            reason = row.get("error") or ", ".join(str(item) for item in row.get("failure_reasons", []))
             sample_rows.append(
                 [
                     sample.get("id"),
@@ -2150,9 +2069,7 @@ def _markdown_live_costs(report: Mapping[str, Any]) -> list[str]:
     if isinstance(per_call, Mapping):
         for provider in search.get("providers", []):
             rate = per_call.get(provider)
-            rate_rows.append(
-                [provider, "未知（null）" if rate is None else f"{currency} {float(rate):.6f} / 次"]
-            )
+            rate_rows.append([provider, "未知（null）" if rate is None else f"{currency} {float(rate):.6f} / 次"])
     lines.extend(_md_table(["provider", "manifest 显式配置的单次费率"], rate_rows))
     lines.append("")
     summary = search.get("summary")
@@ -2167,15 +2084,10 @@ def _markdown_live_costs(report: Mapping[str, Any]) -> list[str]:
                     mode,
                     item.get("estimated_api_calls"),
                     _fmt_cost(item.get("estimated_api_cost"), currency),
-                    ", ".join(
-                        f"{name}: {count}"
-                        for name, count in (item.get("calls_by_provider") or {}).items()
-                    ),
+                    ", ".join(f"{name}: {count}" for name, count in (item.get("calls_by_provider") or {}).items()),
                 ]
             )
-    lines.extend(
-        _md_table(["模式", "估算调用次数", "估算直接成本", "逐 provider 调用次数"], mode_rows)
-    )
+    lines.extend(_md_table(["模式", "估算调用次数", "估算直接成本", "逐 provider 调用次数"], mode_rows))
     lines.append("")
     lines.append(
         "> 以上为按 manifest 显式费率与实际尝试调用次数估算，不是供应商账单，也不代表账户余额或剩余免费额度。"

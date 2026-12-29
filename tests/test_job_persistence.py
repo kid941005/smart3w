@@ -71,9 +71,7 @@ def test_persisted_job_result_is_truncated(tmp_path, monkeypatch):
     _reset_jobs(tmp_path, monkeypatch)
     monkeypatch.setattr(mcp_server, "JOB_RESULT_MAX_BYTES", 300_000)
     job = mcp_server._new_job()
-    mcp_server._run_job(
-        job, lambda: {"success": True, "content": "x" * 400_000, "log": "y" * 1000}
-    )
+    mcp_server._run_job(job, lambda: {"success": True, "content": "x" * 400_000, "log": "y" * 1000})
 
     raw = json.loads((tmp_path / "jobs.json").read_text(encoding="utf-8"))
     persisted = raw["jobs"][0]["result"]

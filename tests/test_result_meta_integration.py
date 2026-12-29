@@ -24,11 +24,13 @@ def test_core_single_source_success_carries_result_meta(monkeypatch):
             "success": True,
             "engine": "searxng",
             "instance": "https://searx.example",
-            "results": [{
-                "title": "Understanding Rust async functions",
-                "url": "https://doc.rust-lang.org/book/ch16-00-concurrency.html",
-                "snippet": "Detailed look at runtime scheduling for beginners with practical examples of concurrent tasks",
-            }],
+            "results": [
+                {
+                    "title": "Understanding Rust async functions",
+                    "url": "https://doc.rust-lang.org/book/ch16-00-concurrency.html",
+                    "snippet": "Detailed look at runtime scheduling for beginners with practical examples of concurrent tasks",
+                }
+            ],
             "result_count": 1,
         },
     )
@@ -83,25 +85,29 @@ def test_core_fusion_success_marks_fusion_engine(monkeypatch):
         lambda *a, **k: {
             "success": True,
             "engine": "searxng",
-            "results": [{
-                "title": "Rust async runtime guide",
-                "url": shared,
-                "snippet": "Concurrent tasks and futures in Rust with examples",
-                "provider": "searxng",
-                "engines": ["searxng"],
-            }],
+            "results": [
+                {
+                    "title": "Rust async runtime guide",
+                    "url": shared,
+                    "snippet": "Concurrent tasks and futures in Rust with examples",
+                    "provider": "searxng",
+                    "engines": ["searxng"],
+                }
+            ],
         },
     )
     monkeypatch.setattr(
         core,
         "search_external",
-        lambda *a, **k: [{
-            "title": "Rust async runtime tutorial",
-            "url": shared,
-            "snippet": "Concurrent tasks and futures in Rust with examples",
-            "provider": "tavily",
-            "engines": ["tavily"],
-        }],
+        lambda *a, **k: [
+            {
+                "title": "Rust async runtime tutorial",
+                "url": shared,
+                "snippet": "Concurrent tasks and futures in Rust with examples",
+                "provider": "tavily",
+                "engines": ["tavily"],
+            }
+        ],
     )
 
     out = core.search_web("rust async runtime", count=5, provider="multi")

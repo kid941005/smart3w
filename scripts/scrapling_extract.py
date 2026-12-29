@@ -55,7 +55,7 @@ def _check_url(url: str) -> str | None:
     except ValueError:
         return "URL 格式无效"
     if scheme in ("ws", "wss"):
-        raw = ("https" if scheme == "wss" else "http") + raw[len(scheme):]
+        raw = ("https" if scheme == "wss" else "http") + raw[len(scheme) :]
     return url_policy_error(raw)
 
 
@@ -79,7 +79,7 @@ def _make_guards():
             return f"禁止的请求 scheme: {scheme or '(empty)'}"
         mapped = url
         if scheme in ("ws", "wss"):
-            mapped = ("https" if scheme == "wss" else "http") + mapped[len(scheme):]
+            mapped = ("https" if scheme == "wss" else "http") + mapped[len(scheme) :]
         shape_error = url_shape_error(mapped)
         if shape_error:
             return shape_error

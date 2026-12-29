@@ -61,7 +61,13 @@ def _make_handler(state: _ServerState):
                 if incoming.get("if-none-match") == etag:
                     self._reply(304, ETag=etag, Last_Modified="Wed, 21 Oct 2015 07:28:00 GMT")
                     return
-                self._reply(200, b"first version", Content_Type="text/plain; charset=utf-8", ETag=etag, Last_Modified="Wed, 21 Oct 2015 07:28:00 GMT")
+                self._reply(
+                    200,
+                    b"first version",
+                    Content_Type="text/plain; charset=utf-8",
+                    ETag=etag,
+                    Last_Modified="Wed, 21 Oct 2015 07:28:00 GMT",
+                )
                 return
             if path == "/e2e":
                 etag = '"e2e-v1"'
@@ -93,7 +99,15 @@ def local_state(monkeypatch):
     monkeypatch.setenv("SMART3W_ALLOW_PRIVATE_IPS", "1")
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
-    for key in ("SMART3W_PROXY_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+    for key in (
+        "SMART3W_PROXY_URL",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ):
         monkeypatch.setenv(key, "")
     monkeypatch.delenv("SMART3W_ALLOWED_HOSTS", raising=False)
     state = _ServerState()
@@ -472,13 +486,17 @@ def test_mcp_single_flight_leader_cancel_allows_follower_takeover(monkeypatch):
 
     def leader():
         try:
-            outcomes["leader"] = mcp_server._run_fetch_file(url, "get", True, 5, 0, 0, respect_robots=False, cancel_event=leader_cancel)
+            outcomes["leader"] = mcp_server._run_fetch_file(
+                url, "get", True, 5, 0, 0, respect_robots=False, cancel_event=leader_cancel
+            )
         except BaseException as exc:  # noqa: BLE001
             outcomes["leader"] = exc
 
     def follower():
         try:
-            outcomes["follower"] = mcp_server._run_fetch_file(url, "get", True, 5, 0, 0, respect_robots=False, cancel_event=follower_cancel)
+            outcomes["follower"] = mcp_server._run_fetch_file(
+                url, "get", True, 5, 0, 0, respect_robots=False, cancel_event=follower_cancel
+            )
         except BaseException as exc:  # noqa: BLE001
             outcomes["follower"] = exc
 
@@ -559,8 +577,11 @@ def test_http_helper_meta_writes_validators_and_304_keeps_existing_output(local_
     output.write_text("keep this output", encoding="utf-8")
     with pytest.raises(smart3w_http.HTTPNotModified):
         smart3w_http.fetch_url(
-            base + "/etag", str(output), timeout=5,
-            if_none_match='"v1"', http_meta_path=str(meta),
+            base + "/etag",
+            str(output),
+            timeout=5,
+            if_none_match='"v1"',
+            http_meta_path=str(meta),
         )
     assert output.read_text(encoding="utf-8") == "keep this output"
     second_meta = json.loads(meta.read_text(encoding="utf-8"))
@@ -575,8 +596,11 @@ def test_http_helper_conditional_headers_only_on_first_hop(local_state, tmp_path
     output = tmp_path / "page.txt"
     meta = tmp_path / "redirect.http.json"
     smart3w_http.fetch_url(
-        base + "/hop", str(output), timeout=5,
-        if_none_match='"v1"', http_meta_path=str(meta),
+        base + "/hop",
+        str(output),
+        timeout=5,
+        if_none_match='"v1"',
+        http_meta_path=str(meta),
     )
     assert output.read_text(encoding="utf-8") == "first version"
     assert state.headers["/hop"]["if-none-match"] == '"v1"'
@@ -601,10 +625,18 @@ def test_http_helper_cli_304_exit_code_four(local_state, tmp_path):
     base, state = local_state
     output = tmp_path / "cli.txt"
     meta = tmp_path / "cli.http.json"
-    code = smart3w_http.main([
-        base + "/etag", str(output), "--timeout", "5",
-        "--if-none-match", '"v1"', "--http-meta", str(meta),
-    ])
+    code = smart3w_http.main(
+        [
+            base + "/etag",
+            str(output),
+            "--timeout",
+            "5",
+            "--if-none-match",
+            '"v1"',
+            "--http-meta",
+            str(meta),
+        ]
+    )
     assert code == 4
     assert not output.exists()
     assert json.loads(meta.read_text(encoding="utf-8"))["status"] == 304
@@ -628,8 +660,12 @@ def test_http_helper_curl_engine_conditional_and_304_meta(local_state, tmp_path)
     meta = tmp_path / "curl.http.json"
     with pytest.raises(smart3w_http.HTTPNotModified):
         smart3w_http.fetch_url(
-            base + "/etag", str(output), timeout=10, engine="curl",
-            if_none_match='"v1"', http_meta_path=str(meta),
+            base + "/etag",
+            str(output),
+            timeout=10,
+            engine="curl",
+            if_none_match='"v1"',
+            http_meta_path=str(meta),
         )
     assert not output.exists()
     data = json.loads(meta.read_text(encoding="utf-8"))
@@ -650,14 +686,24 @@ def _run_fetch_cli(*args, extra_env=None):
         "NO_PROXY": "127.0.0.1,localhost",
         "no_proxy": "127.0.0.1,localhost",
         "SMART3W_PROXY_URL": "",
-        "HTTP_PROXY": "", "HTTPS_PROXY": "", "ALL_PROXY": "",
-        "http_proxy": "", "https_proxy": "", "all_proxy": "",
+        "HTTP_PROXY": "",
+        "HTTPS_PROXY": "",
+        "ALL_PROXY": "",
+        "http_proxy": "",
+        "https_proxy": "",
+        "all_proxy": "",
     }
     if extra_env:
         env.update(extra_env)
     return subprocess.run(
         [BASH, "scripts/fetch.sh", *args],
-        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=60,
     )
 
 
@@ -668,8 +714,16 @@ def test_fetch_sh_304_returns_success_without_overwriting_output(local_state, tm
     output.write_text("LOCAL CACHED BODY", encoding="utf-8")
     meta = tmp_path / "page.http.json"
     result = _run_fetch_cli(
-        "get", base + "/etag", str(output), "--no-compress", "--timeout", "10", "--retry", "1",
-        "--http-meta", str(meta),
+        "get",
+        base + "/etag",
+        str(output),
+        "--no-compress",
+        "--timeout",
+        "10",
+        "--retry",
+        "1",
+        "--http-meta",
+        str(meta),
         extra_env={"SMART3W_HTTP_IF_NONE_MATCH": '"v1"'},
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -687,8 +741,16 @@ def test_fetch_sh_retry_honors_retry_after_and_returns_meta(local_state, tmp_pat
     meta = tmp_path / "retry.http.json"
     started = time.monotonic()
     result = _run_fetch_cli(
-        "get", base + "/retry", str(output), "--no-compress", "--timeout", "10", "--retry", "2",
-        "--http-meta", str(meta),
+        "get",
+        base + "/retry",
+        str(output),
+        "--no-compress",
+        "--timeout",
+        "10",
+        "--retry",
+        "2",
+        "--http-meta",
+        str(meta),
         extra_env={
             "SMART3W_RETRY_BASE_MS": "0",
             "SMART3W_RETRY_MAX_MS": "0",
@@ -708,14 +770,30 @@ def test_mcp_real_fetch_sh_revalidates_with_etag_and_reuses_cached_body(local_st
     base, state = local_state
     url = base + "/e2e"
     first = mcp_server._run_fetch_file(
-        url, "get", False, 10, 0, 0, use_cache=True, respect_robots=False, max_age_seconds=0,
+        url,
+        "get",
+        False,
+        10,
+        0,
+        0,
+        use_cache=True,
+        respect_robots=False,
+        max_age_seconds=0,
     )
     assert first["success"] is True, first
     assert first["method"] == "python-http"
     assert first["etag"] == '"e2e-v1"'
     assert "Hello" in first["content"]
     second = mcp_server._run_fetch_file(
-        url, "get", False, 10, 0, 0, use_cache=True, respect_robots=False, max_age_seconds=0,
+        url,
+        "get",
+        False,
+        10,
+        0,
+        0,
+        use_cache=True,
+        respect_robots=False,
+        max_age_seconds=0,
     )
     assert second["success"] is True, second
     assert second["content"] == first["content"]

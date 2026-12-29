@@ -210,9 +210,7 @@ def test_unsupported_webui_key_is_reported_without_request(monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize("name", SUPPORTED)
-def test_missing_key_is_explicit_and_does_not_open_client(
-    name: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_missing_key_is_explicit_and_does_not_open_client(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     _forbid_network(monkeypatch)
     result = usage.query_provider_usage(name)
     meta = usage.PROVIDER_USAGE_META[name]
@@ -259,9 +257,7 @@ def test_aliases_are_canonicalized_before_dispatch(
 
 
 @pytest.mark.parametrize("name", ["", "   ", "not-a-search-provider", "https://evil.example/usage"])
-def test_unknown_provider_is_unsupported_without_request(
-    name: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_unknown_provider_is_unsupported_without_request(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     _forbid_network(monkeypatch)
     result = usage.query_provider_usage(name)
     assert result["status"] == "unsupported"

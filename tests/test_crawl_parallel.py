@@ -100,10 +100,7 @@ def test_crawl_site_failure_isolated_and_bfs_depths(monkeypatch):
     assert result["succeeded"] == 3
     assert result["failed"] == 1
     assert result["truncated"] is False
-    assert [
-        (item.get("crawled_url") or item.get("url"), item["depth"])
-        for item in result["results"]
-    ] == [
+    assert [(item.get("crawled_url") or item.get("url"), item["depth"]) for item in result["results"]] == [
         ("https://example.com/", 0),
         ("https://example.com/p1", 1),
         ("https://example.com/p2", 1),

@@ -80,19 +80,13 @@ def _env_positive_int(name: str, default: int, *, maximum: int | None = None) ->
 def activity_config() -> dict[str, Any]:
     """读取活动轨迹配置；非法环境变量回退默认值。"""
     return {
-        "maxEntries": _env_positive_int(
-            "SMART3W_ACTIVITY_MAX_ENTRIES", DEFAULT_MAX_ENTRIES, maximum=100000
-        ),
-        "maxBytes": _env_positive_int(
-            "SMART3W_ACTIVITY_MAX_BYTES", DEFAULT_MAX_BYTES, maximum=64 * 1024 * 1024
-        ),
+        "maxEntries": _env_positive_int("SMART3W_ACTIVITY_MAX_ENTRIES", DEFAULT_MAX_ENTRIES, maximum=100000),
+        "maxBytes": _env_positive_int("SMART3W_ACTIVITY_MAX_BYTES", DEFAULT_MAX_BYTES, maximum=64 * 1024 * 1024),
         "logPath": (os.environ.get("SMART3W_ACTIVITY_LOG") or "").strip(),
         "logMaxBytes": _env_positive_int(
             "SMART3W_ACTIVITY_LOG_MAX_BYTES", DEFAULT_LOG_MAX_BYTES, maximum=64 * 1024 * 1024
         ),
-        "logMaxArchives": _env_positive_int(
-            "SMART3W_ACTIVITY_LOG_MAX_ARCHIVES", DEFAULT_LOG_MAX_ARCHIVES, maximum=64
-        ),
+        "logMaxArchives": _env_positive_int("SMART3W_ACTIVITY_LOG_MAX_ARCHIVES", DEFAULT_LOG_MAX_ARCHIVES, maximum=64),
     }
 
 
@@ -244,17 +238,13 @@ class _ActivityStore:
             self._entries.append((record, size))
             self._bytes += size
             self._update_totals_locked(record)
-            while self._entries and (
-                len(self._entries) > self.capacity or self._bytes > self.max_bytes
-            ):
+            while self._entries and (len(self._entries) > self.capacity or self._bytes > self.max_bytes):
                 _old, old_size = self._entries.popleft()
                 self._bytes -= old_size
                 self._dropped += 1
                 old_owner = _old.get("owner")
                 if isinstance(old_owner, str) and old_owner:
-                    self._dropped_by_owner[old_owner] = (
-                        self._dropped_by_owner.get(old_owner, 0) + 1
-                    )
+                    self._dropped_by_owner[old_owner] = self._dropped_by_owner.get(old_owner, 0) + 1
         if self.log_path:
             self._persist(record)
 
@@ -323,9 +313,7 @@ class _ActivityStore:
         with self._lock:
             items = list(self._entries)
             if owner is not None:
-                items = [
-                    (record, size) for record, size in items if record.get("owner") == owner
-                ]
+                items = [(record, size) for record, size in items if record.get("owner") == owner]
                 records = [record for record, _size in items]
                 totals = self._totals_for_locked(records)
                 dropped = self._dropped_by_owner.get(owner, 0)
@@ -335,9 +323,7 @@ class _ActivityStore:
                     "calls": self._calls,
                     "engines": self._engines,
                     "byStatus": dict(self._by_status),
-                    "byProvider": {
-                        name: dict(bucket) for name, bucket in sorted(self._by_provider.items())
-                    },
+                    "byProvider": {name: dict(bucket) for name, bucket in sorted(self._by_provider.items())},
                 }
                 dropped = self._dropped
             selected = items[-limit:] if limit > 0 else []
@@ -369,7 +355,7 @@ class _ActivityStore:
             name = child.name
             if not (name.startswith(prefix) and name.endswith(".gz")):
                 continue
-            suffix = name[len(prefix):-3]
+            suffix = name[len(prefix) : -3]
             index = int(suffix) if suffix.isdigit() else -1
             found.append((index, child))
         found.sort(key=lambda item: (item[0], item[1].name))
@@ -377,7 +363,7 @@ class _ActivityStore:
 
     def _rotate_locked(self, path: Path) -> None:
         archives = self._archive_files(path)
-        next_index = (max((index for index, _ in archives), default=0) + 1)
+        next_index = max((index for index, _ in archives), default=0) + 1
         archive = path.with_name(f"{path.name}.{next_index}.gz")
         tmp = path.with_name(f".{path.name}.{next_index}.gz.tmp")
         try:
@@ -407,9 +393,9 @@ class _ActivityStore:
         if not self.log_path:
             return
         try:
-            line = (
-                json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n"
-            ).encode("utf-8")
+            line = (json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n").encode(
+                "utf-8"
+            )
             path = Path(self.log_path)
             with self._log_lock:
                 try:
@@ -440,9 +426,7 @@ class _ActivityStore:
 
 _STORE_LOCK = threading.Lock()
 _STORE: _ActivityStore | None = None
-_CALL_VAR: contextvars.ContextVar[ActivityCall | None] = contextvars.ContextVar(
-    "smart3w_activity_call", default=None
-)
+_CALL_VAR: contextvars.ContextVar[ActivityCall | None] = contextvars.ContextVar("smart3w_activity_call", default=None)
 
 
 def _get_store() -> _ActivityStore:
@@ -524,9 +508,7 @@ class ActivityCall:
                 self._closed = True
             if error is not None:
                 status = "failed"
-                resolved_category, resolved_code = _failure_details(
-                    error, error_code=error_code, category=category
-                )
+                resolved_category, resolved_code = _failure_details(error, error_code=error_code, category=category)
             elif status == "failed":
                 resolved_category, resolved_code = _failure_details(
                     None, error_code=error_code or "SEARCH_FAILED", category=category
@@ -634,9 +616,7 @@ def record_engine(
         name = _safe_name(provider, "unknown")
         phase_name = phase if phase in _PHASES else "initial"
         if status == "failed":
-            resolved_category, resolved_code = _failure_details(
-                error, error_code=error_code, category=category
-            )
+            resolved_category, resolved_code = _failure_details(error, error_code=error_code, category=category)
         else:
             resolved_category, resolved_code = None, None
         context = activity if activity is not None else current_activity()

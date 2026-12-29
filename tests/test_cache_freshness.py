@@ -32,9 +32,7 @@ def test_fetch_cache_reports_age_and_can_force_refresh(monkeypatch):
 
     first = mcp_server._run_fetch_file("https://example.com/cache-age", "get", True, 1, 0, 0)
     second = mcp_server._run_fetch_file("https://example.com/cache-age", "get", True, 1, 0, 0)
-    third = mcp_server._run_fetch_file(
-        "https://example.com/cache-age", "get", True, 1, 0, 0, max_age_seconds=0
-    )
+    third = mcp_server._run_fetch_file("https://example.com/cache-age", "get", True, 1, 0, 0, max_age_seconds=0)
 
     assert first.get("cached") is not True
     assert second.get("cached") is True

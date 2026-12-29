@@ -15,12 +15,24 @@ import smart3w_search_providers as sp  # noqa: E402
 from smart3w_query import parse_query  # noqa: E402
 
 _ENV_NAMES = (
-    "SMART3W_DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY", "SMART3W_DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEYS",
-    "SMART3W_TAVILY_API_KEY", "TAVILY_API_KEY", "SMART3W_TAVILY_API_KEYS", "TAVILY_API_KEYS",
-    "SMART3W_BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY", "BRAVE_API_KEY",
-    "SMART3W_BRAVE_API_KEYS", "BRAVE_SEARCH_API_KEYS", "BRAVE_API_KEYS",
-    "SMART3W_SEARCH_PROVIDER", "SMART3W_SEARCH_FALLBACKS",
-    "SMART3W_PROVIDER_HEALTH_FILE", "SMART3W_PROVIDER_COOLDOWN_MAX",
+    "SMART3W_DEEPSEEK_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "SMART3W_DEEPSEEK_API_KEYS",
+    "DEEPSEEK_API_KEYS",
+    "SMART3W_TAVILY_API_KEY",
+    "TAVILY_API_KEY",
+    "SMART3W_TAVILY_API_KEYS",
+    "TAVILY_API_KEYS",
+    "SMART3W_BRAVE_API_KEY",
+    "BRAVE_SEARCH_API_KEY",
+    "BRAVE_API_KEY",
+    "SMART3W_BRAVE_API_KEYS",
+    "BRAVE_SEARCH_API_KEYS",
+    "BRAVE_API_KEYS",
+    "SMART3W_SEARCH_PROVIDER",
+    "SMART3W_SEARCH_FALLBACKS",
+    "SMART3W_PROVIDER_HEALTH_FILE",
+    "SMART3W_PROVIDER_COOLDOWN_MAX",
 )
 
 
@@ -44,9 +56,18 @@ def _isolated_provider_env(monkeypatch):
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("120", 120.0), ("0", 0.0), (" 1.5 ", 1.5), (30, 30.0),
-        ("-1", None), ("nan", None), ("inf", None), ("soon", None),
-        (None, None), (True, None), (-2, None), ("", None),
+        ("120", 120.0),
+        ("0", 0.0),
+        (" 1.5 ", 1.5),
+        (30, 30.0),
+        ("-1", None),
+        ("nan", None),
+        ("inf", None),
+        ("soon", None),
+        (None, None),
+        (True, None),
+        (-2, None),
+        ("", None),
     ],
 )
 def test_parse_retry_after_numbers_and_invalid(value, expected):
@@ -257,7 +278,9 @@ def _install_error_response(monkeypatch, response):
 
 
 def test_request_json_extracts_structured_error_and_retry_after(monkeypatch):
-    payload = json.dumps({"error": {"code": "Rate_Limit_Exceeded", "message": "Too many requests for this key"}}).encode()
+    payload = json.dumps(
+        {"error": {"code": "Rate_Limit_Exceeded", "message": "Too many requests for this key"}}
+    ).encode()
     _install_error_response(monkeypatch, _ErrorResponse(429, [payload], {"retry-after": "17"}))
     with pytest.raises(sp.ProviderError) as excinfo:
         sp._request_json("POST", "https://api.example.com/search", headers={"Authorization": "Bearer secret-key"})
@@ -303,9 +326,20 @@ def test_doctor_exposes_provider_health_without_key_values(monkeypatch):
     ("error_kwargs", "expected_category"),
     [
         ({"code": "HTTP_429", "status": 429, "retryable": True, "retry_after": 30}, health.RATE_LIMIT),
-        ({"code": "HTTP_402", "status": 402, "retryable": False, "provider_message": "insufficient balance"}, health.QUOTA),
+        (
+            {"code": "HTTP_402", "status": 402, "retryable": False, "provider_message": "insufficient balance"},
+            health.QUOTA,
+        ),
         ({"code": "HTTP_401", "status": 401, "retryable": False}, health.AUTH),
-        ({"code": "HTTP_403", "status": 403, "retryable": False, "provider_message": "Cloudflare challenge required"}, health.BOT_WALL),
+        (
+            {
+                "code": "HTTP_403",
+                "status": 403,
+                "retryable": False,
+                "provider_message": "Cloudflare challenge required",
+            },
+            health.BOT_WALL,
+        ),
     ],
 )
 def test_external_search_rotates_keys_on_key_scoped_failure(monkeypatch, error_kwargs, expected_category):
@@ -407,7 +441,14 @@ def test_core_rotates_tavily_keys_then_falls_back_and_reports_sanitized_failures
 
     def fake_request(method, url, **kwargs):
         used.append(kwargs["headers"]["Authorization"].removeprefix("Bearer "))
-        raise sp.ProviderError("upstream failed", code="HTTP_429", status=429, retryable=True, retry_after=7, provider_code="rate_limit_exceeded")
+        raise sp.ProviderError(
+            "upstream failed",
+            code="HTTP_429",
+            status=429,
+            retryable=True,
+            retry_after=7,
+            provider_code="rate_limit_exceeded",
+        )
 
     monkeypatch.setattr(sp, "_request_json", fake_request)
     first = core.search_web("query", provider="tavily", count=5)
@@ -438,7 +479,11 @@ def test_core_rotates_tavily_keys_then_falls_back_and_reports_sanitized_failures
 def test_core_falls_back_for_quota_bot_wall_and_invalid_response(monkeypatch, error_kwargs, expected_category):
     monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["tavily", "searxng"], []))
     monkeypatch.setattr(core, "_search_searxng", _fake_searxng_success)
-    monkeypatch.setattr(core, "search_external", lambda *args, **kwargs: (_ for _ in ()).throw(sp.ProviderError("upstream failed", **error_kwargs)))
+    monkeypatch.setattr(
+        core,
+        "search_external",
+        lambda *args, **kwargs: (_ for _ in ()).throw(sp.ProviderError("upstream failed", **error_kwargs)),
+    )
     out = core.search_web("query", provider="tavily")
     assert out["success"] is True and out["provider"] == "searxng"
     failure = out["provider_failures"][0]

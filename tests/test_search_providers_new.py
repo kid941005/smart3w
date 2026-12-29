@@ -54,9 +54,7 @@ def test_exa_maps_contract_and_query_operators(monkeypatch):
             ]
         },
     )
-    parsed = parse_query(
-        "site:example.com -site:evil.com rust after:2024-01-01 before:2024-02-01"
-    )
+    parsed = parse_query("site:example.com -site:evil.com rust after:2024-01-01 before:2024-02-01")
     rows = sp.PROVIDERS["exa"].search(parsed.cleaned or "rust", parsed, 5, "en", "week", True)
 
     assert captured["method"] == "POST"
@@ -328,9 +326,7 @@ def test_free_mode_paid_fallback_argument_overrides_default_order(monkeypatch):
     _set_all_external_keys(monkeypatch)
     chain, skipped = sp.resolve_chain("free", "firecrawl, exa", parse_query("q"))
 
-    assert chain == [
-        "searxng", "tavily", "exa", "firecrawl", "anysearch", "deepseek", "brave", "yuanbao", "doubao"
-    ]
+    assert chain == ["searxng", "tavily", "exa", "firecrawl", "anysearch", "deepseek", "brave", "yuanbao", "doubao"]
     assert skipped == []
 
 

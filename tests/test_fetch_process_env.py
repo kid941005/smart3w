@@ -121,14 +121,16 @@ def test_browser_env_uses_whitelist(monkeypatch):
 
 def test_build_child_env_filters_sensitive_overrides(monkeypatch):
     _install_env(monkeypatch)
-    env = pipeline.build_child_env({
-        "SMART3W_HTTP_IF_NONE_MATCH": '"etag-1"',
-        "OPENAI_API_KEY": "fake-override-openai-key-999999",
-        "SMART3W_AUTH_TOKEN": "fake-override-auth-token-888888",
-        "SMART3W_PROVIDER_CONFIG_FILE": "C:/override.json",
-        "SMART3W_SSL_VERIFY": "1",
-        "SOME_RANDOM": "value",
-    })
+    env = pipeline.build_child_env(
+        {
+            "SMART3W_HTTP_IF_NONE_MATCH": '"etag-1"',
+            "OPENAI_API_KEY": "fake-override-openai-key-999999",
+            "SMART3W_AUTH_TOKEN": "fake-override-auth-token-888888",
+            "SMART3W_PROVIDER_CONFIG_FILE": "C:/override.json",
+            "SMART3W_SSL_VERIFY": "1",
+            "SOME_RANDOM": "value",
+        }
+    )
     assert _env_get(env, "SMART3W_HTTP_IF_NONE_MATCH") == '"etag-1"'
     assert _env_get(env, "SMART3W_SSL_VERIFY") == "1"
     assert _env_get(env, "SOME_RANDOM") == "value"
@@ -170,11 +172,14 @@ def test_run_fetch_filters_extra_env_and_keeps_whitelist(monkeypatch, tmp_path):
     _prepare_fetch(monkeypatch, tmp_path)
     captured = {}
     _install_fake_popen(monkeypatch, captured, returncode=0)
-    stdout = mcp_server._run_fetch([], extra_env={
-        "SMART3W_HTTP_IF_NONE_MATCH": '"etag-1"',
-        "OPENAI_API_KEY": "fake-extra-override-key-111111",
-        "SMART3W_AUTH_TOKEN": "fake-extra-override-token-222222",
-    })
+    stdout = mcp_server._run_fetch(
+        [],
+        extra_env={
+            "SMART3W_HTTP_IF_NONE_MATCH": '"etag-1"',
+            "OPENAI_API_KEY": "fake-extra-override-key-111111",
+            "SMART3W_AUTH_TOKEN": "fake-extra-override-token-222222",
+        },
+    )
     assert stdout == ""
     env = captured["env"]
     _assert_no_sensitive(env)
@@ -210,8 +215,7 @@ def test_run_fetch_error_output_is_redacted(monkeypatch, tmp_path):
 
 def test_fetch_error_redacts_message():
     err = mcp_server.FetchError(
-        "Bearer fake-bearer-token-333333 "
-        "https://user:fake-userinfo-pass-444444@example.com/?api_key=secretvalue"
+        "Bearer fake-bearer-token-333333 https://user:fake-userinfo-pass-444444@example.com/?api_key=secretvalue"
     )
     message = str(err)
     for leaked in ("fake-bearer-token-333333", "fake-userinfo-pass-444444", "secretvalue"):
@@ -220,9 +224,7 @@ def test_fetch_error_redacts_message():
 
 
 def test_pipeline_error_redacts_message():
-    err = pipeline.PipelineError(
-        "抓取失败: https://user:fake-userinfo-pass-444444@example.com/?token=secretvalue"
-    )
+    err = pipeline.PipelineError("抓取失败: https://user:fake-userinfo-pass-444444@example.com/?token=secretvalue")
     assert "fake-userinfo-pass-444444" not in str(err)
     assert "secretvalue" not in str(err)
     assert err.error_code == "FETCH_FAILED"

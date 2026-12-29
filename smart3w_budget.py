@@ -16,9 +16,7 @@ import time
 
 DEFAULT_REQUEST_BUDGET_SECONDS = 110.0
 
-_deadline_var: contextvars.ContextVar[float | None] = contextvars.ContextVar(
-    "smart3w_request_deadline", default=None
-)
+_deadline_var: contextvars.ContextVar[float | None] = contextvars.ContextVar("smart3w_request_deadline", default=None)
 
 
 def set_deadline(seconds: float | None) -> contextvars.Token[float | None]:

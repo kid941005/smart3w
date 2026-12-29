@@ -70,7 +70,7 @@ _EVIDENCE_TOKEN_RE = re.compile(r"^E(\d+)$", re.IGNORECASE)
 _ID_SPLIT_RE = re.compile(r"[,;，；、\s]+")
 _NUMBER_TOKEN = r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s?%)?"
 _NUMBER_RE = re.compile(rf"(?<![0-9A-Za-z_.,])(?P<token>{_NUMBER_TOKEN})(?![0-9A-Za-z_])(?![.,]\d)")
-_QUOTE_RE = re.compile('\"([^\"\n]+)\"|“([^”\n]+)”|「([^」\n]+)」|『([^』\n]+)』|‘([^’\n]+)’')
+_QUOTE_RE = re.compile('"([^"\n]+)"|“([^”\n]+)”|「([^」\n]+)」|『([^』\n]+)』|‘([^’\n]+)’')
 _INLINE_CODE_RE = re.compile(r"`+[^`\n]*`+")
 _LINK_TARGET_RE = re.compile(r"!?\[([^\]\n]*)\]\([^)\n]*\)")
 _HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>]*>")
@@ -553,13 +553,15 @@ def audit_report(
                 found: bool | None = None
                 if kind in ("quote", "number") and source.fetched:
                     found = _check_source(source, kind, text)
-                checks.append({
-                    "source_index": source.index,
-                    "evidence_id": source.evidence_id,
-                    "url": source.normalized_url or source.url,
-                    "fetched": source.fetched,
-                    "found": found,
-                })
+                checks.append(
+                    {
+                        "source_index": source.index,
+                        "evidence_id": source.evidence_id,
+                        "url": source.normalized_url or source.url,
+                        "fetched": source.fetched,
+                        "found": found,
+                    }
+                )
             return checks
 
         def make_claim(

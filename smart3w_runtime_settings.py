@@ -233,9 +233,7 @@ def _validate_value(spec: RuntimeSettingSpec, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise RuntimeSettingsError(f"{spec.label}必须是整数")
     if value < spec.minimum or value > spec.maximum:
-        raise RuntimeSettingsError(
-            f"{spec.label}必须在 {spec.minimum}-{spec.maximum} 之间"
-        )
+        raise RuntimeSettingsError(f"{spec.label}必须在 {spec.minimum}-{spec.maximum} 之间")
     return value
 
 
@@ -374,9 +372,7 @@ def runtime_settings_state() -> dict[str, Any]:
     return {"fields": fields}
 
 
-def register_reset_hook(
-    hook: Callable[..., None], keys: Iterable[str] | str | None = None
-) -> None:
+def register_reset_hook(hook: Callable[..., None], keys: Iterable[str] | str | None = None) -> None:
     """注册保存后的回调（同一回调只注册一次）。
 
     ``keys=None`` 保留旧语义：保存任意设置都无参调用；传入设置名集合时仅在这些

@@ -24,8 +24,14 @@ def test_single_source_success_meta():
     snapshot = dict(result)
     out = meta.build_result_meta(result, latency_ms=123.6, engine_used="tavily")
     assert set(out) == {
-        "engineUsed", "latencyMs", "degraded", "fallbackChain", "failureReason",
-        "resultCount", "quality", "uncertainty",
+        "engineUsed",
+        "latencyMs",
+        "degraded",
+        "fallbackChain",
+        "failureReason",
+        "resultCount",
+        "quality",
+        "uncertainty",
     }
     assert out["engineUsed"] == "tavily"
     assert out["latencyMs"] == 124
@@ -122,9 +128,7 @@ def test_fallback_chain_and_low_quality_final():
         assert code in out["quality"]["reasons"]
 
     # 显式参数覆盖：engine_used / fallback_chain
-    explicit = meta.build_result_meta(
-        result, engine_used="custom", fallback_chain=["a", "b", "c"]
-    )
+    explicit = meta.build_result_meta(result, engine_used="custom", fallback_chain=["a", "b", "c"])
     assert explicit["engineUsed"] == "custom"
     assert explicit["fallbackChain"] == ["a", "b", "c"]
 
@@ -325,18 +329,22 @@ def test_attach_result_meta_does_not_mutate_input():
 
 def test_engine_and_chain_fallbacks():
     # engine 缺失时退回 provider；fallback_chain 缺失时依次尝试 fallback_chain / tried 字段
-    out = meta.build_result_meta({
-        "success": True,
-        "provider": "exa",
-        "results": [{"title": "a"}],
-        "fallback_chain": ["tavily", "exa"],
-        "search_quality": {"low_quality": False, "low_confidence": False},
-    })
+    out = meta.build_result_meta(
+        {
+            "success": True,
+            "provider": "exa",
+            "results": [{"title": "a"}],
+            "fallback_chain": ["tavily", "exa"],
+            "search_quality": {"low_quality": False, "low_confidence": False},
+        }
+    )
     assert out["engineUsed"] == "exa"
     assert out["fallbackChain"] == ["tavily", "exa"]
     assert "fallback_used" in out["quality"]["reasons"]
 
-    tried = meta.build_result_meta({"success": True, "provider": "brave", "results": [{"title": "a"}], "tried": ["a", "b"]})
+    tried = meta.build_result_meta(
+        {"success": True, "provider": "brave", "results": [{"title": "a"}], "tried": ["a", "b"]}
+    )
     assert tried["fallbackChain"] == ["a", "b"]
 
     # 非字符串/空项被过滤

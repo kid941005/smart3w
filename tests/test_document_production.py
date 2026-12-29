@@ -126,9 +126,7 @@ def _tsv_line(
 def _layout_sample_tsv() -> str:
     """真实 Tesseract 几何风格：标题、左右两栏各两段、页底 4x3 表格。"""
     rows: list[str] = [TSV_HEADER]
-    rows.extend(
-        _tsv_line(1, 1, 1, 80.0, 50.0, 30.0, ["Quarterly", "Operations", "Review"], char_width=12.0, gap=6.0)
-    )
+    rows.extend(_tsv_line(1, 1, 1, 80.0, 50.0, 30.0, ["Quarterly", "Operations", "Review"], char_width=12.0, gap=6.0))
     left_lines = [
         (140.0, ["Left", "column", "first", "line", "describes"]),
         (180.0, ["inventory", "arrivals", "for", "Tuesday", "morning"]),
@@ -301,9 +299,7 @@ def test_ocr_tsv_layout_failure_preserves_plain_text(
     assert result["ocr_layout_columns"] == 0
 
 
-def test_ocr_single_line_plain_output_skips_layout_call(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_single_line_plain_output_skips_layout_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scan = tmp_path / "plain-scan.pdf"
     _write_blank_scan_pdf(scan)
     calls = _install_fake_ocr(tmp_path, monkeypatch, plain="Single legacy OCR line", tsv="unused")
@@ -759,27 +755,36 @@ def _write_custom_annotation_package(path: Path) -> None:
     members["word/notes/custom-comments.xml"] = (
         '<w:comments xmlns:w="' + W_NS + '">'
         '<w:comment w:id="21" w:author="Custom Reviewer" w:initials="CR">'
-        '<w:p><w:r><w:t>Comment from custom relationship path.</w:t></w:r></w:p>'
-        '</w:comment></w:comments>'
+        "<w:p><w:r><w:t>Comment from custom relationship path.</w:t></w:r></w:p>"
+        "</w:comment></w:comments>"
     ).encode("utf-8")
     members["custom/notes/footnotes-alt.xml"] = (
         '<w:footnotes xmlns:w="' + W_NS + '">'
         '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
         '<w:footnote w:id="7"><w:p><w:r><w:t>Footnote from custom relative target.</w:t></w:r></w:p></w:footnote>'
-        '</w:footnotes>'
+        "</w:footnotes>"
     ).encode("utf-8")
     members["word/notes/endnotes-custom.xml"] = (
         '<w:endnotes xmlns:w="' + W_NS + '">'
         '<w:endnote w:id="9"><w:p><w:r><w:t>Endnote after normalized relative target.</w:t></w:r></w:p></w:endnote>'
-        '</w:endnotes>'
+        "</w:endnotes>"
     ).encode("utf-8")
 
     content_types_name = "[Content_Types].xml"
     types_root = ET.fromstring(members[content_types_name])
     overrides = {
-        "comments": ("/word/notes/custom-comments.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"),
-        "footnotes": ("/custom/notes/footnotes-alt.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"),
-        "endnotes": ("/word/notes/endnotes-custom.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"),
+        "comments": (
+            "/word/notes/custom-comments.xml",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
+        ),
+        "footnotes": (
+            "/custom/notes/footnotes-alt.xml",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+        ),
+        "endnotes": (
+            "/word/notes/endnotes-custom.xml",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml",
+        ),
     }
     for part_name, content_type in overrides.values():
         override = ET.SubElement(types_root, "{" + CT_NS + "}Override")
@@ -807,8 +812,18 @@ def test_docx_annotation_relationships_reject_escape_external_and_prefer_custom(
     path = tmp_path / "hostile-annotations.docx"
     rels_root = ET.Element("{" + PKG_REL_NS + "}Relationships")
     specs = [
-        ("c1", "../../outside-comments.xml", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments", None),
-        ("f1", "https://example.invalid/footnotes.xml", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes", "External"),
+        (
+            "c1",
+            "../../outside-comments.xml",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments",
+            None,
+        ),
+        (
+            "f1",
+            "https://example.invalid/footnotes.xml",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes",
+            "External",
+        ),
         (
             "e1",
             "../word/./annotations/../annotations/endnotes.xml",
@@ -828,22 +843,22 @@ def test_docx_annotation_relationships_reject_escape_external_and_prefer_custom(
         "word/comments.xml": (
             '<w:comments xmlns:w="' + W_NS + '">'
             '<w:comment w:id="1" w:author="Safe Author"><w:p><w:r><w:t>Safe standard comment</w:t></w:r></w:p></w:comment>'
-            '</w:comments>'
+            "</w:comments>"
         ).encode("utf-8"),
         "outside-comments.xml": (
             '<w:comments xmlns:w="' + W_NS + '">'
             '<w:comment w:id="99" w:author="Outside"><w:p><w:r><w:t>Must never be read</w:t></w:r></w:p></w:comment>'
-            '</w:comments>'
+            "</w:comments>"
         ).encode("utf-8"),
         "word/endnotes.xml": (
             '<w:endnotes xmlns:w="' + W_NS + '">'
             '<w:endnote w:id="8"><w:p><w:r><w:t>Default endnote should lose</w:t></w:r></w:p></w:endnote>'
-            '</w:endnotes>'
+            "</w:endnotes>"
         ).encode("utf-8"),
         "word/annotations/endnotes.xml": (
             '<w:endnotes xmlns:w="' + W_NS + '">'
             '<w:endnote w:id="9"><w:p><w:r><w:t>Normalized endnote</w:t></w:r></w:p></w:endnote>'
-            '</w:endnotes>'
+            "</w:endnotes>"
         ).encode("utf-8"),
     }
     _write_zip(path, members)

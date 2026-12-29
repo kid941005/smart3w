@@ -191,7 +191,9 @@ def test_recursive_only_for_sitemap():
 def test_get_uses_python_http_and_skips_markdown_compression(markdown_server, tmp_path):
     out = tmp_path / "page.md"
     result = _run(
-        "get", markdown_server, str(out),
+        "get",
+        markdown_server,
+        str(out),
         extra_env={
             "SMART3W_PYTHON": sys.executable,
             "SMART3W_ALLOW_PRIVATE_IPS": "1",
@@ -208,7 +210,12 @@ def test_get_writes_page_metadata_sidecar(published_server, tmp_path):
     out = tmp_path / "page.html"
     meta = tmp_path / "page.meta.json"
     result = _run(
-        "get", published_server, str(out), "--no-compress", "--meta-out", str(meta),
+        "get",
+        published_server,
+        str(out),
+        "--no-compress",
+        "--meta-out",
+        str(meta),
         extra_env={
             "SMART3W_PYTHON": sys.executable,
             "SMART3W_ALLOW_PRIVATE_IPS": "1",
@@ -226,7 +233,10 @@ def test_get_writes_page_metadata_sidecar(published_server, tmp_path):
 def test_curl_fallback_follows_redirect_with_per_hop_policy(redirect_server, tmp_path):
     out = tmp_path / "page.txt"
     result = _run(
-        "get", redirect_server + "/start", str(out), "--no-compress",
+        "get",
+        redirect_server + "/start",
+        str(out),
+        "--no-compress",
         extra_env={
             "SMART3W_PYTHON": str(_curl_only_python(tmp_path)),
             "SMART3W_ALLOW_PRIVATE_IPS": "1",
@@ -242,7 +252,10 @@ def test_curl_fallback_follows_redirect_with_per_hop_policy(redirect_server, tmp
 def test_curl_fallback_blocks_redirect_to_disallowed_scheme(redirect_server, tmp_path):
     out = tmp_path / "page.txt"
     result = _run(
-        "get", redirect_server + "/to-bad", str(out), "--no-compress",
+        "get",
+        redirect_server + "/to-bad",
+        str(out),
+        "--no-compress",
         extra_env={
             "SMART3W_PYTHON": str(_curl_only_python(tmp_path)),
             "SMART3W_ALLOW_PRIVATE_IPS": "1",

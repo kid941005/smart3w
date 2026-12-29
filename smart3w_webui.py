@@ -215,7 +215,7 @@ def _normalized_path(scope: dict[str, Any]) -> str:
         if path == prefix:
             return "/"
         if path.startswith(prefix + "/"):
-            return path[len(prefix):] or "/"
+            return path[len(prefix) :] or "/"
     return path
 
 
@@ -469,8 +469,7 @@ class WebUISecurityMiddleware:
         path = _normalized_path(scope)
         method = str(scope.get("method") or "GET").upper()
         headers = {
-            key.decode("latin-1").lower(): value.decode("latin-1")
-            for key, value in (scope.get("headers") or [])
+            key.decode("latin-1").lower(): value.decode("latin-1") for key, value in (scope.get("headers") or [])
         }
         public_page = path == "/" and method in ("GET", "HEAD")
         login = path == "/api/login" and method == "POST"

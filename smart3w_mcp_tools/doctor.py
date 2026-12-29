@@ -111,7 +111,11 @@ def smart3w_doctor(check_search: bool = False, format: str = "json") -> dict[str
 
             diagnostics = build_diagnostics_text(result, check_search=check_search)
         except Exception as exc:  # pragma: no cover - 诊断文本生成不应导致工具失败
-            return {"success": True, "format": "text", "diagnostics": f"Smart3W diagnostics unavailable (errorType: {type(exc).__name__})\n"}
+            return {
+                "success": True,
+                "format": "text",
+                "diagnostics": f"Smart3W diagnostics unavailable (errorType: {type(exc).__name__})\n",
+            }
         return {"success": True, "format": "text", "diagnostics": diagnostics}
     # 防御性兜底：providers/cache/activity/search/rust 中的任意错误或字段
     # 都不得把凭据原样带到 JSON 输出；不删除字段、不改变非敏感值。

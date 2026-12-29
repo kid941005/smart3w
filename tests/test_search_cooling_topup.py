@@ -81,9 +81,7 @@ def _clear_search_env(monkeypatch) -> None:
 def isolated_health(monkeypatch) -> ProviderHealthStore:
     store = ProviderHealthStore(path="")
     monkeypatch.setattr(core, "get_provider_health_store", lambda *args, **kwargs: store)
-    monkeypatch.setattr(
-        core, "_intended_search_access_mode", lambda name, requested: "anonymous"
-    )
+    monkeypatch.setattr(core, "_intended_search_access_mode", lambda name, requested: "anonymous")
     return store
 
 
@@ -125,9 +123,7 @@ def test_select_fusion_providers_skips_cooling_without_using_slot():
     chain = ["tavily", "brave", "exa", "firecrawl"]
     # 未传 health 时保持纯确定性选源，不读取健康状态。
     assert select_fusion_providers(chain, "balanced") == ["tavily", "brave", "exa"]
-    assert select_fusion_providers(chain, "balanced", health=store) == [
-        "brave", "exa", "firecrawl"
-    ]
+    assert select_fusion_providers(chain, "balanced", health=store) == ["brave", "exa", "firecrawl"]
     assert select_fusion_providers(
         chain,
         "balanced",
@@ -144,7 +140,12 @@ def test_select_fusion_providers_skips_cooling_without_using_slot():
     # 冷却来源不占 deep 的 6 个名额，仍可补齐后面的健康来源。
     deep_chain = ["tavily", "brave", "exa", "firecrawl", "searxng", "deepseek", "yuanbao"]
     assert select_fusion_providers(deep_chain, "deep", health=store) == [
-        "brave", "exa", "firecrawl", "searxng", "deepseek", "yuanbao"
+        "brave",
+        "exa",
+        "firecrawl",
+        "searxng",
+        "deepseek",
+        "yuanbao",
     ]
 
 
@@ -168,9 +169,7 @@ def _patch_fusion(monkeypatch, chain, provider_results, calls):
     monkeypatch.setattr(core, "search_external", fake_external)
 
 
-def test_fusion_low_confidence_tops_up_until_agreement_restored(
-    monkeypatch, isolated_health
-):
+def test_fusion_low_confidence_tops_up_until_agreement_restored(monkeypatch, isolated_health):
     _clear_search_env(monkeypatch)
     calls: list[str] = []
     shared = "https://shared.example/page"
@@ -239,9 +238,7 @@ def test_fusion_top_up_skips_cooling_backup_and_continues(monkeypatch, isolated_
     }
 
 
-def test_fusion_top_up_retains_original_results_when_backups_fail(
-    monkeypatch, isolated_health
-):
+def test_fusion_top_up_retains_original_results_when_backups_fail(monkeypatch, isolated_health):
     _clear_search_env(monkeypatch)
     calls: list[str] = []
 
@@ -312,9 +309,7 @@ def test_fusion_top_up_stops_when_budget_is_exhausted(monkeypatch, isolated_heal
     monkeypatch.setattr(core, "search_external", blocking_external)
     monkeypatch.setattr(core, "get_fusion_budget_seconds", lambda: 0.05)
     try:
-        out = core.search_web(
-            "rust async runtime", count=5, provider="multi", fusion_mode="balanced"
-        )
+        out = core.search_web("rust async runtime", count=5, provider="multi", fusion_mode="balanced")
         assert started.wait(1.0)
         assert "exa" not in calls and "firecrawl" not in calls
         assert out["success"] is False

@@ -42,9 +42,7 @@ async def smart3w_interact(
                content_total_length, content_truncated, actions, action_count,
                profile, duration_ms, cookies?, blocked_requests?}
     """
-    deadline = srv.request_deadline(
-        get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
-    )
+    deadline = srv.request_deadline(get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS))
     if not isinstance(url, str):
         return {"success": False, "url": str(url), "error": "url 必须是字符串", "error_code": "INVALID_ARGUMENT"}
     url = url.strip()
@@ -103,7 +101,10 @@ async def smart3w_interact(
         for target in robot_urls:
             try:
                 allowed = await asyncio.to_thread(
-                    allows_with_budget, srv.ROBOTS_CHECKER, target, deadline=deadline,
+                    allows_with_budget,
+                    srv.ROBOTS_CHECKER,
+                    target,
+                    deadline=deadline,
                 )
             except TimeoutError:
                 return {
@@ -163,7 +164,10 @@ async def smart3w_interact(
             if final_url and final_url not in robot_urls:
                 try:
                     allowed = await asyncio.to_thread(
-                        allows_with_budget, srv.ROBOTS_CHECKER, final_url, deadline=deadline,
+                        allows_with_budget,
+                        srv.ROBOTS_CHECKER,
+                        final_url,
+                        deadline=deadline,
                     )
                 except TimeoutError:
                     return {

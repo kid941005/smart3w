@@ -203,8 +203,26 @@ def test_naive_now_is_interpreted_as_utc():
         json.dumps({"version": 1, "buckets": {"yuanbao": {"period_start": "2026-12-22T00:00:00", "used": 1}}}),
         json.dumps({"version": 1, "buckets": {"yuanbao": {"period_start": "2026-12-15T00:00:00+00:00", "used": 1}}}),
         json.dumps({"version": 1, "buckets": {"yuanbao": {"period_start": "2026-12-22T00:00:00+00:00", "used": 1}}}),
-        json.dumps({"version": 1, "buckets": {"yuanbao": {"period_start": "2026-11-30T16:00:00+00:00", "used": 1, "updated_at": "not-a-time"}}}),
-        json.dumps({"version": 1, "buckets": {"yuanbao": {"period_start": "2026-11-30T16:00:00+00:00", "used": 1, "updated_at": "2026-12-22T08:00:00"}}}),
+        json.dumps(
+            {
+                "version": 1,
+                "buckets": {
+                    "yuanbao": {"period_start": "2026-11-30T16:00:00+00:00", "used": 1, "updated_at": "not-a-time"}
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "version": 1,
+                "buckets": {
+                    "yuanbao": {
+                        "period_start": "2026-11-30T16:00:00+00:00",
+                        "used": 1,
+                        "updated_at": "2026-12-22T08:00:00",
+                    }
+                },
+            }
+        ),
     ],
 )
 def test_corrupt_or_invalid_ledger_is_reported_unknown_and_never_overwritten(raw, caplog):
@@ -280,11 +298,15 @@ def test_write_failures_return_false_and_do_not_leave_partial_files(monkeypatch,
 def test_concurrent_records_are_not_lost(_isolated_ledger, monkeypatch):
     # 并发测试不依赖主机磁盘 fsync 速度：仅把落盘换成受锁保护的内存字节。
     state = {"data": b""}
+
     def fake_write_ledger(data):
         state["data"] = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
     monkeypatch.setattr(ql, "_write_ledger", fake_write_ledger)
+
     def fake_read_ledger():
         return ql._validate_ledger(json.loads(state["data"].decode("utf-8"))) if state["data"] else ql._empty_ledger()
+
     monkeypatch.setattr(ql, "_read_ledger", fake_read_ledger)
     now = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
     providers = ["yuanbao"] * 40 + ["doubao"] * 20 + ["anysearch"] * 25

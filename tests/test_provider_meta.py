@@ -372,9 +372,7 @@ def test_time_capabilities_and_usage_tables_derive_from_metadata():
         assert (name in time_caps.PROVIDER_TIME_NAMES) is True
         assert meta.time_capable is (name != "anysearch")
     assert usage._KEY_ENV_CANDIDATES == {
-        name: (*meta.key_envs, *meta.multi_key_envs)
-        for name, meta in PROVIDER_METAS.items()
-        if name != SEARXNG
+        name: (*meta.key_envs, *meta.multi_key_envs) for name, meta in PROVIDER_METAS.items() if name != SEARXNG
     }
     for name in PROVIDER_ORDER:
         assert usage._canonical_provider(name) == name
@@ -420,8 +418,12 @@ def test_webui_build_ui_state_provider_fields_stay_compatible(clean_env):
         meta = PROVIDER_METAS[name]
         assert set(item) == expected_keys
         assert "time_capable" not in item and "explicit_only" not in item
-        assert {key: item[key] for key in ("label", "description", "docs_url", "accent", "monogram")} == meta.display_fields()
-        assert {key: item[key] for key in ("label", "description", "docs_url", "accent", "monogram")} == ui.PROVIDER_META[name]
+        assert {
+            key: item[key] for key in ("label", "description", "docs_url", "accent", "monogram")
+        } == meta.display_fields()
+        assert {
+            key: item[key] for key in ("label", "description", "docs_url", "accent", "monogram")
+        } == ui.PROVIDER_META[name]
         assert item["enabled"] is True
         assert item["free"] is (name == SEARXNG)
         assert item["access_modes"] == list(meta.access_modes)

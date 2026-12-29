@@ -174,15 +174,15 @@ def test_load_jobs_keeps_per_owner_quota_and_global_cap(isolated_jobs, monkeypat
     now = 1000.0
     items = []
     for index, owner in enumerate(["owner-a", "owner-a", "owner-a", "owner-b", "owner-b"]):
-        items.append({
-            "job_id": f"job-{owner}-{index}",
-            "owner": owner,
-            "status": "completed",
-            "created_at": now + index,
-        })
-    srv.JOB_STATE_PATH.write_text(
-        json.dumps({"version": 1, "jobs": items}), encoding="utf-8"
-    )
+        items.append(
+            {
+                "job_id": f"job-{owner}-{index}",
+                "owner": owner,
+                "status": "completed",
+                "created_at": now + index,
+            }
+        )
+    srv.JOB_STATE_PATH.write_text(json.dumps({"version": 1, "jobs": items}), encoding="utf-8")
     srv._load_jobs()
     # 从新到旧保留：owner-b 2 条，owner-a 最新 1 条（达到全局上限 3）。
     assert set(srv.JOBS) == {"job-owner-b-3", "job-owner-b-4", "job-owner-a-2"}

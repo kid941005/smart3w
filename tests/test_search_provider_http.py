@@ -142,14 +142,26 @@ def _clean_provider_client_pool():
 
 def test_provider_client_is_reused_with_per_request_timeout(monkeypatch):
     # 本机可能配置 HTTP(S)_PROXY；该用例验证显式直连的客户端参数，需隔离宿主代理环境。
-    for name in ("SMART3W_PROXY_URL", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+    for name in (
+        "SMART3W_PROXY_URL",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ):
         monkeypatch.delenv(name, raising=False)
     records = _install_pool_client(monkeypatch)
     headers = {"Authorization": "Bearer key-one", "Content-Type": "application/json"}
-    status, _ = sp._request_text("POST", "https://api.example.com/search", headers=headers, json_body={"q": "a"}, timeout=5)
+    status, _ = sp._request_text(
+        "POST", "https://api.example.com/search", headers=headers, json_body={"q": "a"}, timeout=5
+    )
     assert status == 200
     with sp.provider_search_deadline(time.monotonic() + 0.25):
-        status, _ = sp._request_text("POST", "https://api.example.com/search", headers=headers, json_body={"q": "b"}, timeout=20)
+        status, _ = sp._request_text(
+            "POST", "https://api.example.com/search", headers=headers, json_body={"q": "b"}, timeout=20
+        )
     assert status == 200
     assert len(records["instances"]) == 1
     client = records["instances"][0]
@@ -175,8 +187,17 @@ def test_provider_clients_isolated_by_origin_and_auth_headers(monkeypatch):
     sp._request_text("GET", "https://api.example.com/search", headers={"authorization": "Bearer key-a"})
     instances = records["instances"]
     assert len(instances) == 3
-    assert [call["client"] for call in records["streams"]] == [instances[0], instances[0], instances[1], instances[2], instances[0]]
-    assert all(call["url"] in ("https://api.example.com/search", "https://other.example.com/search") for call in records["streams"])
+    assert [call["client"] for call in records["streams"]] == [
+        instances[0],
+        instances[0],
+        instances[1],
+        instances[2],
+        instances[0],
+    ]
+    assert all(
+        call["url"] in ("https://api.example.com/search", "https://other.example.com/search")
+        for call in records["streams"]
+    )
 
 
 def test_provider_client_isolated_by_proxy(monkeypatch):

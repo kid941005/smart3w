@@ -23,9 +23,7 @@ def smart3w_sitemap(url: str, max_urls: int = 50, recursive: bool = False) -> di
     if url_error:
         return {"success": False, "error": url_error, "error_code": "INVALID_ARGUMENT"}
     try:
-        entries, errors, truncated, _ = srv.collect_sitemap_entries(
-            url, max_urls, recursive=recursive
-        )
+        entries, errors, truncated, _ = srv.collect_sitemap_entries(url, max_urls, recursive=recursive)
         output = srv.format_sitemap_text(entries, errors, truncated, max_urls)
     except srv.SitemapError as exc:
         return {"success": False, "error": str(exc), "error_code": "SITEMAP_FAILED"}

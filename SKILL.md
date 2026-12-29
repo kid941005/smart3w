@@ -97,7 +97,7 @@ $ printf '<h1>Hi</h1><p>Hello <b>world</b></p>' | smart3w-rs html2md
 from smart3w_rust import pdf_to_markdown
 
 result = pdf_to_markdown(open("a.pdf", "rb").read())
-if result:                      # None 表示应回退纯 Python
+if result:  # None 表示应回退纯 Python
     markdown, pages = result
 ```
 

@@ -51,12 +51,14 @@ def test_defaults_and_no_file_created(runtime_env):
 
 
 def test_persist_validation_reset_and_unknown_field(runtime_env):
-    saved = rt.set_runtime_settings({
-        "search_count": 25,
-        "read_top": 2,
-        "crawl_max_depth": 3,
-        "max_fetch_seconds": 45,
-    })
+    saved = rt.set_runtime_settings(
+        {
+            "search_count": 25,
+            "read_top": 2,
+            "crawl_max_depth": 3,
+            "max_fetch_seconds": 45,
+        }
+    )
     assert saved["runtime"] == {
         "search_count": 25,
         "read_top": 2,
@@ -115,9 +117,7 @@ def test_env_defaults_clamped_and_fallback(runtime_env, monkeypatch):
     assert state["read_top_timeout"]["value"] == 7
 
 
-def test_runtime_override_has_priority_and_falls_back_to_monkeypatched_constant(
-    runtime_env, monkeypatch
-):
+def test_runtime_override_has_priority_and_falls_back_to_monkeypatched_constant(runtime_env, monkeypatch):
     monkeypatch.setattr(srv, "MAX_CRAWL_SECONDS", 0.05)
     assert rt.get_runtime_setting("max_crawl_seconds", srv.MAX_CRAWL_SECONDS) == 0.05
     rt.set_runtime_settings({"max_crawl_seconds": 55})
@@ -142,12 +142,14 @@ def test_search_default_count_read_top_and_ttl(runtime_env, monkeypatch):
         "put",
         lambda key, value, ttl=None: puts.append({"key": key, "ttl": ttl}),
     )
-    rt.set_runtime_settings({
-        "search_count": 23,
-        "read_top": 0,
-        "search_cache_ttl": 180,
-        "search_recent_cache_ttl": 33,
-    })
+    rt.set_runtime_settings(
+        {
+            "search_count": 23,
+            "read_top": 0,
+            "search_cache_ttl": 180,
+            "search_recent_cache_ttl": 33,
+        }
+    )
     try:
         out = srv.smart3w_search("hello")
         assert out["success"] is True
@@ -194,9 +196,7 @@ def test_fetch_crawl_extract_and_interact_defaults_use_runtime(runtime_env, monk
     crawl_calls = []
 
     def fake_crawl_site(seed, mode, compress, timeout, max_len, robots, depth, pages, *rest):
-        crawl_calls.append(
-            {"seed": seed, "timeout": timeout, "depth": depth, "pages": pages}
-        )
+        crawl_calls.append({"seed": seed, "timeout": timeout, "depth": depth, "pages": pages})
         return {"success": True, "results": []}
 
     monkeypatch.setattr(srv, "_crawl_site", fake_crawl_site)
@@ -246,8 +246,7 @@ def test_runtime_crawl_depth_does_not_turn_url_list_into_seed_mode(runtime_env, 
         srv,
         "_crawl_site",
         lambda seed, mode, compress, timeout, maxlen, robots, depth, pages, *rest: (
-            seed_calls.append({"seed": seed, "depth": depth, "pages": pages})
-            or {"success": True, "results": []}
+            seed_calls.append({"seed": seed, "depth": depth, "pages": pages}) or {"success": True, "results": []}
         ),
     )
     rt.set_runtime_settings({"crawl_max_depth": 4, "crawl_max_pages": 37})
@@ -302,9 +301,8 @@ def test_invalid_runtime_in_file_rejected_strict_and_ignored_runtime(runtime_env
     assert cfg.load_provider_config(strict=False)["runtime"] == {}
     assert rt.effective_runtime_settings()["search_count"] == 10
 
-def test_search_ttl_inherits_saved_fetch_ttl_without_breaking_env_priority(
-    runtime_env, monkeypatch
-):
+
+def test_search_ttl_inherits_saved_fetch_ttl_without_breaking_env_priority(runtime_env, monkeypatch):
     monkeypatch.setenv("SMART3W_CACHE_TTL", "900")
     rt.set_runtime_settings({"cache_ttl": 120, "search_cache_ttl": 90})
     assert rt.get_runtime_setting("search_cache_ttl", 300) == 90
@@ -375,21 +373,23 @@ def _probe_env_constants(overrides):
 
 
 def test_env_constants_over_range_are_clamped():
-    values = _probe_env_constants({
-        "SMART3W_TIMEOUT": "99999",
-        "SMART3W_REQUEST_BUDGET_SECONDS": "99999",
-        "SMART3W_MAX_FETCH_SECONDS": "99999",
-        "SMART3W_MAX_CRAWL_SECONDS": "99999",
-        "SMART3W_MAX_CONCURRENT_FETCHES": "99999",
-        "SMART3W_MAX_CONCURRENT_INTERACTS": "99999",
-        "SMART3W_MAX_FETCH_OUTPUT_BYTES": "999999999",
-        "SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES": "999999999",
-        "SMART3W_JOB_RESULT_MAX_BYTES": "999999999",
-        "SMART3W_CACHE_TTL": "999999",
-        "SMART3W_SEARCH_CACHE_TTL": "999999",
-        "SMART3W_SEARCH_RECENT_CACHE_TTL": "999999",
-        "SMART3W_CACHE_SIZE": "999999",
-    })
+    values = _probe_env_constants(
+        {
+            "SMART3W_TIMEOUT": "99999",
+            "SMART3W_REQUEST_BUDGET_SECONDS": "99999",
+            "SMART3W_MAX_FETCH_SECONDS": "99999",
+            "SMART3W_MAX_CRAWL_SECONDS": "99999",
+            "SMART3W_MAX_CONCURRENT_FETCHES": "99999",
+            "SMART3W_MAX_CONCURRENT_INTERACTS": "99999",
+            "SMART3W_MAX_FETCH_OUTPUT_BYTES": "999999999",
+            "SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES": "999999999",
+            "SMART3W_JOB_RESULT_MAX_BYTES": "999999999",
+            "SMART3W_CACHE_TTL": "999999",
+            "SMART3W_SEARCH_CACHE_TTL": "999999",
+            "SMART3W_SEARCH_RECENT_CACHE_TTL": "999999",
+            "SMART3W_CACHE_SIZE": "999999",
+        }
+    )
     assert values == {
         "timeout": 120,
         "request_budget": 600,
@@ -411,18 +411,20 @@ def test_env_constants_over_range_are_clamped():
 
 
 def test_env_constants_below_range_are_clamped():
-    values = _probe_env_constants({
-        "SMART3W_TIMEOUT": "0",
-        "SMART3W_REQUEST_BUDGET_SECONDS": "0",
-        "SMART3W_MAX_FETCH_SECONDS": "0",
-        "SMART3W_MAX_CRAWL_SECONDS": "0",
-        "SMART3W_MAX_CONCURRENT_FETCHES": "0",
-        "SMART3W_MAX_CONCURRENT_INTERACTS": "0",
-        "SMART3W_CACHE_TTL": "-5",
-        "SMART3W_SEARCH_CACHE_TTL": "-5",
-        "SMART3W_SEARCH_RECENT_CACHE_TTL": "-5",
-        "SMART3W_CACHE_SIZE": "0",
-    })
+    values = _probe_env_constants(
+        {
+            "SMART3W_TIMEOUT": "0",
+            "SMART3W_REQUEST_BUDGET_SECONDS": "0",
+            "SMART3W_MAX_FETCH_SECONDS": "0",
+            "SMART3W_MAX_CRAWL_SECONDS": "0",
+            "SMART3W_MAX_CONCURRENT_FETCHES": "0",
+            "SMART3W_MAX_CONCURRENT_INTERACTS": "0",
+            "SMART3W_CACHE_TTL": "-5",
+            "SMART3W_SEARCH_CACHE_TTL": "-5",
+            "SMART3W_SEARCH_RECENT_CACHE_TTL": "-5",
+            "SMART3W_CACHE_SIZE": "0",
+        }
+    )
     assert values["timeout"] == 1
     assert values["request_budget"] == 10
     assert values["fetch_seconds"] == 10

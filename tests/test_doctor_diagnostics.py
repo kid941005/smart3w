@@ -112,7 +112,9 @@ def _patch_doctor_subsystems(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor_mod.srv, "PersistentFetchCache", _FakeCache)
     monkeypatch.setattr(doctor_mod.srv, "get_runtime_setting", lambda key, default: default)
     monkeypatch.setattr("smart3w_cache_metrics.snapshot", lambda store: _fake_cache())
-    monkeypatch.setattr(smart3w_rust, "doctor", lambda: {"available": True, "mode": "bundled", "path": "C:/smart3w/rust.exe"})
+    monkeypatch.setattr(
+        smart3w_rust, "doctor", lambda: {"available": True, "mode": "bundled", "path": "C:/smart3w/rust.exe"}
+    )
     monkeypatch.setattr(smart3w_quota_ledger, "local_quota_state", lambda **kwargs: _fake_quota())
 
 
@@ -306,7 +308,11 @@ def test_sentinel_secrets_never_leak(isolated_env, monkeypatch):
     monkeypatch.setattr(
         smart3w_rust,
         "doctor",
-        lambda: {"available": False, "error": f"failed with {sentinel}", "path": str(isolated_env / "rust" / "bin.exe")},
+        lambda: {
+            "available": False,
+            "error": f"failed with {sentinel}",
+            "path": str(isolated_env / "rust" / "bin.exe"),
+        },
     )
     out = doctor_mod.smart3w_doctor(check_search=True, format="text")
     assert out["success"] is True
@@ -437,7 +443,9 @@ def test_export_diagnostics_standalone_with_facts(isolated_env, monkeypatch):
     assert "fetch_request" in text
     assert "skipped (check_search=false)" in text
     assert "alice" not in text
-    built = diag.build_diagnostics_text({"providers": _fake_providers(), "cache": _fake_cache(), "rust": {"available": False}})
+    built = diag.build_diagnostics_text(
+        {"providers": _fake_providers(), "cache": _fake_cache(), "rust": {"available": False}}
+    )
     assert "keyConfigured=yes" in built
     assert "skipped (check_search=false)" in built
 

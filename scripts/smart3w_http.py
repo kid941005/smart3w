@@ -53,8 +53,7 @@ except ImportError:  # pragma: no cover - 极端环境缺少依赖时只关闭 r
     RobotsChecker = None  # type: ignore[assignment,misc]
 
 DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
 MARKDOWN_ACCEPT = "text/markdown, text/html;q=0.9, */*;q=0.8"
 HTML_ACCEPT = "text/html, application/xhtml+xml, */*;q=0.8"
@@ -252,8 +251,10 @@ def _fetch_with_curl(
     """curl 引擎：与 httpx 引擎共用同一套逐跳 URL 策略和 robots 检查。"""
     timeout = max(1, int(timeout))
     max_redirects = max(0, int(max_redirects))
-    checker = robots_checker if robots_checker is not None else (
-        RobotsChecker() if respect_robots and RobotsChecker is not None else None
+    checker = (
+        robots_checker
+        if robots_checker is not None
+        else (RobotsChecker() if respect_robots and RobotsChecker is not None else None)
     )
     max_bytes = _max_download_bytes()
     etag_header = _clean_conditional_header(if_none_match, "If-None-Match")
@@ -507,8 +508,10 @@ def _fetch_with_httpx(
     timeout = max(1, int(timeout))
     deadline = time.monotonic() + timeout
     max_redirects = max(0, int(max_redirects))
-    checker = robots_checker if robots_checker is not None else (
-        RobotsChecker() if respect_robots and RobotsChecker is not None else None
+    checker = (
+        robots_checker
+        if robots_checker is not None
+        else (RobotsChecker() if respect_robots and RobotsChecker is not None else None)
     )
     use_html = env_flag("SMART3W_ACCEPT_HTML", False) if accept_html is None else bool(accept_html)
     headers = {

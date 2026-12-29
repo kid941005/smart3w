@@ -156,15 +156,15 @@ def provider_attempt_budget(name: str, outer_deadline: float | None = None) -> I
     finally:
         _PROVIDER_ATTEMPT_DEADLINE.reset(attempt_token)
         _PROVIDER_DEADLINE.reset(budget_token)
+
+
 ANYSEARCH_AUTH_ERROR_CODES = frozenset(
     {"401", "403", "unauthorized", "forbidden", "invalid_api_key", "authentication_error"}
 )
 ANYSEARCH_QUOTA_ERROR_CODES = frozenset(
     {"402", "quota_exceeded", "insufficient_quota", "insufficient_balance", "payment_required"}
 )
-ANYSEARCH_RATE_LIMIT_ERROR_CODES = frozenset(
-    {"429", "rate_limit", "rate_limit_exceeded", "too_many_requests"}
-)
+ANYSEARCH_RATE_LIMIT_ERROR_CODES = frozenset({"429", "rate_limit", "rate_limit_exceeded", "too_many_requests"})
 
 
 class ProviderError(RuntimeError):
@@ -464,7 +464,9 @@ def _provider_error_details(raw: bytes) -> tuple[str, str]:
         if not message:
             message = payload.get("message") or payload.get("detail") or payload.get("msg") or ""
         if not isinstance(message, str):
-            message = json.dumps(message, ensure_ascii=False)[:400] if isinstance(message, (dict, list)) else str(message)
+            message = (
+                json.dumps(message, ensure_ascii=False)[:400] if isinstance(message, (dict, list)) else str(message)
+            )
     else:
         message = text
     return code, re.sub(r"\s+", " ", message).strip()[:300]
@@ -488,7 +490,6 @@ def _body_retry_after(raw: bytes) -> float | None:
             if parsed is not None:
                 return parsed
     return None
-
 
 
 # 复用 provider HTTP 客户端：按 (Client 工厂, 代理, 目标源, 请求头摘要) 隔离连接池。
@@ -622,9 +623,7 @@ def _request_text(
     deadlines = [value for value in (budget_deadline, attempt_deadline) if value is not None]
     deadline = min(deadlines) if deadlines else None
     # 截止时间同时受总预算与单次尝试约束时，由更早到期的那个决定错误语义。
-    budget_limited = budget_deadline is not None and (
-        attempt_deadline is None or budget_deadline <= attempt_deadline
-    )
+    budget_limited = budget_deadline is not None and (attempt_deadline is None or budget_deadline <= attempt_deadline)
 
     def deadline_error(reading: bool = False) -> ProviderError:
         if budget_limited:
@@ -1129,7 +1128,11 @@ def _parse_exa_mcp_rows(text: str, need_content: bool) -> list[SearchResult]:
             current = ""
             for raw_line in chunk.splitlines():
                 line = raw_line.rstrip()
-                match = re.match(r"^(Title|URL|Published|Published Date|Date|Author|Highlights|Text|Summary|Score):\s?(.*)$", line, re.I)
+                match = re.match(
+                    r"^(Title|URL|Published|Published Date|Date|Author|Highlights|Text|Summary|Score):\s?(.*)$",
+                    line,
+                    re.I,
+                )
                 if match:
                     key = match.group(1).lower()
                     if key in {"published date", "date"}:
@@ -1724,9 +1727,7 @@ _PROVIDER_CLASSES: dict[str, type[SearchProvider]] = {
     "doubao": DoubaoProvider,
     "anysearch": AnySearchProvider,
 }
-PROVIDERS: dict[str, SearchProvider] = {
-    name: _PROVIDER_CLASSES[name]() for name in EXTERNAL_PROVIDER_ORDER
-}
+PROVIDERS: dict[str, SearchProvider] = {name: _PROVIDER_CLASSES[name]() for name in EXTERNAL_PROVIDER_ORDER}
 
 
 def provider_names() -> list[str]:
@@ -1759,14 +1760,18 @@ def provider_health_status(health: ProviderHealthStore | None = None) -> list[di
         if not ids and provider.keyless_capable:
             # 未配置真实 key 时诊断的是匿名档健康：使用独立匿名指纹，不报 not_configured。
             ids = [anonymous_fingerprint(name)]
-        info["health"] = store.status(name, ids) if ids else {
-            "provider": name,
-            "state": "not_configured",
-            "configured_keys": 0,
-            "ready_keys": 0,
-            "cooling_keys": 0,
-            "keys": [],
-        }
+        info["health"] = (
+            store.status(name, ids)
+            if ids
+            else {
+                "provider": name,
+                "state": "not_configured",
+                "configured_keys": 0,
+                "ready_keys": 0,
+                "cooling_keys": 0,
+                "keys": [],
+            }
+        )
         result.append(info)
     return result
 
@@ -1857,13 +1862,8 @@ def resolve_chain(
         if time_window(parsed, time_range) is not None:
             # free 模式对所有 keyless provider 只尝试匿名档；尤其 Exa 匿名 MCP 无日期参数，
             # 只能 approximate 后过滤，因此不能按它“有 key 时”的 exact 能力排序。
-            free_modes = {
-                name: ("anonymous" if name in KEYLESS_PROVIDERS else "authenticated")
-                for name in chain
-            }
-            chain = rank_chain_by_time(
-                chain, parsed, time_range, access_mode=free_modes
-            )
+            free_modes = {name: ("anonymous" if name in KEYLESS_PROVIDERS else "authenticated") for name in chain}
+            chain = rank_chain_by_time(chain, parsed, time_range, access_mode=free_modes)
     elif requested == "priority":
         # 按 WebUI 排序依次尝试；free 清单仍可叠加“免费优先”。
         chain = list(priority_order)
@@ -1932,9 +1932,7 @@ def _provider_key_sources(name: str) -> list[tuple[str, str]]:
     return items
 
 
-def provider_key_entries(
-    name: str, health: ProviderHealthStore | None = None
-) -> list[dict[str, Any]]:
+def provider_key_entries(name: str, health: ProviderHealthStore | None = None) -> list[dict[str, Any]]:
     """WebUI 诊断用：每个 key 的指纹、掩码、来源与健康状态（不含明文）。"""
     if name == SEARXNG:
         return []
@@ -2041,9 +2039,7 @@ def test_provider_connection(
     store = health if health is not None else get_provider_health_store()
     # 匿名档：显式传入匿名指纹（即使已有 keys），或 provider 支持 keyless 且没有任何 keys。
     # 匿名测试只调用 keyless 档，不携带/不消耗任何真实 key，健康记录写入独立匿名指纹。
-    use_anonymous = anonymous_target or (
-        not target_fingerprint and not items and provider.keyless_capable
-    )
+    use_anonymous = anonymous_target or (not target_fingerprint and not items and provider.keyless_capable)
     if use_anonymous:
         result["fingerprint"] = anon_fp
         result["access_mode"] = "anonymous"
@@ -2207,9 +2203,7 @@ def _search_external_impl(
         # 保留各 provider 原有的缺少 key 报错；正常调用链已在 resolve_chain 过滤。
         return [
             row.to_dict()
-            for row in provider.search(
-                query, parsed, count, language, time_range, need_content, intent=intent
-            )
+            for row in provider.search(query, parsed, count, language, time_range, need_content, intent=intent)
         ]
     key_ids = [key_fingerprint(name, key) for key in keys]
     key_by_id = dict(zip(key_ids, keys))
@@ -2285,11 +2279,27 @@ def search_external(
     """按 provider 单次尝试超时调用搜索；档位与多 key 轮换语义见 _search_external_impl。"""
     if _PROVIDER_ATTEMPT_DEADLINE.get() is not None:
         return _search_external_impl(
-            name, query, parsed, count, language, time_range, need_content,
-            intent=intent, health=health, prefer_keyless=prefer_keyless,
+            name,
+            query,
+            parsed,
+            count,
+            language,
+            time_range,
+            need_content,
+            intent=intent,
+            health=health,
+            prefer_keyless=prefer_keyless,
         )
     with provider_attempt_budget(name):
         return _search_external_impl(
-            name, query, parsed, count, language, time_range, need_content,
-            intent=intent, health=health, prefer_keyless=prefer_keyless,
+            name,
+            query,
+            parsed,
+            count,
+            language,
+            time_range,
+            need_content,
+            intent=intent,
+            health=health,
+            prefer_keyless=prefer_keyless,
         )

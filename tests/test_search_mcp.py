@@ -89,9 +89,7 @@ def test_read_top_reuses_provider_content(monkeypatch):
         raise AssertionError("provider content should be reused")
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fail_fetch)
-    result = mcp_server.smart3w_search(
-        "reuse-provider", 1, read_top=1, content_max_chars=5
-    )
+    result = mcp_server.smart3w_search("reuse-provider", 1, read_top=1, content_max_chars=5)
 
     row = result["results"][0]
     assert row["content"] == "provi"

@@ -563,8 +563,18 @@ def test_rrf_scores_and_order_are_deterministic():
         (
             "europepmc",
             [
-                {"source": "europepmc", "title": "Only OpenAlex Beta", "year": 2024, "doi": "https://doi.org/10.1000/b"},
-                {"source": "europepmc", "title": "Only EuropePMC Gamma", "year": 2024, "doi": "https://doi.org/10.1000/c"},
+                {
+                    "source": "europepmc",
+                    "title": "Only OpenAlex Beta",
+                    "year": 2024,
+                    "doi": "https://doi.org/10.1000/b",
+                },
+                {
+                    "source": "europepmc",
+                    "title": "Only EuropePMC Gamma",
+                    "year": 2024,
+                    "doi": "https://doi.org/10.1000/c",
+                },
             ],
         ),
         (
@@ -842,10 +852,7 @@ def test_fulltext_candidates_order_and_jats_cleaning(monkeypatch):
         assert dropped not in cleaned
     assert "<" not in cleaned and ">" not in cleaned
 
-    malformed = (
-        "<article><body><p>Keep body text."
-        "<back><ref-list>Drop reference</ref-list></back></article>"
-    )
+    malformed = "<article><body><p>Keep body text.<back><ref-list>Drop reference</ref-list></back></article>"
     assert scholar._jats_to_text(malformed) == "Keep body text."
 
 
@@ -1009,11 +1016,7 @@ def test_fulltext_europepmc_falls_back_to_landing_after_xml_failure(monkeypatch)
 def test_fulltext_europepmc_closed_returns_no_open_access(monkeypatch):
     def fake_json(method, url, **kwargs):
         return None, {
-            "resultList": {
-                "result": [
-                    _epmc_item(isOpenAccess="N", inEPMC="N", inPMC="N", fullTextUrlList={})
-                ]
-            }
+            "resultList": {"result": [_epmc_item(isOpenAccess="N", inEPMC="N", inPMC="N", fullTextUrlList={})]}
         }
 
     monkeypatch.setattr(scholar, "_request_json", fake_json)
@@ -1023,9 +1026,7 @@ def test_fulltext_europepmc_closed_returns_no_open_access(monkeypatch):
         called.append(url)
         return {"success": True, "content": "should not fetch"}
 
-    out = scholar.scholar_action(
-        action="fulltext", identifier="PMC7654321", source="auto", fetcher=fetcher
-    )
+    out = scholar.scholar_action(action="fulltext", identifier="PMC7654321", source="auto", fetcher=fetcher)
     assert out["success"] is False and out["error_code"] == "NO_OPEN_ACCESS"
     assert out["source"] == "europepmc" and out["attempts"] == []
     assert called == []
@@ -1048,9 +1049,7 @@ def test_fulltext_arxiv_uses_arxiv_work_and_falls_back_to_pdf(monkeypatch):
             return {"success": False, "error": "landing blocked", "error_code": "FETCH_FAILED"}
         return {"success": True, "content": "arxiv pdf body", "format": "text"}
 
-    out = scholar.scholar_action(
-        action="fulltext", identifier="arXiv:2301.12345v2", source="auto", fetcher=fetcher
-    )
+    out = scholar.scholar_action(action="fulltext", identifier="arXiv:2301.12345v2", source="auto", fetcher=fetcher)
     assert out["success"] is True and out["source"] == "arxiv"
     assert out["identifier"] == "arXiv:2301.12345v2"
     assert len(text_calls) == 1

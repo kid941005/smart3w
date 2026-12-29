@@ -155,9 +155,7 @@ def test_doubao_request_contract_and_mapping(monkeypatch):
 def test_doubao_query_operators_filters_and_date_range(monkeypatch):
     monkeypatch.setenv("DOUBAO_API_KEY", "db-key")
     captured = _capture(monkeypatch, _doubao_payload([]))
-    parsed = parse_query(
-        "site:example.com -site:evil.com lang:en rust after:2024-01-01 before:2024-02-01"
-    )
+    parsed = parse_query("site:example.com -site:evil.com lang:en rust after:2024-01-01 before:2024-02-01")
     rows = sp.PROVIDERS["doubao"].search(parsed.raw, parsed, 500, "en", "week", True)
     assert rows == []
     body = captured["json_body"]
@@ -225,10 +223,7 @@ def test_doubao_query_is_clipped_to_100_chars(monkeypatch):
 
 def test_doubao_results_are_truncated_to_requested_count(monkeypatch):
     monkeypatch.setenv("DOUBAO_API_KEY", "db-key")
-    items = [
-        {"Title": f"T{i}", "Url": f"https://example.com/{i}", "Summary": f"S{i}"}
-        for i in range(6)
-    ]
+    items = [{"Title": f"T{i}", "Url": f"https://example.com/{i}", "Summary": f"S{i}"} for i in range(6)]
     _capture(monkeypatch, _doubao_payload(items))
     rows = sp.PROVIDERS["doubao"].search("q", parse_query("q"), 2, "", "", False)
     assert [row.url for row in rows] == ["https://example.com/0", "https://example.com/1"]
@@ -268,11 +263,7 @@ def test_doubao_embedded_error_classification(monkeypatch, code_n, status, categ
         "_request_json",
         lambda *args, **kwargs: (
             200,
-            {
-                "ResponseMetadata": {
-                    "Error": {"CodeN": code_n, "Code": f"Err{code_n}", "Message": "upstream detail"}
-                }
-            },
+            {"ResponseMetadata": {"Error": {"CodeN": code_n, "Code": f"Err{code_n}", "Message": "upstream detail"}}},
         ),
     )
     with pytest.raises(sp.ProviderError) as excinfo:
@@ -332,6 +323,7 @@ def test_doubao_empty_results(monkeypatch):
     for payload in ({"Result": {}}, {"Result": {"WebResults": []}}):
         monkeypatch.setattr(sp, "_request_json", lambda *args, _p=payload, **kwargs: (200, _p))
         assert sp.PROVIDERS["doubao"].search("q", parse_query("q"), 5, "", "", False) == []
+
 
 class _FakeStreamResponse:
     def __init__(self, status_code, payload):
@@ -467,9 +459,7 @@ def test_anysearch_request_contract_and_mapping(monkeypatch):
 def test_anysearch_query_operators_and_count_clamp(monkeypatch):
     monkeypatch.setenv("ANYSEARCH_API_KEY", "as-key")
     captured = _capture(monkeypatch, _anysearch_payload([]))
-    parsed = parse_query(
-        'site:example.com -site:evil.com lang:en "rust async" after:2024-01-01 -spam'
-    )
+    parsed = parse_query('site:example.com -site:evil.com lang:en "rust async" after:2024-01-01 -spam')
     rows = sp.PROVIDERS["anysearch"].search(parsed.raw, parsed, 100, "en", "week", True)
     assert rows == []
     assert captured["json_body"] == {"query": '"rust async"', "max_results": 10}

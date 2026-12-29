@@ -223,17 +223,11 @@ _PROVIDER_META_ENTRIES: tuple[ProviderMeta, ...] = (
 )
 
 # 只读映射：外部只能读取，不能替换或修改条目。
-PROVIDER_METAS: Mapping[str, ProviderMeta] = MappingProxyType(
-    {meta.id: meta for meta in _PROVIDER_META_ENTRIES}
-)
+PROVIDER_METAS: Mapping[str, ProviderMeta] = MappingProxyType({meta.id: meta for meta in _PROVIDER_META_ENTRIES})
 PROVIDER_ORDER: tuple[str, ...] = tuple(meta.id for meta in _PROVIDER_META_ENTRIES)
-EXTERNAL_PROVIDER_ORDER: tuple[str, ...] = tuple(
-    name for name in PROVIDER_ORDER if name != SEARXNG
-)
+EXTERNAL_PROVIDER_ORDER: tuple[str, ...] = tuple(name for name in PROVIDER_ORDER if name != SEARXNG)
 PROVIDER_NAMES: tuple[str, ...] = PROVIDER_ORDER
-KEYLESS_PROVIDERS: frozenset[str] = frozenset(
-    name for name, meta in PROVIDER_METAS.items() if meta.keyless
-)
+KEYLESS_PROVIDERS: frozenset[str] = frozenset(name for name, meta in PROVIDER_METAS.items() if meta.keyless)
 # auto 路由且需要正文（need_content=True）时的既有优先顺序；
 # 与展示顺序不同（searxng 与 brave 位置特殊），集中在此以保持路由行为不变。
 NEED_CONTENT_PROVIDER_ORDER: tuple[str, ...] = (

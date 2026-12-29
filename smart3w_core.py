@@ -80,19 +80,34 @@ SEARXNG_MAX_PAGES = 10
 SEARXNG_PAGE_SIZE = 10
 SEARCH_TOTAL_TIMEOUT = 120
 MAX_SEARCH_BYTES = 10 * 1024 * 1024
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
 
 # SearXNG 结果补充字段白名单：通用字段对所有分类生效，其余按 category 选择。
 _SEARXNG_COMMON_EXTRA_FIELDS = ("author", "source")
 _SEARXNG_CATEGORY_EXTRA_FIELDS = {
     "images": ("img_src", "thumbnail_src", "resolution", "img_format"),
     "science": (
-        "doi", "pdf_url", "html_url", "journal", "publisher", "authors",
-        "date_of_publication", "issn", "isbn",
+        "doi",
+        "pdf_url",
+        "html_url",
+        "journal",
+        "publisher",
+        "authors",
+        "date_of_publication",
+        "issn",
+        "isbn",
     ),
     "it": (
-        "package_name", "homepage", "source_code_url", "license_name",
-        "license_url", "maintainer", "tags", "popularity",
+        "package_name",
+        "homepage",
+        "source_code_url",
+        "license_name",
+        "license_url",
+        "maintainer",
+        "tags",
+        "popularity",
     ),
 }
 _SEARXNG_PUBLISHED_KEYS = ("publishedDate", "published_date", "pubdate", "date")
@@ -137,9 +152,7 @@ def _open_sitemap(req):
 
 def _searxng_allow_private() -> bool:
     """SearXNG 私网放行开关：全局抓取放行或独立 SearXNG 通道放行任一开启即可。"""
-    return env_flag("SMART3W_ALLOW_PRIVATE_IPS", False) or env_flag(
-        "SMART3W_ALLOW_PRIVATE_SEARXNG", False
-    )
+    return env_flag("SMART3W_ALLOW_PRIVATE_IPS", False) or env_flag("SMART3W_ALLOW_PRIVATE_SEARXNG", False)
 
 
 def _searxng_policy(url: str):
@@ -173,9 +186,7 @@ class _SearchRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         blocked = _searxng_policy(newurl).error
         if blocked:
-            raise urllib.error.HTTPError(
-                newurl, 403, f"搜索重定向目标被拒绝: {blocked}", headers, fp
-            )
+            raise urllib.error.HTTPError(newurl, 403, f"搜索重定向目标被拒绝: {blocked}", headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -256,9 +267,7 @@ def _open_search(req, timeout=SEARCH_TIMEOUT):
     raise ValueError("搜索重定向次数过多")
 
 
-_MARKDOWN_IMAGE_PART_RE = re.compile(
-    r'^!\[(?:\\.|[^\]\\])*\]\((\S+)(?:\s+"(?:\\.|[^"\\])*")?\)$'
-)
+_MARKDOWN_IMAGE_PART_RE = re.compile(r'^!\[(?:\\.|[^\]\\])*\]\((\S+)(?:\s+"(?:\\.|[^"\\])*")?\)$')
 _MARKDOWN_IMAGE_ANY_RE = re.compile(r"!\[(?:\\.|[^\]\\])*\]\([^)\n]+\)")
 
 
@@ -297,9 +306,7 @@ def _markdown_image_key(part):
 def _is_list_item(part):
     """判断 Markdown 片段是否为列表项（含缩进的嵌套项）。"""
     stripped = part.lstrip()
-    return stripped.startswith(("- ", "* ")) or (
-        stripped[:1].isdigit() and ". " in stripped[:5]
-    )
+    return stripped.startswith(("- ", "* ")) or (stripped[:1].isdigit() and ". " in stripped[:5])
 
 
 def _normalize_markdown_lists(text):
@@ -326,7 +333,7 @@ def _dedupe_parts(parts):
         image_key = _markdown_image_key(part)
         if image_key is not None:
             if image_key in seen_images:
-               continue
+                continue
             seen_images.add(image_key)
         elif part == prev:
             continue
@@ -553,9 +560,7 @@ def _decode_html_bytes(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-_APP_HIDDEN_TAGS = frozenset(
-    {"script", "style", "noscript", "template", "svg", "canvas", "iframe", "object", "embed"}
-)
+_APP_HIDDEN_TAGS = frozenset({"script", "style", "noscript", "template", "svg", "canvas", "iframe", "object", "embed"})
 _SPARSE_EXTRACTION_CHARS = 400
 _SPARSE_COVERAGE_THRESHOLD = 0.5
 _COVERAGE_TOKEN_RE = re.compile(r"[a-z0-9_]+|[\u3400-\u9fff]")
@@ -679,14 +684,10 @@ def compress_html(input_path, output_path):
             rust_markdown = None
         # 懒加载图片使用 data-src/data-original，html2md 只识别 src；
         # 若 Rust 产物丢失了这些图片则回退纯 Python，保证图片不丢
-        lazy_images = ("data-src" in html or "data-original" in html)
+        lazy_images = "data-src" in html or "data-original" in html
         if rust_markdown and not (lazy_images and not _MARKDOWN_IMAGE_ANY_RE.search(rust_markdown)):
             # Rust 产物统一走列表符号规范化 + 去重，与纯 Python 输出格式保持一致
-            parts = [
-                _normalize_markdown_lists(part)
-                for part in rust_markdown.split("\n\n")
-                if part.strip()
-            ]
+            parts = [_normalize_markdown_lists(part) for part in rust_markdown.split("\n\n") if part.strip()]
             rust_text = _dedupe_parts(parts) or None
         rust_leaks = bool(rust_text and _leaks_hidden_script(rust_text, html))
         if rust_text and len(rust_text) >= _SPARSE_EXTRACTION_CHARS and not rust_leaks:
@@ -749,7 +750,11 @@ def compress_html(input_path, output_path):
             except Exception:
                 app_tokens = None
         if app_tokens is not None:
-            if python_text and not python_leaks and _coverage_ratio(python_text, app_tokens) >= _SPARSE_COVERAGE_THRESHOLD:
+            if (
+                python_text
+                and not python_leaks
+                and _coverage_ratio(python_text, app_tokens) >= _SPARSE_COVERAGE_THRESHOLD
+            ):
                 return _write(python_text)
             # 文章抽取器遗漏了可见 SPA 界面；优先保留覆盖可见 DOM 的兜底结果
             if app_markdown and _coverage_ratio(app_markdown, app_tokens) > 0:
@@ -785,15 +790,9 @@ def compress_wechat(input_path, output_path):
             rust_markdown = _rust_wechat_to_markdown(html)
         except Exception:
             rust_markdown = None
-        lazy_images = ("data-src" in html or "data-original" in html)
-        if rust_markdown and len(rust_markdown) > 50 and not (
-            lazy_images and "![](" not in rust_markdown
-        ):
-            parts = [
-                _normalize_markdown_lists(part)
-                for part in rust_markdown.split("\n\n")
-                if part.strip()
-            ]
+        lazy_images = "data-src" in html or "data-original" in html
+        if rust_markdown and len(rust_markdown) > 50 and not (lazy_images and "![](" not in rust_markdown):
+            parts = [_normalize_markdown_lists(part) for part in rust_markdown.split("\n\n") if part.strip()]
             text = _dedupe_parts(parts)
             if text and len(text) > 50:
                 with open(output_path, "w", encoding="utf-8") as f:
@@ -839,10 +838,7 @@ def _search_instances(primary):
 def _as_list(value):
     """把 SearXNG 返回的 engines/positions 归一化为标量 list，兼容字符串/数字与 None。"""
     if isinstance(value, list):
-        return [
-            item for item in value
-            if isinstance(item, (str, int, float)) and not isinstance(item, bool)
-        ]
+        return [item for item in value if isinstance(item, (str, int, float)) and not isinstance(item, bool)]
     if isinstance(value, str):
         return [value] if value else []
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -850,8 +846,9 @@ def _as_list(value):
     return []
 
 
-def _fetch_search(instance, query, count, language, time_range, categories, safesearch,
-                  engines, pageno=1, timeout=SEARCH_TIMEOUT):
+def _fetch_search(
+    instance, query, count, language, time_range, categories, safesearch, engines, pageno=1, timeout=SEARCH_TIMEOUT
+):
     """请求单个 SearXNG 实例，返回原始 JSON。timeout 受单请求上限约束。"""
     shape_error = url_shape_error(instance, max_length=8192)
     if shape_error:
@@ -1013,12 +1010,7 @@ def _searxng_engine_positions(result, normalized):
     existing = result.get("engine_positions")
     if isinstance(existing, dict):
         for engine, value in existing.items():
-            if (
-                isinstance(engine, str)
-                and engine.strip()
-                and isinstance(value, int)
-                and not isinstance(value, bool)
-            ):
+            if isinstance(engine, str) and engine.strip() and isinstance(value, int) and not isinstance(value, bool):
                 positions[engine.strip()] = value
     if not positions and not normalized:
         for engine, value in zip(_as_list(result.get("engines")), _as_list(result.get("positions"))):
@@ -1091,9 +1083,7 @@ def _merge_results(merged, results, provider="", include_raw=False, normalized=F
                 published["published_raw"] = raw_text
         if key in merged:
             prev = merged[key]
-            prev["engines"] = sorted(
-                set(prev.get("engines") or []) | set(_as_engine_list(result.get("engines")))
-            )
+            prev["engines"] = sorted(set(prev.get("engines") or []) | set(_as_engine_list(result.get("engines"))))
             if result_provider:
                 providers = set(prev.get("providers") or [])
                 providers.add(result_provider)
@@ -1126,19 +1116,13 @@ def _merge_results(merged, results, provider="", include_raw=False, normalized=F
                         merged_extra.setdefault(extra_key, extra_value)
                     prev["extra"] = merged_extra
                 if engine_positions:
-                    prev["engine_positions"] = _merge_engine_positions(
-                        prev.get("engine_positions"), engine_positions
-                    )
+                    prev["engine_positions"] = _merge_engine_positions(prev.get("engine_positions"), engine_positions)
                 if raw_payload is not None and "raw" not in prev:
                     prev["raw"] = raw_payload
             if published.get("published_at") and not prev.get("published_at"):
                 prev.update(published)
                 prev.pop("published_raw", None)
-            elif (
-                published.get("published_raw")
-                and not prev.get("published_at")
-                and not prev.get("published_raw")
-            ):
+            elif published.get("published_raw") and not prev.get("published_at") and not prev.get("published_raw"):
                 prev["published_raw"] = published["published_raw"]
             continue
         entry = {
@@ -1147,8 +1131,7 @@ def _merge_results(merged, results, provider="", include_raw=False, normalized=F
             "snippet": result.get("snippet") or result.get("content", ""),
             "score": result.get("score"),
             "engines": sorted(
-                set(_as_engine_list(result.get("engines")))
-                or ({result_provider} if result_provider else set())
+                set(_as_engine_list(result.get("engines"))) or ({result_provider} if result_provider else set())
             ),
             "positions": _as_list(result.get("positions")),
         }
@@ -1221,9 +1204,18 @@ def _record_engine_activity(
         return
 
 
-def _search_searxng(query, count=10, instance=None, language="", time_range="",
-                   categories="", safesearch=0, engines="", deadline=None,
-                   include_raw=False):
+def _search_searxng(
+    query,
+    count=10,
+    instance=None,
+    language="",
+    time_range="",
+    categories="",
+    safesearch=0,
+    engines="",
+    deadline=None,
+    include_raw=False,
+):
     """SearXNG 搜索；多实例 fallback + 结果去重 + 自动翻页，返回结构化 dict。"""
     query = (query or "").strip() if isinstance(query, str) else ""
     out = {"success": False, "query": query, "results": [], "result_count": 0}
@@ -1233,11 +1225,7 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
     if not isinstance(count, int) or isinstance(count, bool) or count < 1 or count > 100:
         out["error"] = "count 必须是 1-100 的整数"
         return out
-    if (
-        not isinstance(safesearch, int)
-        or isinstance(safesearch, bool)
-        or safesearch not in (0, 1, 2)
-    ):
+    if not isinstance(safesearch, int) or isinstance(safesearch, bool) or safesearch not in (0, 1, 2):
         out["error"] = "safesearch 必须是 0/1/2"
         return out
     if time_range not in SEARCH_TIME_RANGES:
@@ -1263,7 +1251,14 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
             break
         try:
             payload = _fetch_search(
-                inst, query, count, language, time_range, categories, safesearch, engines,
+                inst,
+                query,
+                count,
+                language,
+                time_range,
+                categories,
+                safesearch,
+                engines,
                 pageno=1,
                 timeout=min(SEARCH_TIMEOUT, remaining),
             )
@@ -1286,9 +1281,7 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
         if first_data is None:
             first_data = payload
         if page_unresponsive:
-            errors.append(
-                f"{inst}: 0 条结果（引擎不可用: {_describe_unresponsive(page_unresponsive)}）"
-            )
+            errors.append(f"{inst}: 0 条结果（引擎不可用: {_describe_unresponsive(page_unresponsive)}）")
         else:
             errors.append(f"{inst}: 0 条结果")
 
@@ -1318,9 +1311,7 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
             reported_total = None
     total_results = (
         reported_total
-        if isinstance(reported_total, int)
-        and not isinstance(reported_total, bool)
-        and reported_total >= 0
+        if isinstance(reported_total, int) and not isinstance(reported_total, bool) and reported_total >= 0
         else None
     )
     # 首页不足一页（低于页大小假设）通常说明结果已到末尾，避免每次短结果都空翻一页；
@@ -1331,12 +1322,7 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
     if total_results is not None:
         should_paginate = len(merged) < count and total_results > len(merged)
     exhausted = not first_results
-    while (
-        should_paginate
-        and len(merged) < count
-        and page < SEARXNG_MAX_PAGES
-        and time.monotonic() < budget_deadline
-    ):
+    while should_paginate and len(merged) < count and page < SEARXNG_MAX_PAGES and time.monotonic() < budget_deadline:
         remaining = budget_deadline - time.monotonic()
         if remaining <= 0:
             errors.append("搜索总超时")
@@ -1344,8 +1330,15 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
         page += 1
         try:
             payload = _fetch_search(
-                used_instance, query, count, language, time_range, categories,
-                safesearch, engines, pageno=page,
+                used_instance,
+                query,
+                count,
+                language,
+                time_range,
+                categories,
+                safesearch,
+                engines,
+                pageno=page,
                 timeout=min(SEARCH_TIMEOUT, remaining),
             )
         except Exception as exc:
@@ -1364,8 +1357,7 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
             exhausted = True
             if page_unresponsive:
                 errors.append(
-                    f"{used_instance} page {page}: 0 条结果"
-                    f"（引擎不可用: {_describe_unresponsive(page_unresponsive)}）"
+                    f"{used_instance} page {page}: 0 条结果（引擎不可用: {_describe_unresponsive(page_unresponsive)}）"
                 )
             break
 
@@ -1376,27 +1368,25 @@ def _search_searxng(query, count=10, instance=None, language="", time_range="",
     else:
         # 无总数时保守估计：已知有截断/翻页受阻/刚好达到 count 且末页仍满页，都视为可能还有更多
         stopped_early = should_paginate and len(merged) < count and not exhausted
-        has_more = (
-            truncated
-            or stopped_early
-            or (len(results) >= count and last_page_size >= page_size)
-        )
-    out.update({
-        "success": True,
-        "engine": "searxng",
-        "instance": used_instance,
-        "params": {
-            "language": language,
-            "time_range": time_range,
-            "categories": categories,
-            "safesearch": safesearch,
-            "engines": engines,
-        },
-        "results": results,
-        "result_count": len(results),
-        "pages_fetched": pages_fetched,
-        "has_more": has_more,
-    })
+        has_more = truncated or stopped_early or (len(results) >= count and last_page_size >= page_size)
+    out.update(
+        {
+            "success": True,
+            "engine": "searxng",
+            "instance": used_instance,
+            "params": {
+                "language": language,
+                "time_range": time_range,
+                "categories": categories,
+                "safesearch": safesearch,
+                "engines": engines,
+            },
+            "results": results,
+            "result_count": len(results),
+            "pages_fetched": pages_fetched,
+            "has_more": has_more,
+        }
+    )
     if total_results is not None:
         out["total_results"] = total_results
     # 透传 SearXNG 扩展元数据与引擎故障信息（仅在存在时附加，避免空字段噪音）
@@ -1439,15 +1429,15 @@ def _time_filter_metadata(
         return None
     details: list[dict[str, object]] = []
     for name, mode in attempt_modes.items():
-        capability = time_filter_capability(
-            name, parsed, time_range, access_mode=mode or None
+        capability = time_filter_capability(name, parsed, time_range, access_mode=mode or None)
+        details.append(
+            {
+                "provider": name,
+                "access_mode": mode,
+                "succeeded": name in succeeded,
+                **capability,
+            }
         )
-        details.append({
-            "provider": name,
-            "access_mode": mode,
-            "succeeded": name in succeeded,
-            **capability,
-        })
     succeeded_set = set(succeeded)
     relevant = [item for item in details if item["provider"] in succeeded_set]
     if not relevant:
@@ -1572,10 +1562,23 @@ def _assess_search_quality(results: list[dict], threshold: float) -> _SearchQual
     }
 
 
-def _search_web_impl(query, count=10, instance=None, language="", time_range="",
-               categories="", safesearch=0, engines="", provider="", fallback="",
-               intent="", need_content=False, deadline=None, include_raw=False,
-               fusion_mode="balanced"):
+def _search_web_impl(
+    query,
+    count=10,
+    instance=None,
+    language="",
+    time_range="",
+    categories="",
+    safesearch=0,
+    engines="",
+    provider="",
+    fallback="",
+    intent="",
+    need_content=False,
+    deadline=None,
+    include_raw=False,
+    fusion_mode="balanced",
+):
     """统一搜索入口：provider 链 + 查询操作符 + 时间过滤能力 + 可选多源融合。
 
     provider 留空时按 WebUI 默认策略、SMART3W_SEARCH_PROVIDER、searxng 的优先级解析；
@@ -1599,11 +1602,7 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
     if not isinstance(count, int) or isinstance(count, bool) or count < 1 or count > 100:
         out["error"] = "count 必须是 1-100 的整数"
         return out
-    if (
-        not isinstance(safesearch, int)
-        or isinstance(safesearch, bool)
-        or safesearch not in (0, 1, 2)
-    ):
+    if not isinstance(safesearch, int) or isinstance(safesearch, bool) or safesearch not in (0, 1, 2):
         out["error"] = "safesearch 必须是 0/1/2"
         return out
     if not isinstance(time_range, str):
@@ -1653,15 +1652,9 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
             categories=categories,
             time_range=time_range,
         )
-        fusion_modes = {
-            name: _intended_search_access_mode(name, "priority") for name in chain
-        }
-        if time_window(parsed, time_range) is not None and not (
-            engines.strip() or categories.strip()
-        ):
-            chain = rank_chain_by_time(
-                chain, parsed, time_range, access_mode=fusion_modes
-            )
+        fusion_modes = {name: _intended_search_access_mode(name, "priority") for name in chain}
+        if time_window(parsed, time_range) is not None and not (engines.strip() or categories.strip()):
+            chain = rank_chain_by_time(chain, parsed, time_range, access_mode=fusion_modes)
         full_chain = chain
         health_store = get_provider_health_store()
         chain = select_fusion_providers(
@@ -1674,21 +1667,23 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
         for name in full_chain:
             if name in chain:
                 continue
-            info = provider_cooling_info(
-                name, health_store, access_mode=fusion_modes.get(name)
-            )
+            info = provider_cooling_info(name, health_store, access_mode=fusion_modes.get(name))
             if info is None:
                 continue
             retry_after = float(info.get("retry_after_seconds") or 0.0)
-            fusion_cooling_skipped.append({
-                "provider": name,
-                "category": str(info.get("category") or ""),
-                "retry_after_seconds": round(retry_after, 3),
-            })
-            skipped.append({
-                "provider": name,
-                "reason": f"冷却中（{info.get('category') or 'rate_limit'}），约 {round(retry_after)} 秒后重试",
-            })
+            fusion_cooling_skipped.append(
+                {
+                    "provider": name,
+                    "category": str(info.get("category") or ""),
+                    "retry_after_seconds": round(retry_after, 3),
+                }
+            )
+            skipped.append(
+                {
+                    "provider": name,
+                    "reason": f"冷却中（{info.get('category') or 'rate_limit'}），约 {round(retry_after)} 秒后重试",
+                }
+            )
     else:
         chain, skipped = resolve_chain(
             requested,
@@ -1721,9 +1716,7 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
 
     if fusion:
         for name in chain:
-            attempt_modes[name] = fusion_modes.get(name) or _intended_search_access_mode(
-                name, "priority"
-            )
+            attempt_modes[name] = fusion_modes.get(name) or _intended_search_access_mode(name, "priority")
 
         remaining_budget = budget_deadline - time.monotonic()
         if remaining_budget <= 0:
@@ -1779,13 +1772,19 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                 try:
                     with provider_attempt_budget(name, outer_deadline=fusion_deadline) as attempt_deadline:
                         data = _search_searxng(
-                            query, count, instance, language, searx_time, categories,
-                            safesearch, engines, deadline=attempt_deadline, include_raw=include_raw,
+                            query,
+                            count,
+                            instance,
+                            language,
+                            searx_time,
+                            categories,
+                            safesearch,
+                            engines,
+                            deadline=attempt_deadline,
+                            include_raw=include_raw,
                         )
                 except Exception as exc:
-                    _record_fusion_attempt(
-                        name, phase=phase, started=searx_started, status="failed", error=exc
-                    )
+                    _record_fusion_attempt(name, phase=phase, started=searx_started, status="failed", error=exc)
                     raise
                 unresponsive = data.get("unresponsive_engines")
                 if isinstance(unresponsive, list) and unresponsive:
@@ -1809,8 +1808,11 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                 first_searxng = data
                 normalized: dict[str, dict] = {}
                 _merge_results(
-                    normalized, data.get("results"), "searxng",
-                    include_raw=include_raw, normalized=True,
+                    normalized,
+                    data.get("results"),
+                    "searxng",
+                    include_raw=include_raw,
+                    normalized=True,
                 )
                 rows: list[dict] = []
                 for item in normalized.values():
@@ -1833,18 +1835,20 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
             try:
                 with provider_attempt_budget(name, outer_deadline=fusion_deadline):
                     rows = search_external(
-                        name, query, parsed, external_count, language, time_range,
-                        need_content, intent=intent,
+                        name,
+                        query,
+                        parsed,
+                        external_count,
+                        language,
+                        time_range,
+                        need_content,
+                        intent=intent,
                     )
             except Exception as exc:
-                _record_fusion_attempt(
-                    name, phase=phase, started=external_started, status="failed", error=exc
-                )
+                _record_fusion_attempt(name, phase=phase, started=external_started, status="failed", error=exc)
                 raise
             if rows is None:
-                _record_fusion_attempt(
-                    name, phase=phase, started=external_started, status="empty", result_count=0
-                )
+                _record_fusion_attempt(name, phase=phase, started=external_started, status="empty", result_count=0)
             elif isinstance(rows, (list, tuple)):
                 _record_fusion_attempt(
                     name,
@@ -1907,18 +1911,14 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
             # run_fusion 使用自己的计时起点，返回时共享 deadline 可能只剩极小的
             # 正值（计时粒度），继续补跑会让低置信来源在预算外串行阻塞。
             initial_timed_out = bool(fusion_meta.get("timed_out"))
-            top_up["stop_reason"] = (
-                "budget_exhausted" if initial_timed_out else "no_healthy_backup"
-            )
-            for name in ([] if initial_timed_out else full_chain):
+            top_up["stop_reason"] = "budget_exhausted" if initial_timed_out else "no_healthy_backup"
+            for name in [] if initial_timed_out else full_chain:
                 if name in tried:
                     continue
                 if fusion_deadline - time.monotonic() <= 0:
                     top_up["stop_reason"] = "budget_exhausted"
                     break
-                info = provider_cooling_info(
-                    name, health_store, access_mode=fusion_modes.get(name)
-                )
+                info = provider_cooling_info(name, health_store, access_mode=fusion_modes.get(name))
                 if info is not None:
                     retry_after = float(info.get("retry_after_seconds") or 0.0)
                     cooling_entry = {
@@ -1932,9 +1932,7 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                     continue
                 attempted_names.append(name)
                 tried.append(name)
-                attempt_modes[name] = fusion_modes.get(name) or _intended_search_access_mode(
-                    name, "priority"
-                )
+                attempt_modes[name] = fusion_modes.get(name) or _intended_search_access_mode(name, "priority")
                 rows: object = None
                 try:
                     rows = _call_fusion_provider(name, "top_up")
@@ -1953,37 +1951,32 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                         failures.append({"provider": name, "error": "来源返回了无效的结果结构"})
                 with raw_lock:
                     snapshot = {p: list(raw_rows.get(p, [])) for p in succeeded if p in raw_rows}
-                recomputed = merge_fusion_rows(
-                    tried, snapshot, count=count, max_results=fusion_max_results
-                )
-                if len(succeeded) >= 2 and any(
-                    int(item.get("agreement_count") or 0) >= 2 for item in recomputed
-                ):
+                recomputed = merge_fusion_rows(tried, snapshot, count=count, max_results=fusion_max_results)
+                if len(succeeded) >= 2 and any(int(item.get("agreement_count") or 0) >= 2 for item in recomputed):
                     top_up["stop_reason"] = "confidence_restored"
                     break
             top_up["attempted"] = attempted_names
             if attempted_names and top_up["stop_reason"] == "no_healthy_backup":
                 top_up["stop_reason"] = "backups_exhausted"
-            final_results = (
-                recomputed if recomputed is not None else list(fused.get("results") or [])
-            )
+            final_results = recomputed if recomputed is not None else list(fused.get("results") or [])
             fused["results"] = final_results
             fused["success"] = bool(final_results)
             fused["result_count"] = len(final_results)
             fused["providers_tried"] = tried
             fused["providers_succeeded"] = succeeded
             fused["provider_failures"] = failures
-            fusion_meta.update({
-                "succeeded": list(succeeded),
-                "failed": [str(item.get("provider")) for item in failures],
-                "low_confidence": len(succeeded) < 2 or not any(
-                    int(item.get("agreement_count") or 0) >= 2 for item in final_results
-                ),
-                "result_count": len(final_results),
-                "elapsed_ms": int(round((time.monotonic() - fusion_started) * 1000)),
-                "cooling_skipped": fusion_cooling_skipped,
-                "top_up": top_up,
-            })
+            fusion_meta.update(
+                {
+                    "succeeded": list(succeeded),
+                    "failed": [str(item.get("provider")) for item in failures],
+                    "low_confidence": len(succeeded) < 2
+                    or not any(int(item.get("agreement_count") or 0) >= 2 for item in final_results),
+                    "result_count": len(final_results),
+                    "elapsed_ms": int(round((time.monotonic() - fusion_started) * 1000)),
+                    "cooling_skipped": fusion_cooling_skipped,
+                    "top_up": top_up,
+                }
+            )
             fused["fusion"] = fusion_meta
         else:
             fusion_meta["cooling_skipped"] = fusion_cooling_skipped
@@ -1995,17 +1988,18 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
         if failures:
             out["provider_failures"] = failures
         time_meta = _time_filter_metadata(
-            parsed, time_range, attempt_modes, succeeded,
-            used_provider="fusion", access_mode="mixed",
+            parsed,
+            time_range,
+            attempt_modes,
+            succeeded,
+            used_provider="fusion",
+            access_mode="mixed",
         )
         if time_meta is not None:
             # 顶层档位取实际返回结果来源的汇总；访问档位按实际来源模式标注。
             modes_used = [attempt_modes.get(name, "") for name in succeeded]
             unique_modes = sorted({mode for mode in modes_used if mode})
-            time_meta["access_mode"] = (
-                unique_modes[0] if len(unique_modes) == 1 else "mixed"
-                if unique_modes else ""
-            )
+            time_meta["access_mode"] = unique_modes[0] if len(unique_modes) == 1 else "mixed" if unique_modes else ""
             out["time_filter"] = time_meta
         if not fused.get("success"):
             for item in failures:
@@ -2021,39 +2015,37 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
         results = finalize_results(list(fused.get("results") or []), parsed, count, intent)
         modes_used = [attempt_modes.get(name, "") for name in succeeded]
         unique_modes = sorted({mode for mode in modes_used if mode})
-        fusion_access_mode = (
-            unique_modes[0] if len(unique_modes) == 1 else "mixed" if unique_modes else ""
-        )
+        fusion_access_mode = unique_modes[0] if len(unique_modes) == 1 else "mixed" if unique_modes else ""
         threshold = _low_quality_threshold()
         if not results:
             # 融合原始结果存在，但被查询操作符/意图过滤后为空：不能报告成功或写入缓存。
-            out.update({
-                "success": False,
-                "provider": "fusion",
-                "engine": "fusion",
-                "results": [],
-                "result_count": 0,
-                "access_mode": fusion_access_mode,
-                "low_confidence": True,
-                "search_quality": {
-                    "threshold": threshold,
-                    "average_score": 0.0,
-                    "low_quality": True,
+            out.update(
+                {
+                    "success": False,
+                    "provider": "fusion",
+                    "engine": "fusion",
+                    "results": [],
+                    "result_count": 0,
+                    "access_mode": fusion_access_mode,
                     "low_confidence": True,
-                    "flags": [],
-                },
-                "error": "搜索结果均被查询条件过滤",
-                "fallback_used": False,
-            })
+                    "search_quality": {
+                        "threshold": threshold,
+                        "average_score": 0.0,
+                        "low_quality": True,
+                        "low_confidence": True,
+                        "flags": [],
+                    },
+                    "error": "搜索结果均被查询条件过滤",
+                    "fallback_used": False,
+                }
+            )
             out["log"] = "; ".join(errors) if errors else out["error"]
             if searxng_unresponsive:
                 out["unresponsive_engines"] = searxng_unresponsive
             return out
         fusion_quality = _assess_search_quality(results, threshold)
         fusion_low = bool(fusion_meta.get("low_confidence"))
-        fusion_low_confidence = bool(
-            fusion_low or fusion_quality["low_confidence"] or fusion_quality["low_quality"]
-        )
+        fusion_low_confidence = bool(fusion_low or fusion_quality["low_confidence"] or fusion_quality["low_quality"])
         fusion_quality_meta = {
             "threshold": threshold,
             "average_score": fusion_quality["average_score"],
@@ -2061,35 +2053,37 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
             "low_confidence": fusion_low_confidence,
             "flags": fusion_quality["flags"],
         }
-        out.update({
-            "success": True,
-            "provider": "fusion",
-            "engine": "fusion",
-            "results": results,
-            "result_count": len(results),
-            "access_mode": fusion_access_mode,
-            "search_quality": fusion_quality_meta,
-            "low_confidence": fusion_low_confidence,
-            "params": {
-                "language": language,
-                "time_range": time_range,
-                "categories": categories,
-                "safesearch": safesearch,
-                "engines": engines,
-                "intent": intent,
-                "need_content": bool(need_content),
-                "fusion_mode": selected_fusion_mode,
-                "operators": {
-                    "sites": parsed.sites,
-                    "exclude_sites": parsed.exclude_sites,
-                    "phrases": parsed.phrases,
-                    "exclude_phrases": parsed.exclude_phrases,
-                    "exclude_terms": parsed.exclude_terms,
-                    "after": parsed.after.isoformat() if parsed.after else "",
-                    "before": parsed.before.isoformat() if parsed.before else "",
+        out.update(
+            {
+                "success": True,
+                "provider": "fusion",
+                "engine": "fusion",
+                "results": results,
+                "result_count": len(results),
+                "access_mode": fusion_access_mode,
+                "search_quality": fusion_quality_meta,
+                "low_confidence": fusion_low_confidence,
+                "params": {
+                    "language": language,
+                    "time_range": time_range,
+                    "categories": categories,
+                    "safesearch": safesearch,
+                    "engines": engines,
+                    "intent": intent,
+                    "need_content": bool(need_content),
+                    "fusion_mode": selected_fusion_mode,
+                    "operators": {
+                        "sites": parsed.sites,
+                        "exclude_sites": parsed.exclude_sites,
+                        "phrases": parsed.phrases,
+                        "exclude_phrases": parsed.exclude_phrases,
+                        "exclude_terms": parsed.exclude_terms,
+                        "after": parsed.after.isoformat() if parsed.after else "",
+                        "before": parsed.before.isoformat() if parsed.before else "",
+                    },
                 },
-            },
-        })
+            }
+        )
         out["fallback_used"] = False
         if searxng_unresponsive:
             out["unresponsive_engines"] = searxng_unresponsive
@@ -2109,19 +2103,23 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
             try:
                 with provider_attempt_budget(name, outer_deadline=budget_deadline) as attempt_deadline:
                     data = _search_searxng(
-                        query, count, instance, language, searx_time, categories, safesearch, engines,
-                        deadline=attempt_deadline, include_raw=include_raw,
+                        query,
+                        count,
+                        instance,
+                        language,
+                        searx_time,
+                        categories,
+                        safesearch,
+                        engines,
+                        deadline=attempt_deadline,
+                        include_raw=include_raw,
                     )
             except Exception as exc:
-                _record_engine_activity(
-                    "searxng", started=searx_started, status="failed", error=exc, activity=activity
-                )
+                _record_engine_activity("searxng", started=searx_started, status="failed", error=exc, activity=activity)
                 raise
             if isinstance(data, dict) and data.get("success"):
                 raw_searx_results = data.get("results")
-                searx_result_count = (
-                    len(raw_searx_results) if isinstance(raw_searx_results, list) else 0
-                )
+                searx_result_count = len(raw_searx_results) if isinstance(raw_searx_results, list) else 0
                 _record_engine_activity(
                     "searxng",
                     started=searx_started,
@@ -2131,9 +2129,7 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                 )
             else:
                 searx_code = (
-                    str(data.get("error_code") or "SEARXNG_FAILED")
-                    if isinstance(data, dict)
-                    else "SEARXNG_FAILED"
+                    str(data.get("error_code") or "SEARXNG_FAILED") if isinstance(data, dict) else "SEARXNG_FAILED"
                 )
                 _record_engine_activity(
                     "searxng",
@@ -2148,13 +2144,14 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                 first_searxng = data
                 attempt_merged: dict[str, dict] = {}
                 _merge_results(
-                    attempt_merged, data.get("results"), "searxng",
-                    include_raw=include_raw, normalized=True,
+                    attempt_merged,
+                    data.get("results"),
+                    "searxng",
+                    include_raw=include_raw,
+                    normalized=True,
                 )
                 if attempt_merged:
-                    candidate_results = finalize_results(
-                        list(attempt_merged.values()), parsed, count, intent
-                    )
+                    candidate_results = finalize_results(list(attempt_merged.values()), parsed, count, intent)
                     quality = (
                         _assess_search_quality(candidate_results, threshold)
                         if candidate_results
@@ -2174,9 +2171,7 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                         used_provider = "searxng"
                         break
                     if candidate_results:
-                        errors.append(
-                            f"searxng: 结果质量偏低（平均质量分 {quality['average_score']}）"
-                        )
+                        errors.append(f"searxng: 结果质量偏低（平均质量分 {quality['average_score']}）")
                         score = float(quality["average_score"])
                         if (
                             best_low is None
@@ -2215,14 +2210,18 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
         try:
             with provider_attempt_budget(name, outer_deadline=budget_deadline):
                 rows = search_external(
-                    name, query, parsed, external_count, language, time_range, need_content,
+                    name,
+                    query,
+                    parsed,
+                    external_count,
+                    language,
+                    time_range,
+                    need_content,
                     intent=intent,
                     prefer_keyless=bool(prefer_keyless and provider_keyless_capable(name)),
                 )
         except ProviderError as exc:
-            _record_engine_activity(
-                name, started=provider_started, status="failed", error=exc, activity=activity
-            )
+            _record_engine_activity(name, started=provider_started, status="failed", error=exc, activity=activity)
             errors.append(f"{name}: {exc}")
             category = classify_provider_error(exc)
             failure: dict[str, object] = {
@@ -2258,9 +2257,7 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
                 break
             continue
         except Exception as exc:
-            _record_engine_activity(
-                name, started=provider_started, status="failed", error=exc, activity=activity
-            )
+            _record_engine_activity(name, started=provider_started, status="failed", error=exc, activity=activity)
             raise
         else:
             if rows is None:
@@ -2291,22 +2288,22 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
         if rows:
             attempt_merged = {}
             _merge_results(attempt_merged, rows, name)
-            candidate_results = finalize_results(
-                list(attempt_merged.values()), parsed, count, intent
-            )
+            candidate_results = finalize_results(list(attempt_merged.values()), parsed, count, intent)
             quality = (
                 _assess_search_quality(candidate_results, threshold)
                 if candidate_results
                 else {"average_score": 0.0, "low_quality": True, "flags": [], "low_confidence": True}
             )
-            entry = _ProviderAttempt({
-                "provider": name,
-                "result_count": len(candidate_results),
-                "average_score": quality["average_score"],
-                "low_quality": bool(quality["low_quality"]),
-                "accepted": not bool(quality["low_quality"]) and bool(candidate_results),
-                "flags": quality["flags"],
-            })
+            entry = _ProviderAttempt(
+                {
+                    "provider": name,
+                    "result_count": len(candidate_results),
+                    "average_score": quality["average_score"],
+                    "low_quality": bool(quality["low_quality"]),
+                    "accepted": not bool(quality["low_quality"]) and bool(candidate_results),
+                    "flags": quality["flags"],
+                }
+            )
             provider_attempts.append(entry)
             if candidate_results and not quality["low_quality"]:
                 merged = attempt_merged
@@ -2354,8 +2351,12 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
             skipped.append(item)
     if not used_provider:
         time_meta = _time_filter_metadata(
-            parsed, time_range, attempt_modes, [],
-            used_provider="", access_mode="",
+            parsed,
+            time_range,
+            attempt_modes,
+            [],
+            used_provider="",
+            access_mode="",
         )
         if time_meta is not None:
             out["time_filter"] = time_meta
@@ -2393,45 +2394,50 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
         "flags": final_quality["flags"],
         "provider_attempts": provider_attempts,
     }
-    out.update({
-        "success": True,
-        "provider": used_provider,
-        "engine": used_provider,
-        "results": results,
-        "result_count": len(results),
-        "access_mode": used_mode,
-        "search_quality": search_quality_meta,
-        "low_confidence": low_confidence,
-        "params": {
-            "language": language,
-            "time_range": time_range,
-            "categories": categories,
-            "safesearch": safesearch,
-            "engines": engines,
-            "intent": intent,
-            "need_content": bool(need_content),
-            "operators": {
-                "sites": parsed.sites,
-                "exclude_sites": parsed.exclude_sites,
-                "phrases": parsed.phrases,
-                "exclude_phrases": parsed.exclude_phrases,
-                "exclude_terms": parsed.exclude_terms,
-                "after": parsed.after.isoformat() if parsed.after else "",
-                "before": parsed.before.isoformat() if parsed.before else "",
+    out.update(
+        {
+            "success": True,
+            "provider": used_provider,
+            "engine": used_provider,
+            "results": results,
+            "result_count": len(results),
+            "access_mode": used_mode,
+            "search_quality": search_quality_meta,
+            "low_confidence": low_confidence,
+            "params": {
+                "language": language,
+                "time_range": time_range,
+                "categories": categories,
+                "safesearch": safesearch,
+                "engines": engines,
+                "intent": intent,
+                "need_content": bool(need_content),
+                "operators": {
+                    "sites": parsed.sites,
+                    "exclude_sites": parsed.exclude_sites,
+                    "phrases": parsed.phrases,
+                    "exclude_phrases": parsed.exclude_phrases,
+                    "exclude_terms": parsed.exclude_terms,
+                    "after": parsed.after.isoformat() if parsed.after else "",
+                    "before": parsed.before.isoformat() if parsed.before else "",
+                },
             },
-        },
-    })
+        }
+    )
     time_meta = _time_filter_metadata(
-        parsed, time_range, attempt_modes, [used_provider],
-        used_provider=used_provider, access_mode=used_mode,
+        parsed,
+        time_range,
+        attempt_modes,
+        [used_provider],
+        used_provider=used_provider,
+        access_mode=used_mode,
     )
     if time_meta is not None:
         out["time_filter"] = time_meta
     if requested == "free":
         # 免费优先策略：用户声明的免费来源或自动追加的匿名免 key 来源都不算付费后备。
-        out["fallback_used"] = (
-            used_provider not in free_provider_chain()
-            and not provider_keyless_capable(used_provider)
+        out["fallback_used"] = used_provider not in free_provider_chain() and not provider_keyless_capable(
+            used_provider
         )
     elif requested == "priority":
         # 已过滤掉停用/缺配置来源；只有首个可用来源失败后落到后续来源才算回退。
@@ -2456,25 +2462,62 @@ def _search_web_impl(query, count=10, instance=None, language="", time_range="",
     return out
 
 
-def search_web(query, count=10, instance=None, language="", time_range="",
-               categories="", safesearch=0, engines="", provider="", fallback="",
-               intent="", need_content=False, deadline=None, include_raw=False,
-               fusion_mode="balanced"):
+def search_web(
+    query,
+    count=10,
+    instance=None,
+    language="",
+    time_range="",
+    categories="",
+    safesearch=0,
+    engines="",
+    provider="",
+    fallback="",
+    intent="",
+    need_content=False,
+    deadline=None,
+    include_raw=False,
+    fusion_mode="balanced",
+):
     """统一搜索入口；在原有结果上附加 resultMeta（含真实耗时与降级/质量信号）。"""
     started = time.perf_counter()
     if current_activity() is not None:
         # 已由 MCP 顶层调用建立活动上下文：只补充 provider 尝试，不重复记 call。
         result = _search_web_impl(
-            query, count, instance, language, time_range, categories, safesearch,
-            engines, provider, fallback, intent, need_content, deadline,
-            include_raw, fusion_mode,
+            query,
+            count,
+            instance,
+            language,
+            time_range,
+            categories,
+            safesearch,
+            engines,
+            provider,
+            fallback,
+            intent,
+            need_content,
+            deadline,
+            include_raw,
+            fusion_mode,
         )
     else:
         with activity_call(query, owner=current_owner()) as activity:
             result = _search_web_impl(
-                query, count, instance, language, time_range, categories, safesearch,
-                engines, provider, fallback, intent, need_content, deadline,
-                include_raw, fusion_mode,
+                query,
+                count,
+                instance,
+                language,
+                time_range,
+                categories,
+                safesearch,
+                engines,
+                provider,
+                fallback,
+                intent,
+                need_content,
+                deadline,
+                include_raw,
+                fusion_mode,
             )
             activity.finish_from_result(result)
     config = load_provider_config(strict=False)
@@ -2486,12 +2529,19 @@ def search_web(query, count=10, instance=None, language="", time_range="",
     return attach_result_meta(result, latency_ms=latency_ms)
 
 
-def cmd_search(query, count, instance, language="", time_range="", categories="",
-               safesearch=0, engines="", include_raw=False):
+def cmd_search(
+    query, count, instance, language="", time_range="", categories="", safesearch=0, engines="", include_raw=False
+):
     """CLI 入口：搜索并输出纯 JSON；返回是否成功，供 CLI 设置退出码。"""
     result = search_web(
-        query, count, instance, language=language, time_range=time_range,
-        categories=categories, safesearch=safesearch, engines=engines,
+        query,
+        count,
+        instance,
+        language=language,
+        time_range=time_range,
+        categories=categories,
+        safesearch=safesearch,
+        engines=engines,
         include_raw=include_raw,
     )
     print(json.dumps(result, ensure_ascii=False))
@@ -2539,12 +2589,7 @@ def collect_sitemap_entries(sitemap_url, max_urls=50, recursive=False):
     """
     if not isinstance(sitemap_url, str) or not sitemap_url.startswith(("http://", "https://")):
         raise SitemapError("仅支持 http/https sitemap URL")
-    if (
-        not isinstance(max_urls, int)
-        or isinstance(max_urls, bool)
-        or max_urls < 1
-        or max_urls > 10000
-    ):
+    if not isinstance(max_urls, int) or isinstance(max_urls, bool) or max_urls < 1 or max_urls > 10000:
         raise SitemapError("max_urls 必须是 1-10000 的整数")
     url_error = url_policy_error(sitemap_url)
     if url_error:
@@ -2557,12 +2602,7 @@ def collect_sitemap_entries(sitemap_url, max_urls=50, recursive=False):
     hit_limit = False
     queue = [(sitemap_url, 0)]
     deadline = time.monotonic() + SITEMAP_TOTAL_TIMEOUT
-    while (
-        queue
-        and len(entries) < max_urls
-        and len(visited) < SITEMAP_MAX_FETCHES
-        and time.monotonic() < deadline
-    ):
+    while queue and len(entries) < max_urls and len(visited) < SITEMAP_MAX_FETCHES and time.monotonic() < deadline:
         url, depth = queue.pop(0)
         if url in visited:
             continue
@@ -2631,9 +2671,7 @@ def format_sitemap_text(entries, errors, truncated, max_urls):
 
 def parse_sitemap(sitemap_url, max_urls=50, recursive=False):
     """解析 Sitemap，返回格式化文本；支持 index/urlset 与可选递归展开。"""
-    entries, errors, truncated, _ = collect_sitemap_entries(
-        sitemap_url, max_urls, recursive=recursive
-    )
+    entries, errors, truncated, _ = collect_sitemap_entries(sitemap_url, max_urls, recursive=recursive)
     return format_sitemap_text(entries, errors, truncated, max_urls)
 
 

@@ -22,9 +22,7 @@ import smart3w_rust  # noqa: E402
 
 FIXTURE_PDF = Path(__file__).resolve().parent / "fixtures" / "sample.pdf"
 
-pytestmark = pytest.mark.skipif(
-    not smart3w_rust.available(), reason="smart3w-rs 二进制未构建（cargo build --release）"
-)
+pytestmark = pytest.mark.skipif(not smart3w_rust.available(), reason="smart3w-rs 二进制未构建（cargo build --release）")
 
 
 def test_doctor_reports_ok():
@@ -37,7 +35,7 @@ def test_doctor_reports_ok():
 def test_html_to_markdown_basic():
     html = (
         "<html><head><title>Demo</title></head><body><article>"
-        "<h1>Hello</h1><p>World <a href=\"https://example.com\">link</a></p>"
+        '<h1>Hello</h1><p>World <a href="https://example.com">link</a></p>'
         "<ul><li>a</li><li>b</li></ul></article></body></html>"
     )
     md = smart3w_rust.html_to_markdown(html)
@@ -147,13 +145,11 @@ def test_xlsx_sparse_cells_rejected_before_dense_allocation(tmp_path):
                 text = data.decode("utf-8")
                 start = text.index('<dimension ref="')
                 end = text.index('"', start + len('<dimension ref="'))
-                data = (text[:start] + '<dimension ref="A1:A1"' + text[end + 1:]).encode("utf-8")
+                data = (text[:start] + '<dimension ref="A1:A1"' + text[end + 1 :]).encode("utf-8")
             target.writestr(info, data)
 
     exe = smart3w_rust.binary_path()
-    proc = subprocess.run(
-        [str(exe), "xlsx2md"], input=patched.getvalue(), capture_output=True, timeout=15
-    )
+    proc = subprocess.run([str(exe), "xlsx2md"], input=patched.getvalue(), capture_output=True, timeout=15)
     payload = json.loads(proc.stdout)
     assert payload["ok"] is False
     assert payload["error"].startswith("xlsx table too large:"), payload

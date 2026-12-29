@@ -98,14 +98,24 @@ def make_ui(ui_env, monkeypatch):
             app, registry=registry, limiter=limiter, allow_insecure=allow_insecure, version=__version__
         )
         outer = BearerAuthMiddleware(
-            app, registry, limiter, version=__version__, allow_insecure=allow_insecure,
-            delegate_prefixes=("/ui",), public_redirects={"/": "/ui"},
+            app,
+            registry,
+            limiter,
+            version=__version__,
+            allow_insecure=allow_insecure,
+            delegate_prefixes=("/ui",),
+            public_redirects={"/": "/ui"},
         )
         client = TestClient(outer, base_url="http://testserver.local")
         clients.append(client)
         return SimpleNamespace(
-            client=client, app=app, ui_app=ui_app, outer=outer, registry=registry,
-            limiter=limiter, sessions=ui_app.state.webui_sessions,
+            client=client,
+            app=app,
+            ui_app=ui_app,
+            outer=outer,
+            registry=registry,
+            limiter=limiter,
+            sessions=ui_app.state.webui_sessions,
         )
 
     yield factory
@@ -127,7 +137,7 @@ def test_page_public_has_per_request_nonce_and_hardened_headers(make_ui):
     nonce = re.search(r"script-src 'nonce-([^']+)'", csp).group(1)
     assert len(nonce) >= 16
     assert f"script-src 'nonce-{nonce}'" in csp and f"style-src 'nonce-{nonce}'" in csp
-    assert f"<script nonce=\"{nonce}\">" in first.text
+    assert f'<script nonce="{nonce}">' in first.text
     assert "__CSP_NONCE__" not in first.text
     assert "__SMART3W_VERSION__" not in first.text
     assert "<!--SCRIPT_PLACEHOLDER-->" not in first.text
@@ -231,7 +241,9 @@ def test_outer_bearer_does_not_read_ui_cookie_and_ui_accepts_bearer(make_ui):
 def test_write_requests_require_csrf_header_for_cookie_and_bearer(make_ui):
     env = _logged_in(make_ui)
     client = env.client
-    order_body = {"order": ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao", "anysearch"]}
+    order_body = {
+        "order": ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao", "anysearch"]
+    }
     for headers in ({}, {"X-Smart3W-UI": "0"}, {"X-Smart3W-UI": ""}, {"Origin": "https://evil.example"}):
         response = client.post("/ui/api/order", json=order_body, headers=headers)
         assert response.status_code == 403, response.text
@@ -473,9 +485,7 @@ def test_session_store_per_owner_quota_does_not_evict_other_owners():
 
 def test_session_store_total_capacity_only_rotates_same_owner_and_rejects_new_owner():
     now = [1000.0]
-    store = ui.WebUISessionStore(
-        ttl_seconds=60, max_sessions=1, clock=lambda: now[0], max_total_sessions=2
-    )
+    store = ui.WebUISessionStore(ttl_seconds=60, max_sessions=1, clock=lambda: now[0], max_total_sessions=2)
     bob = store.create("bob")
     carol = store.create("carol")
     with pytest.raises(ui.WebUISessionCapacityError):
@@ -618,10 +628,30 @@ def test_order_update_persists_and_reorders_provider_cards(make_ui, ui_env):
     state = other.client.get("/ui/api/state").json()
     assert state["order"] == order and state["order_source"] == "webui"
     # 别名输入规范化为正式名。
-    aliased = ["exa-search", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao-search", "any-search", "searx"]
+    aliased = [
+        "exa-search",
+        "deepseek",
+        "tavily",
+        "brave",
+        "firecrawl",
+        "yuanbao",
+        "doubao-search",
+        "any-search",
+        "searx",
+    ]
     response = other.client.post("/ui/api/order", json={"order": aliased}, headers=CSRF)
     assert response.status_code == 200
-    assert response.json()["state"]["order"] == ["exa", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao", "anysearch", "searxng"]
+    assert response.json()["state"]["order"] == [
+        "exa",
+        "deepseek",
+        "tavily",
+        "brave",
+        "firecrawl",
+        "yuanbao",
+        "doubao",
+        "anysearch",
+        "searxng",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -704,7 +734,9 @@ def test_free_providers_update_empty_override_aliases_and_validation(make_ui, mo
     response = client.post("/ui/api/free-providers", json={"providers": []}, headers=CSRF)
     assert response.status_code == 200
     state = response.json()["state"]
-    assert state["free"]["providers"] == [] and state["free"]["source"] == "webui" and state["free"]["env_value"] == "exa"
+    assert (
+        state["free"]["providers"] == [] and state["free"]["source"] == "webui" and state["free"]["env_value"] == "exa"
+    )
     for bad in ({"providers": "exa"}, {"providers": ["exa", "nope"]}, {"providers": [1]}, {}):
         response = client.post("/ui/api/free-providers", json=bad, headers=CSRF)
         assert response.status_code in (400, 409) and response.json()["success"] is False
@@ -756,11 +788,16 @@ def test_add_key_masks_secret_supports_multiple_and_rejects_duplicates(make_ui, 
     response = client.post("/ui/api/providers/exa/keys", json={"key": second}, headers=CSRF)
     assert response.status_code == 200 and second not in response.text
     exa = _provider(response.json()["state"], "exa")
-    assert exa["key_count"] == 2 and [item["fingerprint"] for item in exa["keys"]] == [key_fingerprint("exa", first), key_fingerprint("exa", second)]
+    assert exa["key_count"] == 2 and [item["fingerprint"] for item in exa["keys"]] == [
+        key_fingerprint("exa", first),
+        key_fingerprint("exa", second),
+    ]
     # 写入的密钥保存在受控配置文件中，可用其他 provider 独立管理。
     saved = json.loads(ui_env.read_text(encoding="utf-8"))
     assert saved["keys"]["exa"] == [first, second]
-    response = client.post("/ui/api/providers/firecrawl-search/keys", json={"key": "firecrawl-unit-secret-0000000001"}, headers=CSRF)
+    response = client.post(
+        "/ui/api/providers/firecrawl-search/keys", json={"key": "firecrawl-unit-secret-0000000001"}, headers=CSRF
+    )
     assert response.status_code == 200
     state = response.json()["state"]
     assert _provider(state, "firecrawl")["key_count"] == 1 and _provider(state, "firecrawl")["available"] is True
@@ -825,9 +862,13 @@ def test_add_key_validation_and_error_codes(make_ui):
         response = client.post(f"/ui/api/providers/{path}/keys", json={"key": "anything-123456"}, headers=CSRF)
         assert response.status_code == (400 if path == "searxng" else 404)
         assert response.json()["error_code"] == ("KEY_NOT_APPLICABLE" if path == "searxng" else "UNKNOWN_PROVIDER")
-    response = client.post("/ui/api/providers/tavily/keys", content="key=abc", headers={**CSRF, "Content-Type": "text/plain"})
+    response = client.post(
+        "/ui/api/providers/tavily/keys", content="key=abc", headers={**CSRF, "Content-Type": "text/plain"}
+    )
     assert response.status_code == 415
-    response = client.post("/ui/api/providers/tavily/keys", content=b"not json", headers={**CSRF, "Content-Type": "application/json"})
+    response = client.post(
+        "/ui/api/providers/tavily/keys", content=b"not json", headers={**CSRF, "Content-Type": "application/json"}
+    )
     assert response.status_code == 400 and response.json()["error_code"] == "INVALID_JSON"
     assert _provider(client.get("/ui/api/state").json(), "tavily")["key_count"] == 1
 
@@ -898,7 +939,14 @@ def test_provider_connection_test_endpoint_uses_canonical_name_and_fingerprint(m
     assert added.status_code == 200, added.text
     fp = _provider(added.json()["state"], "yuanbao")["keys"][0]["fingerprint"]
     calls = []
-    result = {"success": True, "provider": "yuanbao", "ok": True, "message": "连接正常", "latency_ms": 12, "key_fingerprint": fp}
+    result = {
+        "success": True,
+        "provider": "yuanbao",
+        "ok": True,
+        "message": "连接正常",
+        "latency_ms": 12,
+        "key_fingerprint": fp,
+    }
 
     def fake_test(name, fingerprint):
         calls.append((name, fingerprint))
@@ -912,7 +960,9 @@ def test_provider_connection_test_endpoint_uses_canonical_name_and_fingerprint(m
     assert response.status_code == 200 and calls[-1] == ("exa", "")
     response = client.post("/ui/api/providers/yuanbao/test", json={"fingerprint": None}, headers=CSRF)
     assert response.status_code == 200 and calls[-1] == ("yuanbao", "")
-    response = client.post("/ui/api/providers/searxng/test", headers={**CSRF, "Content-Type": "application/json"}, content=b"{}")
+    response = client.post(
+        "/ui/api/providers/searxng/test", headers={**CSRF, "Content-Type": "application/json"}, content=b"{}"
+    )
     assert response.status_code == 200 and calls[-1] == ("searxng", "")
     count = len(calls)
     for fingerprint in ("short", "0123456789abcdeg", 123, "0123456789ABCDEF"):
@@ -931,7 +981,11 @@ def test_provider_connection_test_endpoint_uses_canonical_name_and_fingerprint(m
     assert make_ui().client.post("/ui/api/providers/exa/test", json={}, headers=CSRF).status_code == 401
     assert len(calls) == count
     # 测试失败结果应原样透传（不改变已保存密钥）。
-    monkeypatch.setattr(ui, "test_provider_connection", lambda name, fingerprint: {"success": False, "provider": name, "ok": False, "message": "密钥无效"})
+    monkeypatch.setattr(
+        ui,
+        "test_provider_connection",
+        lambda name, fingerprint: {"success": False, "provider": name, "ok": False, "message": "密钥无效"},
+    )
     failed = client.post("/ui/api/providers/yuanbao/test", json={"fingerprint": fp}, headers=CSRF)
     assert failed.status_code == 200 and failed.json()["success"] is False and failed.json()["message"] == "密钥无效"
     assert _provider(client.get("/ui/api/state").json(), "yuanbao")["key_count"] == 1
@@ -1056,9 +1110,12 @@ def test_searxng_instance_endpoint_rejects_bad_requests_without_writing(make_ui,
     # 写入需要登录与 CSRF；未登录的请求即使带 CSRF 也不能改地址。
     denied = client.post("/ui/api/searxng-instance", json={"url": "https://evil.example.com"})
     assert denied.status_code == 403 and denied.json()["error_code"] == "CSRF_REQUIRED"
-    assert make_ui().client.post(
-        "/ui/api/searxng-instance", json={"url": "https://evil.example.com"}, headers=CSRF
-    ).status_code == 401
+    assert (
+        make_ui()
+        .client.post("/ui/api/searxng-instance", json={"url": "https://evil.example.com"}, headers=CSRF)
+        .status_code
+        == 401
+    )
     assert not ui_env.exists()
 
 
@@ -1142,9 +1199,7 @@ def test_runtime_settings_state_update_reset_and_validation(make_ui, ui_env):
     # 单字段 null 清除覆盖；其他字段及其他 WebUI 配置保持不变。
     order = client.post("/ui/api/order", json={"order": list(reversed(DEFAULT_ORDER))}, headers=CSRF)
     assert order.status_code == 200
-    cleared = client.post(
-        "/ui/api/runtime-settings", json={"updates": {"search_count": None}}, headers=CSRF
-    )
+    cleared = client.post("/ui/api/runtime-settings", json={"updates": {"search_count": None}}, headers=CSRF)
     assert cleared.status_code == 200, cleared.text
     fields_after = {field["key"]: field for field in cleared.json()["state"]["runtime"]["fields"]}
     assert fields_after["search_count"]["value"] == 10
@@ -1156,18 +1211,17 @@ def test_runtime_settings_state_update_reset_and_validation(make_ui, ui_env):
 
     # 写入需要登录与 CSRF；被拒绝的请求不改配置。
     before = ui_env.read_bytes()
-    assert client.post(
-        "/ui/api/runtime-settings", json={"updates": {"fetch_timeout": 40}}
-    ).status_code == 403
-    assert make_ui().client.post(
-        "/ui/api/runtime-settings", json={"updates": {"fetch_timeout": 40}}, headers=CSRF
-    ).status_code == 401
+    assert client.post("/ui/api/runtime-settings", json={"updates": {"fetch_timeout": 40}}).status_code == 403
+    assert (
+        make_ui()
+        .client.post("/ui/api/runtime-settings", json={"updates": {"fetch_timeout": 40}}, headers=CSRF)
+        .status_code
+        == 401
+    )
     assert ui_env.read_bytes() == before
 
 
-def test_provider_usage_query_endpoint_is_auth_csrf_protected_and_read_only(
-    make_ui, monkeypatch, ui_env
-):
+def test_provider_usage_query_endpoint_is_auth_csrf_protected_and_read_only(make_ui, monkeypatch, ui_env):
     calls = []
 
     def fake_query_all_usage():
@@ -1247,9 +1301,7 @@ def test_provider_usage_query_endpoint_is_auth_csrf_protected_and_read_only(
     # 未带 CSRF 或未登录时不会触发任何上游额度请求。
     denied = client.post("/ui/api/provider-usage/query", json={})
     assert denied.status_code == 403 and denied.json()["error_code"] == "CSRF_REQUIRED"
-    unauthenticated = make_ui().client.post(
-        "/ui/api/provider-usage/query", json={}, headers=CSRF
-    )
+    unauthenticated = make_ui().client.post("/ui/api/provider-usage/query", json={}, headers=CSRF)
     assert unauthenticated.status_code == 401
     assert len(calls) == before_calls
 
@@ -1297,14 +1349,24 @@ def test_unified_quota_panel_markup_and_source_labels(make_ui):
     assert page.count('aria-labelledby="quota-title"') == 1
     assert page.count('id="quota-refresh-btn"') == 1
     for legacy in (
-        'id="local-quota-title"', 'id="local-quota-list"', 'id="local-quota-refresh-btn"',
-        'id="usage-title"', 'id="usage-list"', 'id="usage-query-btn"', 'id="usage-status"',
-        "renderLocalQuota", "refreshLocalQuota", "clearLocalQuota", "renderUsage", "queryUsage", "clearUsage",
+        'id="local-quota-title"',
+        'id="local-quota-list"',
+        'id="local-quota-refresh-btn"',
+        'id="usage-title"',
+        'id="usage-list"',
+        'id="usage-query-btn"',
+        'id="usage-status"',
+        "renderLocalQuota",
+        "refreshLocalQuota",
+        "clearLocalQuota",
+        "renderUsage",
+        "queryUsage",
+        "clearUsage",
     ):
         assert legacy not in page, legacy
     assert page.index('id="quota-title"') < page.index('id="quota-refresh-btn"') < page.index('id="quota-list"')
     assert 'id="quota-refresh-btn" type="button"' in page
-    assert "quotaRefreshBtn.addEventListener(\"click\", refreshQuota)" in page
+    assert 'quotaRefreshBtn.addEventListener("click", refreshQuota)' in page
     assert "buildQuotaRows(quota, usage)" in page
     assert "renderQuota();" in page
     assert "GET /api/state" not in page  # 只应通过 api('/api/state') 调用
@@ -1317,9 +1379,7 @@ def test_unified_quota_panel_markup_and_source_labels(make_ui):
     assert not re.search(r"\sstyle\s*=", page)
 
 
-def test_local_quota_state_tracks_confirmed_usage_without_counting_dashboard_reads(
-    make_ui, monkeypatch, ui_env
-):
+def test_local_quota_state_tracks_confirmed_usage_without_counting_dashboard_reads(make_ui, monkeypatch, ui_env):
     _freeze_quota_clock(monkeypatch)
     client = _logged_in(make_ui).client
     initial = client.get("/ui/api/state")
@@ -1331,7 +1391,9 @@ def test_local_quota_state_tracks_confirmed_usage_without_counting_dashboard_rea
     assert "非官方实时余额" in initial_quota["notice"] and "以服务商控制台为准" in initial_quota["notice"]
     assert [item["key"] for item in initial_quota["items"]] == ["yuanbao", "doubao", "anysearch"]
     assert [(item["limit"], item["used"], item["remaining"]) for item in initial_quota["items"]] == [
-        (2000, 0, 2000), (500, 0, 500), (2000, 0, 2000)
+        (2000, 0, 2000),
+        (500, 0, 500),
+        (2000, 0, 2000),
     ]
     assert all(item["estimate_only"] is True and item["official"] is False for item in initial_quota["items"])
     assert initial_quota["generated_at"] == QUOTA_NOW.isoformat()
@@ -1371,7 +1433,9 @@ def test_local_quota_state_tracks_confirmed_usage_without_counting_dashboard_rea
     for _ in range(3):
         refreshed = client.get("/ui/api/state").json()
         assert [(i["key"], i["used"]) for i in refreshed["local_quota"]["items"]] == [
-            ("yuanbao", 1), ("doubao", 5), ("anysearch", 4)
+            ("yuanbao", 1),
+            ("doubao", 5),
+            ("anysearch", 4),
         ]
     assert not ui_env.exists()
     ledger_file = quota_ledger.quota_ledger_path()
@@ -1415,54 +1479,54 @@ def test_local_quota_state_is_not_exposed_without_login(make_ui):
 
 
 def test_cache_metrics_panel_markup_and_page_hooks(make_ui):
-    page = make_ui().client.get('/ui/').text
-    for element_id in ('cache-metrics-title', 'cache-metrics-summary', 'cache-metrics-grid', 'cache-metrics-events'):
+    page = make_ui().client.get("/ui/").text
+    for element_id in ("cache-metrics-title", "cache-metrics-summary", "cache-metrics-grid", "cache-metrics-events"):
         assert f'id="{element_id}"' in page
-    for hook in ('renderCacheMetrics', 'cacheMetricsGrid', 'cacheMetricsSummary', 'cacheMetricsEvents'):
+    for hook in ("renderCacheMetrics", "cacheMetricsGrid", "cacheMetricsSummary", "cacheMetricsEvents"):
         assert hook in page
-    assert '抓取缓存与回源指标' in page
-    assert 'renderCacheMetrics(data.cache_metrics)' in page
+    assert "抓取缓存与回源指标" in page
+    assert "renderCacheMetrics(data.cache_metrics)" in page
 
 
 def test_cache_metrics_state_reports_shared_stats_without_cached_content_or_keys(make_ui, ui_env, monkeypatch):
     import smart3w_cache_metrics as metrics
     from smart3w_fetch_cache import PersistentFetchCache
 
-    cache_file = ui_env.parent / 'shared_cache.json'
-    monkeypatch.setenv('SMART3W_FETCH_CACHE_FILE', str(cache_file))
-    secret_body = 'CACHED_BODY_SHOULD_NEVER_APPEAR_IN_STATE'
-    secret_key = 'provider-key-should-never-appear-0123456789'
-    monkeypatch.setenv('EXA_API_KEY', secret_key)
+    cache_file = ui_env.parent / "shared_cache.json"
+    monkeypatch.setenv("SMART3W_FETCH_CACHE_FILE", str(cache_file))
+    secret_body = "CACHED_BODY_SHOULD_NEVER_APPEAR_IN_STATE"
+    secret_key = "provider-key-should-never-appear-0123456789"
+    monkeypatch.setenv("EXA_API_KEY", secret_key)
     from smart3w_runtime_settings import set_runtime_settings
 
     metrics.reset_metrics()
     try:
-        set_runtime_settings({'cache_max_entries': 3})
+        set_runtime_settings({"cache_max_entries": 3})
         store = PersistentFetchCache(cache_file, max_entries=3)
-        assert store.put('unit-key', {'success': True, 'url': 'https://example.test/private', 'content': secret_body})
-        assert store.lookup('unit-key') is not None
-        assert store.record_event('revalidated', 2)
+        assert store.put("unit-key", {"success": True, "url": "https://example.test/private", "content": secret_body})
+        assert store.lookup("unit-key") is not None
+        assert store.record_event("revalidated", 2)
         metrics.record_event(metrics.EVENT_FETCH_REQUEST)
         metrics.record_event(metrics.EVENT_MEMORY_HIT)
-        response = _logged_in(make_ui).client.get('/ui/api/state')
+        response = _logged_in(make_ui).client.get("/ui/api/state")
         assert response.status_code == 200
-        snap = response.json()['cache_metrics']
-        assert snap['persistent_cache_enabled'] is True
-        runtime_fields = {f['key']: f for f in response.json()['runtime']['fields']}
-        assert runtime_fields['cache_max_entries']['value'] == 3
-        assert snap['events']['fetch_request'] == 1
-        assert snap['events']['memory_hit'] == 1
-        assert snap['rates']['cache_hit_rate'] == 1.0
-        assert snap['rates']['fresh_hit_rate'] == 1.0
-        assert snap['rates']['memory_hit_rate'] == 1.0
-        assert snap['rates']['disk_hit_rate'] == 0.0
-        assert snap['rates']['upstream_request_rate'] == 0.0
-        shared = snap['store']
-        assert shared['entries'] == 1 and shared['max_entries'] == 3
-        assert shared['lookup_hits'] == 1 and shared['stores'] == 1
-        assert shared['events']['revalidated'] == 2
+        snap = response.json()["cache_metrics"]
+        assert snap["persistent_cache_enabled"] is True
+        runtime_fields = {f["key"]: f for f in response.json()["runtime"]["fields"]}
+        assert runtime_fields["cache_max_entries"]["value"] == 3
+        assert snap["events"]["fetch_request"] == 1
+        assert snap["events"]["memory_hit"] == 1
+        assert snap["rates"]["cache_hit_rate"] == 1.0
+        assert snap["rates"]["fresh_hit_rate"] == 1.0
+        assert snap["rates"]["memory_hit_rate"] == 1.0
+        assert snap["rates"]["disk_hit_rate"] == 0.0
+        assert snap["rates"]["upstream_request_rate"] == 0.0
+        shared = snap["store"]
+        assert shared["entries"] == 1 and shared["max_entries"] == 3
+        assert shared["lookup_hits"] == 1 and shared["stores"] == 1
+        assert shared["events"]["revalidated"] == 2
         assert secret_body not in response.text and secret_key not in response.text
-        assert 'example.test/private' not in response.text
+        assert "example.test/private" not in response.text
     finally:
         metrics.reset_metrics()
 
@@ -1470,34 +1534,41 @@ def test_cache_metrics_state_reports_shared_stats_without_cached_content_or_keys
 def test_cache_metrics_state_is_auth_protected_and_defaults_disabled(make_ui, monkeypatch):
     import smart3w_cache_metrics as metrics
 
-    monkeypatch.delenv('SMART3W_FETCH_CACHE_FILE', raising=False)
+    monkeypatch.delenv("SMART3W_FETCH_CACHE_FILE", raising=False)
     metrics.reset_metrics()
     try:
         metrics.record_event(metrics.EVENT_FETCH_REQUEST)
-        response = _logged_in(make_ui).client.get('/ui/api/state')
-        snap = response.json()['cache_metrics']
-        assert snap['persistent_cache_enabled'] is False
-        assert 'store' not in snap
-        assert snap['events']['fetch_request'] == 1
-        assert snap['rates']['upstream_request_rate'] == 0.0
-        assert snap['rates']['cache_hit_rate'] == 0.0
-        for key in ('memory_hit_rate', 'disk_hit_rate', 'revalidated_rate', 'coalesced_rate', 'fresh_hit_rate', 'origin_body_rate'):
-            assert snap['rates'][key] == 0.0
-        assert snap['rates']['not_modified_rate'] is None
-        anonymous = make_ui().client.get('/ui/api/state')
-        assert anonymous.status_code == 401 and 'cache_metrics' not in anonymous.text
+        response = _logged_in(make_ui).client.get("/ui/api/state")
+        snap = response.json()["cache_metrics"]
+        assert snap["persistent_cache_enabled"] is False
+        assert "store" not in snap
+        assert snap["events"]["fetch_request"] == 1
+        assert snap["rates"]["upstream_request_rate"] == 0.0
+        assert snap["rates"]["cache_hit_rate"] == 0.0
+        for key in (
+            "memory_hit_rate",
+            "disk_hit_rate",
+            "revalidated_rate",
+            "coalesced_rate",
+            "fresh_hit_rate",
+            "origin_body_rate",
+        ):
+            assert snap["rates"][key] == 0.0
+        assert snap["rates"]["not_modified_rate"] is None
+        anonymous = make_ui().client.get("/ui/api/state")
+        assert anonymous.status_code == 401 and "cache_metrics" not in anonymous.text
     finally:
         metrics.reset_metrics()
 
 
 def test_activity_panel_markup_and_page_hooks(make_ui):
-    page = make_ui().client.get('/ui/').text
-    for element_id in ('activity-title', 'activity-summary', 'activity-grid', 'activity-list', 'activity-events'):
+    page = make_ui().client.get("/ui/").text
+    for element_id in ("activity-title", "activity-summary", "activity-grid", "activity-list", "activity-events"):
         assert f'id="{element_id}"' in page
-    for hook in ('renderActivity', 'activityGrid', 'activitySummary', 'activityList', 'activityEvents'):
+    for hook in ("renderActivity", "activityGrid", "activitySummary", "activityList", "activityEvents"):
         assert hook in page
-    assert '搜索活动轨迹' in page
-    assert 'renderActivity(data.activity)' in page
+    assert "搜索活动轨迹" in page
+    assert "renderActivity(data.activity)" in page
     # 活动数据只经认证后的 /api/state 返回，页面静态 HTML 不内嵌事件。
     assert '"activity":' not in page
 
@@ -1505,30 +1576,30 @@ def test_activity_panel_markup_and_page_hooks(make_ui):
 def test_activity_state_is_auth_protected_and_redacted(make_ui, monkeypatch):
     import smart3w_activity as activity
 
-    monkeypatch.delenv('SMART3W_ACTIVITY_LOG', raising=False)
+    monkeypatch.delenv("SMART3W_ACTIVITY_LOG", raising=False)
     activity.reset_activity()
-    long_query = 'alpha beta gamma delta ' * 12 + 'FULL_QUERY_TAIL_MARKER'
-    secret_value = 'WEBUI_ACTIVITY_SECRET_VALUE_42'
+    long_query = "alpha beta gamma delta " * 12 + "FULL_QUERY_TAIL_MARKER"
+    secret_value = "WEBUI_ACTIVITY_SECRET_VALUE_42"
     try:
-        with activity.activity_call(long_query + ' api_key=' + secret_value, owner=token_owner(TOKEN)) as call:
-            activity.record_engine('tavily', status='ok', result_count=2, latency_ms=12)
-            call.finish(status='ok', result_count=2, provider='tavily', latency_ms=18)
-        anonymous = make_ui().client.get('/ui/api/state')
-        assert anonymous.status_code == 401 and 'activity' not in anonymous.text
-        response = _logged_in(make_ui).client.get('/ui/api/state')
+        with activity.activity_call(long_query + " api_key=" + secret_value, owner=token_owner(TOKEN)) as call:
+            activity.record_engine("tavily", status="ok", result_count=2, latency_ms=12)
+            call.finish(status="ok", result_count=2, provider="tavily", latency_ms=18)
+        anonymous = make_ui().client.get("/ui/api/state")
+        assert anonymous.status_code == 401 and "activity" not in anonymous.text
+        response = _logged_in(make_ui).client.get("/ui/api/state")
         assert response.status_code == 200
-        snap = response.json()['activity']
-        assert snap['enabled'] is True
-        assert snap['totals']['calls'] == 1 and snap['totals']['engines'] == 1
-        kinds = {item['kind'] for item in snap['recent']}
-        assert kinds == {'call', 'engine'}
-        call_record = next(item for item in snap['recent'] if item['kind'] == 'call')
-        assert call_record['queryPreview'].endswith('…')
-        assert len(call_record['queryPreview']) <= 80
+        snap = response.json()["activity"]
+        assert snap["enabled"] is True
+        assert snap["totals"]["calls"] == 1 and snap["totals"]["engines"] == 1
+        kinds = {item["kind"] for item in snap["recent"]}
+        assert kinds == {"call", "engine"}
+        call_record = next(item for item in snap["recent"] if item["kind"] == "call")
+        assert call_record["queryPreview"].endswith("…")
+        assert len(call_record["queryPreview"]) <= 80
         assert long_query not in response.text
-        assert 'FULL_QUERY_TAIL_MARKER' not in response.text
+        assert "FULL_QUERY_TAIL_MARKER" not in response.text
         assert secret_value not in response.text
-        assert 'results' not in snap and 'content' not in snap
+        assert "results" not in snap and "content" not in snap
     finally:
         activity.reset_activity()
 

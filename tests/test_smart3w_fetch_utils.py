@@ -23,10 +23,7 @@ from smart3w_fetch_utils import (  # noqa: E402
 
 
 def test_normalize_url_lowercases_strips_tracking_and_sorts_query():
-    assert (
-        normalize_url("HTTP://Example.COM:80/a?b=2&utm_source=x&a=1#frag")
-        == "http://example.com/a?a=1&b=2"
-    )
+    assert normalize_url("HTTP://Example.COM:80/a?b=2&utm_source=x&a=1#frag") == "http://example.com/a?a=1&b=2"
 
 
 def test_normalize_url_keeps_non_default_port_and_path():
@@ -225,7 +222,9 @@ def test_ssrf_blocked_fails_closed_when_proxy_dns_resolution_fails(monkeypatch):
     monkeypatch.delenv("SMART3W_TRUST_PROXY_DNS", raising=False)
     monkeypatch.delenv("NO_PROXY", raising=False)
     monkeypatch.delenv("no_proxy", raising=False)
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: (_ for _ in ()).throw(socket.gaierror("dns failed")))
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *args, **kwargs: (_ for _ in ()).throw(socket.gaierror("dns failed"))
+    )
 
     err = ssrf_blocked("https://internal.example.com/")
     assert err is not None
@@ -237,7 +236,9 @@ def test_ssrf_blocked_fails_closed_for_standard_proxy_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HTTP_PROXY", "http://proxy:8080")
     monkeypatch.delenv("SMART3W_TRUST_PROXY_DNS", raising=False)
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: (_ for _ in ()).throw(socket.gaierror("dns failed")))
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *args, **kwargs: (_ for _ in ()).throw(socket.gaierror("dns failed"))
+    )
 
     err = ssrf_blocked("https://internal.example.com/")
     assert err is not None
@@ -337,9 +338,7 @@ def test_ttl_cache_zero_ttl_disables_cache():
 def test_robots_uses_origin_with_port(monkeypatch):
     checker = RobotsChecker(ttl=1000)
     calls = []
-    monkeypatch.setattr(
-        checker, "_load", lambda scheme, origin: calls.append((scheme, origin)) or None
-    )
+    monkeypatch.setattr(checker, "_load", lambda scheme, origin: calls.append((scheme, origin)) or None)
     assert checker.allows("http://example.com:8080/x") is True
     assert checker.allows("http://example.com/y") is True
     assert calls == [("http", "example.com:8080"), ("http", "example.com")]
@@ -393,9 +392,7 @@ def test_policy_redirect_handler_blocks_private_redirect():
     handler = PolicyRedirectHandler()
     req = urllib.request.Request("https://example.com/robots.txt")
     try:
-        handler.redirect_request(
-            req, None, 302, "Found", {}, "http://127.0.0.1/robots.txt"
-        )
+        handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/robots.txt")
     except urllib.error.HTTPError as exc:
         assert exc.code == 403
     else:

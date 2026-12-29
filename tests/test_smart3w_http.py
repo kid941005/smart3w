@@ -134,9 +134,7 @@ def test_blocked_url_reason_distinguishes_policy_and_robots(local_server, tmp_pa
     real_policy_check = smart3w_http._url_policy_error
     monkeypatch.setattr(smart3w_http, "_url_policy_error", lambda url: f"主机不在允许列表: {url}")
     with pytest.raises(smart3w_http.BlockedURLError) as policy_exc:
-        smart3w_http.fetch_url(
-            "https://robots.example/page", str(tmp_path / "policy.html"), engine="curl"
-        )
+        smart3w_http.fetch_url("https://robots.example/page", str(tmp_path / "policy.html"), engine="curl")
     assert policy_exc.value.reason == "policy"
     monkeypatch.setattr(smart3w_http, "_url_policy_error", real_policy_check)
 
@@ -199,9 +197,7 @@ def test_pinned_ip_prefers_public_resolution(monkeypatch):
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("ALL_PROXY", raising=False)
     monkeypatch.setenv("SMART3W_DNS_PIN", "1")
-    monkeypatch.setattr(
-        smart3w_http, "resolve_target_ips", lambda host: ["10.0.0.1", "93.184.216.34"]
-    )
+    monkeypatch.setattr(smart3w_http, "resolve_target_ips", lambda host: ["10.0.0.1", "93.184.216.34"])
 
     assert smart3w_http._pinned_ip_for("https://example.com/a") == "93.184.216.34"
 
@@ -231,9 +227,20 @@ def test_pinned_ip_disabled_by_env(monkeypatch):
 
 def _clean_proxy_env(monkeypatch):
     for name in (
-        "SMART3W_PROXY_URL", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",
-        "NO_PROXY", "no_proxy", "SMART3W_ALLOW_PRIVATE_IPS", "SMART3W_ALLOWED_HOSTS", "SMART3W_ALLOW_UNRESOLVED",
-        "SMART3W_TRUST_PROXY_DNS", "SMART3W_DNS_PIN",
+        "SMART3W_PROXY_URL",
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "SMART3W_ALLOW_PRIVATE_IPS",
+        "SMART3W_ALLOWED_HOSTS",
+        "SMART3W_ALLOW_UNRESOLVED",
+        "SMART3W_TRUST_PROXY_DNS",
+        "SMART3W_DNS_PIN",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -293,12 +300,18 @@ def test_curl_engine_ip_literal_does_not_need_resolve_override(tmp_path, monkeyp
 
     _clean_proxy_env(monkeypatch)
     monkeypatch.setenv("SMART3W_DNS_PIN", "1")
-    monkeypatch.setattr(smart3w_http, "resolve_target_ips", lambda host: (_ for _ in ()).throw(AssertionError("IP literal must not resolve")))
+    monkeypatch.setattr(
+        smart3w_http,
+        "resolve_target_ips",
+        lambda host: (_ for _ in ()).throw(AssertionError("IP literal must not resolve")),
+    )
     commands = []
 
     def fake_run(cmd, capture_output=True, text=True, timeout=None):
         commands.append(list(cmd))
-        Path(cmd[cmd.index("-D") + 1]).write_text("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n", encoding="utf-8")
+        Path(cmd[cmd.index("-D") + 1]).write_text(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n", encoding="utf-8"
+        )
         Path(cmd[cmd.index("-o") + 1]).write_text("LITERAL-OK", encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="200", stderr="")
 

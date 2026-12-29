@@ -36,7 +36,7 @@ def test_compressor_rejects_rust_script_leak_in_favor_of_visible_dom(monkeypatch
     )
     html = (
         "<!doctype html><html><head><title>Quotes to Scrape</title></head><body>"
-        "<h1>Quotes to Scrape</h1><main class=\"quotes\">" + paragraphs + "</main>"
+        '<h1>Quotes to Scrape</h1><main class="quotes">' + paragraphs + "</main>"
         '<div id="loading" style="display:none">Loading...</div>'
         "<footer>Quotes by GoodReads.com</footer>" + script + "</body></html>"
     )
@@ -44,12 +44,10 @@ def test_compressor_rejects_rust_script_leak_in_favor_of_visible_dom(monkeypatch
     output = tmp_path / "rendered.md"
     source.write_text(html, encoding="utf-8")
     visible_markdown = "# Quotes to Scrape\n\n" + "\n\n".join(
-        f"Visible quotation number {index}: knowledge grows when it is shared thoughtfully."
-        for index in range(1, 9)
+        f"Visible quotation number {index}: knowledge grows when it is shared thoughtfully." for index in range(1, 9)
     )
     leaked_rust = (
-        visible_markdown
-        + "\n\n$(function(){ var page = 1, hasNextPage = true; function appendQuotes(quotes) {"
+        visible_markdown + "\n\n$(function(){ var page = 1, hasNextPage = true; function appendQuotes(quotes) {"
         " updatePage(quotes, heightDiff); } function updatePage(pageItems, pageHeightDiff) {"
         " scrollTop = pageItems.length; } });"
     )
@@ -65,9 +63,9 @@ def test_compressor_rejects_rust_script_leak_in_favor_of_visible_dom(monkeypatch
 def test_inline_json_string_values_are_not_mistaken_for_js_code_leak():
     html = (
         "<html><body><h1>Quotes</h1>"
-        "<script>var data = [{\"author\": {\"goodreads_link\": \"/author/1\"}, "
-        "\"tags\": [\"inspirational\", \"paraphrased\"], "
-        "\"text\": \"absolutely everything is intolerably ridiculous\"}]; </script>"
+        '<script>var data = [{"author": {"goodreads_link": "/author/1"}, '
+        '"tags": ["inspirational", "paraphrased"], '
+        '"text": "absolutely everything is intolerably ridiculous"}]; </script>'
         "</body></html>"
     )
     assert core._leaks_hidden_script("Visible quotes", html) is False
@@ -76,7 +74,7 @@ def test_inline_json_string_values_are_not_mistaken_for_js_code_leak():
         'var data = [{"author": {"goodreads_link": "/author/1"}, '
         '"tags": ["inspirational", "paraphrased"], '
         '"text": "absolutely everything is intolerably ridiculous"}];\n'
-        'Albert Einstein wrote that the world is worth observing carefully and sharing with future readers. '
+        "Albert Einstein wrote that the world is worth observing carefully and sharing with future readers. "
     ) * 3
     assert core._leaks_hidden_script(candidate, html) is False
 

@@ -7,8 +7,7 @@ from smart3w_query import matches_result, parse_query
 
 def test_parse_query_operators():
     parsed = parse_query(
-        'site:example.com python -site:evil.com "exact phrase" -spam '
-        "lang:en after:2024-01 before:2025-06"
+        'site:example.com python -site:evil.com "exact phrase" -spam lang:en after:2024-01 before:2025-06'
     )
 
     assert parsed.sites == ["example.com"]
@@ -39,9 +38,7 @@ def test_parse_query_ignores_invalid_dates_and_empty_site():
 
 
 def test_matches_result_site_phrase_exclude_and_date():
-    parsed = parse_query(
-        'site:example.com -site:evil.com "exact phrase" -spam after:2024-01 before:2025-06'
-    )
+    parsed = parse_query('site:example.com -site:evil.com "exact phrase" -spam after:2024-01 before:2025-06')
     good = {
         "title": "exact phrase python",
         "url": "https://docs.example.com/post",

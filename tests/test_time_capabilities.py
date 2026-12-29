@@ -225,9 +225,7 @@ def test_exa_capabilities_depend_on_access_mode():
     keyed = tc.time_filter_capability("exa", clean, "3d", access_mode="authenticated")
     assert keyed["level"] == "exact"
     assert keyed["fields"] == ["startPublishedDate", "endPublishedDate"]
-    keyed_after_only = tc.time_filter_capability(
-        "exa", parse_query("hi after:2026-01-01"), "", access_mode="keyed"
-    )
+    keyed_after_only = tc.time_filter_capability("exa", parse_query("hi after:2026-01-01"), "", access_mode="keyed")
     assert keyed_after_only["level"] == "exact" and keyed_after_only["fields"] == ["startPublishedDate"]
     anon = tc.time_filter_capability("exa", clean, "3d", access_mode="anonymous")
     assert anon["level"] == "approximate" and anon["fields"] == [] and anon["supports"] is True
@@ -292,10 +290,18 @@ def test_rank_chain_by_time_is_stable_and_access_mode_aware():
     clean = parse_query("hi")
     chain = ["anysearch", "searxng", "exa", "tavily", "brave"]
     assert tc.rank_chain_by_time(chain, clean, "week", access_mode="authenticated") == [
-        "exa", "tavily", "brave", "searxng", "anysearch"
+        "exa",
+        "tavily",
+        "brave",
+        "searxng",
+        "anysearch",
     ]
     assert tc.rank_chain_by_time(chain, clean, "week", access_mode={"exa": "anonymous"}) == [
-        "tavily", "brave", "searxng", "exa", "anysearch"
+        "tavily",
+        "brave",
+        "searxng",
+        "exa",
+        "anysearch",
     ]
     assert tc.rank_chain_by_time([], clean, "week") == []
 
@@ -383,9 +389,17 @@ def test_exa_anonymous_mcp_sse_shape_and_client_postfilter(monkeypatch):
         f"Title: Old Hit\nURL: https://example.com/old\nPublished: {old}\nHighlights:\nold highlight\n\n"
         "Title: Undated Hit\nURL: https://example.com/undated\nHighlights:\nno date\n"
     )
-    sse = "event: message\ndata: " + json.dumps({
-        "jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": result_text}]},
-    }) + "\n\n"
+    sse = (
+        "event: message\ndata: "
+        + json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {"content": [{"type": "text", "text": result_text}]},
+            }
+        )
+        + "\n\n"
+    )
     captured = {}
 
     def fake_request_text(method, url, **kwargs):
@@ -495,4 +509,3 @@ def test_anysearch_receives_no_time_parameters(monkeypatch):
     _search("anysearch", "3d", query=parsed.raw, parsed=parsed)
     assert set(captured["json_body"]) == {"query", "max_results"}
     assert "week" not in json.dumps(captured["json_body"])
-

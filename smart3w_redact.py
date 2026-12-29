@@ -52,9 +52,7 @@ _URL_QUERY_SECRET_RE = re.compile(
 )
 
 # 常见 API key 形态：sk-/pk-/ak-、tvly-、fc- 等。
-_KEY_SHAPE_RE = re.compile(
-    r"\b(?:sk|pk|ak|tvly|fc|exa|anysearch|brave|ds)[-_][A-Za-z0-9_-]{8,}\b"
-)
+_KEY_SHAPE_RE = re.compile(r"\b(?:sk|pk|ak|tvly|fc|exa|anysearch|brave|ds)[-_][A-Za-z0-9_-]{8,}\b")
 
 
 def environment_secrets(environ: Mapping[str, str] | None = None) -> list[str]:

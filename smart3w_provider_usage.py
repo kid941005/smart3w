@@ -94,9 +94,7 @@ _ALIASES: dict[str, str] = {
 
 # 密钥环境变量候选由 smart3w_provider_meta 派生：key_envs 在前、multi_key_envs 在后。
 _KEY_ENV_CANDIDATES: dict[str, tuple[str, ...]] = {
-    name: (*meta.key_envs, *meta.multi_key_envs)
-    for name, meta in PROVIDER_METAS.items()
-    if name != SEARXNG
+    name: (*meta.key_envs, *meta.multi_key_envs) for name, meta in PROVIDER_METAS.items() if name != SEARXNG
 }
 
 PROVIDER_USAGE_META: dict[str, dict[str, Any]] = {
@@ -1083,9 +1081,7 @@ def _apply_aggregate(result: dict[str, Any], entries: list[dict[str, Any]], meta
     elif remaining is not None:
         result["summary"] = f"{count} 个 Key 合计：剩余 {_fmt_number(remaining)} {unit}"
     elif limit is not None and used is not None:
-        result["summary"] = (
-            f"{count} 个 Key 合计：已用 {_fmt_number(used)} / 上限 {_fmt_number(limit)} {unit}"
-        )
+        result["summary"] = f"{count} 个 Key 合计：已用 {_fmt_number(used)} / 上限 {_fmt_number(limit)} {unit}"
     elif limit is not None:
         result["summary"] = f"{count} 个 Key 合计：上限 {_fmt_number(limit)} {unit}"
     elif used is not None:

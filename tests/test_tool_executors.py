@@ -1,4 +1,5 @@
 """有界 MCP 工具执行器：并发上限、lane 隔离、上下文与签名回归。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -125,10 +126,7 @@ def test_control_lane_remains_responsive_when_data_lane_saturated():
     data_wrapped = isolate_mcp_tool(lambda: "x")
 
     async def scenario() -> None:
-        data_tasks = [
-            asyncio.create_task(data_executor.run(blocked_data))
-            for _ in range(data_capacity)
-        ]
+        data_tasks = [asyncio.create_task(data_executor.run(blocked_data)) for _ in range(data_capacity)]
         try:
             await _wait_until(lambda: started == data_capacity)
             # 数据面全部线程被慢任务占满时，控制面 wrapper 仍必须在独立池里完成。

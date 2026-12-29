@@ -64,22 +64,24 @@ def test_environment_secrets_scans_matching_names_and_splits_token_lists():
 
 
 def test_redaction_covers_common_secret_shapes():
-    raw = "\n".join([
-        "Authorization: fake-authorization-value-19191919",
-        "X-Api-Key: fake-header-key-88888888",
-        "api_key=plain-api-key-secret",
-        "secret_key: plain-secret-key-value",
-        '{"token": "fake-json-token-99999999", "password": "fake-json-password-12121212"}',
-        (
-            "https://user:fake-proxy-pass-13131313@proxy.example.com:8080/path"
-            "?api_key=query-api-secret&token=query-token-secret"
-            "&key=query-key-secret"
-        ),
-        "sk-fake-key-abcdefgh12345",
-        "pk-fake-key-abcdefgh12345",
-        "ak-fake-key-abcdefgh12345",
-        "https://example.com/key/not-a-query?page=2&sort=asc",
-    ])
+    raw = "\n".join(
+        [
+            "Authorization: fake-authorization-value-19191919",
+            "X-Api-Key: fake-header-key-88888888",
+            "api_key=plain-api-key-secret",
+            "secret_key: plain-secret-key-value",
+            '{"token": "fake-json-token-99999999", "password": "fake-json-password-12121212"}',
+            (
+                "https://user:fake-proxy-pass-13131313@proxy.example.com:8080/path"
+                "?api_key=query-api-secret&token=query-token-secret"
+                "&key=query-key-secret"
+            ),
+            "sk-fake-key-abcdefgh12345",
+            "pk-fake-key-abcdefgh12345",
+            "ak-fake-key-abcdefgh12345",
+            "https://example.com/key/not-a-query?page=2&sort=asc",
+        ]
+    )
     cleaned = redact_secrets(raw, extra_secrets=[])
     for leaked in (
         "fake-auth-bearer-77777777",
@@ -105,10 +107,7 @@ def test_redaction_covers_common_secret_shapes():
 
 
 def test_redact_proxy_url_masks_userinfo_and_keeps_host():
-    assert (
-        redact_proxy_url("http://user:fake-proxy-pass-13131313@127.0.0.1:8080")
-        == "http://[REDACTED]@127.0.0.1:8080"
-    )
+    assert redact_proxy_url("http://user:fake-proxy-pass-13131313@127.0.0.1:8080") == "http://[REDACTED]@127.0.0.1:8080"
     assert (
         redact_proxy_url("socks5://user:fake-proxy-pass-13131313@proxy.example:1080")
         == "socks5://[REDACTED]@proxy.example:1080"
@@ -119,10 +118,7 @@ def test_redact_proxy_url_masks_userinfo_and_keeps_host():
 
 
 def test_redaction_does_not_damage_ordinary_text_or_urls():
-    raw = (
-        "GET https://example.com/docs/api?page=2&sort=asc&lang=zh returned 200; "
-        "path /v1/keys/list; tokenizer=ok"
-    )
+    raw = "GET https://example.com/docs/api?page=2&sort=asc&lang=zh returned 200; path /v1/keys/list; tokenizer=ok"
     assert redact_secrets(raw) == raw
 
 

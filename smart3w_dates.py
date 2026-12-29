@@ -38,9 +38,7 @@ _META_KEYS = (
 
 _JSON_KEYS = ("datepublished", "datecreated", "uploaddate", "publicationdate", "releasedate")
 _DATE_ONLY_RE = re.compile(r"^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$")
-_CHINESE_DATE_RE = re.compile(
-    r"^(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?$"
-)
+_CHINESE_DATE_RE = re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?$")
 
 
 def _format_datetime(dt: datetime, date_only: bool = False) -> str:
@@ -66,7 +64,7 @@ def normalize_published_at(value: Any) -> str | None:
             return None
     if not isinstance(value, str):
         return None
-    text = value.strip().strip('"\'')
+    text = value.strip().strip("\"'")
     if not text or len(text) > 120:
         return None
     # 纯数字时间戳（秒或毫秒）
@@ -78,8 +76,12 @@ def normalize_published_at(value: Any) -> str | None:
         year, month, day, hour, minute, second = match.groups()
         try:
             dt = datetime(
-                int(year), int(month), int(day),
-                int(hour or 0), int(minute or 0), int(second or 0),
+                int(year),
+                int(month),
+                int(day),
+                int(hour or 0),
+                int(minute or 0),
+                int(second or 0),
             )
         except ValueError:
             return None

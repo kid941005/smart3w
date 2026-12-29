@@ -40,12 +40,12 @@ def test_short_article_does_not_pull_navigation_or_hidden_boilerplate(monkeypatc
     nav_links = "".join(f'<a href="/n{i}">NAVMENU{i}</a>' for i in range(20))
     body = " ".join(["Search pipelines combine query understanding, ranking and extraction."] * 4)
     html = (
-        '<!doctype html><html><head><title>Search Pipeline Notes</title></head><body>'
-        '<header><nav>' + nav_links + "</nav></header>"
-        '<main><article><h1>Search Pipeline Notes</h1><p>' + body + "</p>"
+        "<!doctype html><html><head><title>Search Pipeline Notes</title></head><body>"
+        "<header><nav>" + nav_links + "</nav></header>"
+        "<main><article><h1>Search Pipeline Notes</h1><p>" + body + "</p>"
         '<p style="display:none">HIDDEN_INLINE_BOILERPLATE</p></article></main>'
-        '<aside>ASIDEBAR_BOILERPLATE</aside>'
-        '<footer><p>Copyright Example</p></footer></body></html>'
+        "<aside>ASIDEBAR_BOILERPLATE</aside>"
+        "<footer><p>Copyright Example</p></footer></body></html>"
     )
     source = tmp_path / "article.html"
     output = tmp_path / "article.md"
@@ -66,7 +66,7 @@ def test_short_article_does_not_pull_navigation_or_hidden_boilerplate(monkeypatc
 def test_visible_dom_fallback_handles_aria_hidden_and_nested_containers():
     html = (
         "<html><head><title>Widget</title></head><body><header><h1>Pricing</h1></header>"
-        "<div aria-hidden=\"true\"><p>ARIA_HIDDEN_TEXT</p></div>"
+        '<div aria-hidden="true"><p>ARIA_HIDDEN_TEXT</p></div>'
         '<div style="visibility: hidden"><p>CSS_HIDDEN_TEXT</p></div>'
         "<footer><p>Choose a plan. <button>Start free</button></p></footer></body></html>"
     )

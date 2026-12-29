@@ -24,7 +24,13 @@ from smart3w_search_quality import (
 
 def test_tokenize_latin_handles_identifiers_and_full_width():
     assert tokenize_latin("Search_API settings.yml / run_until_complete") == [
-        "search", "api", "settings", "yml", "run", "until", "complete",
+        "search",
+        "api",
+        "settings",
+        "yml",
+        "run",
+        "until",
+        "complete",
     ]
     assert tokenize_latin("Ｄｏｃｋｅｒ ＡＰＩ") == ["docker", "api"]
     assert tokenize_latin("") == []
@@ -58,8 +64,7 @@ def test_relevance_prefers_title_then_summary_then_snippet_then_content():
     snippet_only = {"snippet": "Kubernetes deployment guide"}
     content_only = {"content": "Kubernetes deployment guide"}
     scores = [
-        analyze_relevance(query, item)["score"]
-        for item in (title_only, summary_only, snippet_only, content_only)
+        analyze_relevance(query, item)["score"] for item in (title_only, summary_only, snippet_only, content_only)
     ]
     assert scores[0] > scores[1] > scores[2] > scores[3] > 0.0
 
@@ -243,17 +248,13 @@ def test_consensus_values_distinct_providers_over_duplicate_engines():
     distinct = analyze_consensus(
         {"provider": "deepseek", "providers": ["deepseek", "tavily"], "engines": ["deepseek", "tavily"]}
     )
-    duplicate_engines = analyze_consensus(
-        {"provider": "deepseek", "engines": ["a", "b", "c"]}
-    )
+    duplicate_engines = analyze_consensus({"provider": "deepseek", "engines": ["a", "b", "c"]})
     assert distinct["provider_count"] == 2 and distinct["engine_count"] == 2
     assert duplicate_engines["provider_count"] == 1 and duplicate_engines["engine_count"] == 3
     assert distinct["score"] > duplicate_engines["score"]
     assert distinct["score"] == 0.6667
     assert duplicate_engines["score"] == 0.6
-    three = analyze_consensus(
-        {"providers": ["deepseek", "tavily", "searxng"], "engines": ["a", "b", "c"]}
-    )
+    three = analyze_consensus({"providers": ["deepseek", "tavily", "searxng"], "engines": ["a", "b", "c"]})
     assert three["score"] == 1.0
 
 
@@ -309,8 +310,23 @@ def test_rank_result_emits_quality_factor_breakdown_and_reason_without_losing_pr
     assert ranked_docs["quality_factor"] > ranked_spam["quality_factor"]
     assert ranked_docs["rerank_score"] > ranked_spam["rerank_score"]
     breakdown = ranked_docs["rank_breakdown"]
-    assert set(breakdown) >= {"weights", "components", "weighted_base", "rerank_score", "relevance", "consensus", "content_quality"}
-    assert set(breakdown["components"]) >= {"relevance", "authority", "freshness", "consensus", "content_quality", "quality_factor"}
+    assert set(breakdown) >= {
+        "weights",
+        "components",
+        "weighted_base",
+        "rerank_score",
+        "relevance",
+        "consensus",
+        "content_quality",
+    }
+    assert set(breakdown["components"]) >= {
+        "relevance",
+        "authority",
+        "freshness",
+        "consensus",
+        "content_quality",
+        "quality_factor",
+    }
     assert "质量系数" in ranked_docs["rank_reason"] and "相关性" in ranked_docs["rank_reason"]
     assert "权威 4/4" in ranked_docs["rank_reason"]
     assert ranked_spam["provider_score"] == 2.6
@@ -446,9 +462,7 @@ def test_recommend_free_when_gain_too_small_or_latency_over_budget():
     rec = recommend_search_strategy(low_gain)
     assert rec["strategy"] == "free" and rec["fusion"] is False and rec["fusion_mode"] is None
     assert any("低于阈值" in reason for reason in rec["reasons"])
-    too_slow = _healthy_metrics(
-        free_p95_ms=5000, paid_p95_ms=3000, fusion_overhead_ms=1500, latency_budget_ms=6000
-    )
+    too_slow = _healthy_metrics(free_p95_ms=5000, paid_p95_ms=3000, fusion_overhead_ms=1500, latency_budget_ms=6000)
     rec_slow = recommend_search_strategy(too_slow)
     assert rec_slow["strategy"] == "free" and rec_slow["fusion"] is False
     assert any("超过预算" in reason for reason in rec_slow["reasons"])
@@ -486,19 +500,13 @@ def test_recommend_keeps_default_when_missing_or_unhealthy_or_no_valid_provider(
         "fusion_overhead_ms": 1500.0,
     }
     assert empty["inputs_used"]["free_available"] is None
-    exhausted = recommend_search_strategy(
-        _healthy_metrics(free_available=False, paid_quota_remaining=10)
-    )
+    exhausted = recommend_search_strategy(_healthy_metrics(free_available=False, paid_quota_remaining=10))
     assert exhausted["strategy"] == "keep_default" and exhausted["fusion"] is False
     assert any("剩余额度" in reason for reason in exhausted["reasons"])
     for reserved in ("auto", "fusion", "free", "default", "multi"):
-        rec = recommend_search_strategy(
-            _healthy_metrics(paid_provider=reserved, free_available=False)
-        )
+        rec = recommend_search_strategy(_healthy_metrics(paid_provider=reserved, free_available=False))
         assert rec["strategy"] == "keep_default"
-    custom = recommend_search_strategy(
-        _healthy_metrics(min_quality_gain=0.10, fusion_ndcg=0.95, single_ndcg=0.90)
-    )
+    custom = recommend_search_strategy(_healthy_metrics(min_quality_gain=0.10, fusion_ndcg=0.95, single_ndcg=0.90))
     assert custom["strategy"] == "free"
     assert custom["thresholds"]["min_quality_gain"] == 0.10
     no_paid = recommend_search_strategy(_healthy_metrics(paid_available=False))

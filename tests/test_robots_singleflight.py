@@ -27,10 +27,7 @@ def _start_callers(checker: RobotsChecker, urls: list[str]):
         except BaseException as exc:  # noqa: BLE001 - 记录后在测试中断言
             errors[index] = exc
 
-    threads = [
-        threading.Thread(target=call, args=(index, url), daemon=True)
-        for index, url in enumerate(urls)
-    ]
+    threads = [threading.Thread(target=call, args=(index, url), daemon=True) for index, url in enumerate(urls)]
     for thread in threads:
         thread.start()
     return threads, results, errors
@@ -323,4 +320,3 @@ def test_reentrant_allows_for_other_origin_does_not_deadlock(monkeypatch):
     assert checker.allows("https://outer.example/outer-private/z") is False
     assert checker.allows("https://inner.example/inner-private/z") is False
     assert len(calls) == 2
-

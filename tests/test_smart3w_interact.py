@@ -81,20 +81,29 @@ class FakePage:
 
 
 def test_normalize_actions_accepts_whitelist():
-    actions = interact.normalize_actions([
-        {"type": "click", "selector": "#login"},
-        {"action": "fill", "selector": "input[name=q]", "value": "hello"},
-        {"type": "click_text", "text": "提交", "exact": True},
-        {"type": "press", "key": "Enter"},
-        {"type": "select", "selector": "#page", "value": "2"},
-        {"type": "wait", "ms": 100},
-        {"type": "wait_for_load", "state": "networkidle"},
-        {"type": "scroll", "to": "bottom"},
-        {"type": "goto", "url": "https://example.com/next"},
-    ])
+    actions = interact.normalize_actions(
+        [
+            {"type": "click", "selector": "#login"},
+            {"action": "fill", "selector": "input[name=q]", "value": "hello"},
+            {"type": "click_text", "text": "提交", "exact": True},
+            {"type": "press", "key": "Enter"},
+            {"type": "select", "selector": "#page", "value": "2"},
+            {"type": "wait", "ms": 100},
+            {"type": "wait_for_load", "state": "networkidle"},
+            {"type": "scroll", "to": "bottom"},
+            {"type": "goto", "url": "https://example.com/next"},
+        ]
+    )
     assert [item["type"] for item in actions] == [
-        "click", "fill", "click_text", "press", "select", "wait",
-        "wait_for_load", "scroll", "goto",
+        "click",
+        "fill",
+        "click_text",
+        "press",
+        "select",
+        "wait",
+        "wait_for_load",
+        "scroll",
+        "goto",
     ]
     assert actions[1]["value"] == "hello"
 
@@ -127,19 +136,21 @@ def test_normalize_actions_checks_goto_policy(monkeypatch):
 
 def test_execute_actions_drives_playwright_surface():
     page = FakePage()
-    actions = interact.normalize_actions([
-        {"type": "goto", "url": "https://example.com/login"},
-        {"type": "fill", "selector": "input[name=user]", "value": "alice", "wait_ms": 0},
-        {"type": "press", "key": "Tab", "wait_ms": 0},
-        {"type": "click", "selector": "button[type=submit]", "wait_ms": 0},
-        {"type": "click_text", "text": "下一页", "wait_ms": 0},
-        {"type": "select", "selector": "#page", "value": "2", "wait_ms": 0},
-        {"type": "check", "selector": "#remember", "wait_ms": 0},
-        {"type": "uncheck", "selector": "#remember", "wait_ms": 0},
-        {"type": "wait", "selector": ".result", "wait_ms": 0},
-        {"type": "scroll", "y": 800, "wait_ms": 0},
-        {"type": "wait_for_load", "state": "load", "wait_ms": 0},
-    ])
+    actions = interact.normalize_actions(
+        [
+            {"type": "goto", "url": "https://example.com/login"},
+            {"type": "fill", "selector": "input[name=user]", "value": "alice", "wait_ms": 0},
+            {"type": "press", "key": "Tab", "wait_ms": 0},
+            {"type": "click", "selector": "button[type=submit]", "wait_ms": 0},
+            {"type": "click_text", "text": "下一页", "wait_ms": 0},
+            {"type": "select", "selector": "#page", "value": "2", "wait_ms": 0},
+            {"type": "check", "selector": "#remember", "wait_ms": 0},
+            {"type": "uncheck", "selector": "#remember", "wait_ms": 0},
+            {"type": "wait", "selector": ".result", "wait_ms": 0},
+            {"type": "scroll", "y": 800, "wait_ms": 0},
+            {"type": "wait_for_load", "state": "load", "wait_ms": 0},
+        ]
+    )
     done = interact._execute_actions(page, actions, default_wait_ms=0)
     assert done == [item["type"] for item in actions]
     assert ("goto", "https://example.com/login", "domcontentloaded", None) in page.calls
@@ -173,10 +184,12 @@ def test_profile_validation_and_path(monkeypatch, tmp_path):
 
 
 def test_normalize_cookies():
-    cookies = interact.normalize_cookies([
-        {"name": "sid", "value": "abc", "url": "https://example.com/"},
-        {"name": "theme", "value": "dark", "domain": "example.com", "path": "/"},
-    ])
+    cookies = interact.normalize_cookies(
+        [
+            {"name": "sid", "value": "abc", "url": "https://example.com/"},
+            {"name": "theme", "value": "dark", "domain": "example.com", "path": "/"},
+        ]
+    )
     assert cookies[0]["name"] == "sid"
     assert cookies[1]["domain"] == "example.com"
     with pytest.raises(interact.InteractionError):
@@ -232,9 +245,7 @@ def test_mcp_interact_validates_and_rejects(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
     called = []
     monkeypatch.setattr(mcp_server, "run_interaction", lambda *a, **k: called.append(1) or {})
-    result = asyncio.run(
-        mcp_server.smart3w_interact("https://example.com/", [{"type": "evaluate", "script": "1"}])
-    )
+    result = asyncio.run(mcp_server.smart3w_interact("https://example.com/", [{"type": "evaluate", "script": "1"}]))
     assert result["success"] is False
     assert result["error_code"] == "INVALID_ARGUMENT"
     assert not called
@@ -299,9 +310,7 @@ def test_interact_max_seconds_reads_env(monkeypatch):
 
 def test_execute_actions_rejects_expired_deadline():
     with pytest.raises(interact.InteractionError) as exc:
-        interact._execute_actions(
-            FakePage(), [{"type": "wait", "ms": 1}], 0, deadline=time.monotonic() - 1
-        )
+        interact._execute_actions(FakePage(), [{"type": "wait", "ms": 1}], 0, deadline=time.monotonic() - 1)
     assert exc.value.code == "INTERACTION_TIMEOUT"
 
 
@@ -437,11 +446,10 @@ def test_run_interaction_honors_expired_external_deadline():
         interact.run_interaction("https://example.com/", deadline=time.monotonic() - 1)
     assert exc.value.code == "INTERACTION_TIMEOUT"
 
+
 def test_mcp_interact_returns_busy_when_concurrency_full(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
-    monkeypatch.setattr(
-        mcp_server, "ROBOTS_CHECKER", type("R", (), {"allows": lambda self, url: True})()
-    )
+    monkeypatch.setattr(mcp_server, "ROBOTS_CHECKER", type("R", (), {"allows": lambda self, url: True})())
     monkeypatch.setattr(mcp_server, "request_deadline", lambda budget: time.monotonic() + 0.05)
     semaphore = threading.BoundedSemaphore(1)
     semaphore.acquire()
@@ -461,9 +469,7 @@ def test_mcp_interact_returns_busy_when_concurrency_full(monkeypatch):
 
 def test_mcp_interact_returns_timeout_when_deadline_expired(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
-    monkeypatch.setattr(
-        mcp_server, "ROBOTS_CHECKER", type("R", (), {"allows": lambda self, url: True})()
-    )
+    monkeypatch.setattr(mcp_server, "ROBOTS_CHECKER", type("R", (), {"allows": lambda self, url: True})())
     monkeypatch.setattr(mcp_server, "request_deadline", lambda budget: time.monotonic() - 1)
     called = []
     monkeypatch.setattr(mcp_server, "run_interaction", lambda *a, **k: called.append(1) or {})

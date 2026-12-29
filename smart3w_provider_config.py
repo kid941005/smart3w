@@ -46,9 +46,7 @@ PROVIDER_ALIASES = {
     "any_search": "anysearch",
 }
 
-_DEFAULT_PROVIDER_ERROR = (
-    f"default_provider 必须是 {'/'.join(DEFAULT_PROVIDER_MODES)} 或已知 provider"
-)
+_DEFAULT_PROVIDER_ERROR = f"default_provider 必须是 {'/'.join(DEFAULT_PROVIDER_MODES)} 或已知 provider"
 
 _CONFIG_LOCK = threading.RLock()
 

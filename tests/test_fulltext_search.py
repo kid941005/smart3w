@@ -84,7 +84,16 @@ def _configure(
 def test_tokenize_mixed_english_cjk_and_casefold() -> None:
     assert tokenize("Hello 世界，foo_bar 123") == ["hello", "世", "世界", "界", "foo", "bar", "123"]
     assert tokenize("中文关键词abc") == [
-        "中", "中文", "文", "文关", "关", "关键", "键", "键词", "词", "abc",
+        "中",
+        "中文",
+        "文",
+        "文关",
+        "关",
+        "关键",
+        "键",
+        "键词",
+        "词",
+        "abc",
     ]
     assert tokenize("ＡＢＣ　测试") == ["abc", "测", "测试", "试"]
     assert tokenize("") == []
@@ -248,7 +257,7 @@ def test_raw_html_filtered_but_markdown_text_and_documents_kept(monkeypatch, tmp
         ),
         "html_bom": _entry(
             "https://example.com/html-bom",
-            "\ufeff<!-- c --><html lang=\"en\"><body>python</body></html>",
+            '\ufeff<!-- c --><html lang="en"><body>python</body></html>',
         ),
         "html_tags3": _entry(
             "https://example.com/html-tags3",
@@ -284,9 +293,7 @@ def test_raw_html_filtered_but_markdown_text_and_documents_kept(monkeypatch, tmp
     assert looks_like_raw_html(entries["html_bom"]["result"]["content"]) is True
     assert looks_like_raw_html(entries["html_tags3"]["result"]["content"]) is True
     assert looks_like_raw_html(entries["markdown"]["result"]["content"]) is False
-    assert looks_like_raw_html(
-        entries["pdf"]["result"]["content"], entries["pdf"]["result"]
-    ) is False
+    assert looks_like_raw_html(entries["pdf"]["result"]["content"], entries["pdf"]["result"]) is False
 
 
 # ---------------------------------------------------------------------------
@@ -405,9 +412,7 @@ def test_cache_busy_returns_stable_error_without_metrics(monkeypatch, tmp_path) 
     assert out["success"] is False and out["error_code"] == "CACHE_BUSY"
     assert "占用" in out["error"]
     assert store.get_metrics()["lock_timeouts"] == 0
-    assert cache.read_bytes() == json.dumps(
-        {"version": 1, "entries": entries}, ensure_ascii=False
-    ).encode("utf-8")
+    assert cache.read_bytes() == json.dumps({"version": 1, "entries": entries}, ensure_ascii=False).encode("utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -445,10 +450,7 @@ def test_parameter_validation(monkeypatch, tmp_path, kwargs) -> None:
 
 
 def test_limit_returns_top_n_results(monkeypatch, tmp_path) -> None:
-    entries = {
-        f"k{i}": _entry(f"https://example.com/{i}", "python " * (i + 1))
-        for i in range(6)
-    }
+    entries = {f"k{i}": _entry(f"https://example.com/{i}", "python " * (i + 1)) for i in range(6)}
     _configure(monkeypatch, tmp_path, entries)
     out = smart3w_cache_search("python", limit=2)
     assert out["success"] is True and out["result_count"] == 2 and len(out["results"]) == 2
@@ -506,7 +508,9 @@ def test_only_cache_file_is_read_and_no_path_argument(monkeypatch, tmp_path) -> 
     assert "secret" not in json.dumps(out, ensure_ascii=False)
     assert sentinel.read_text(encoding="utf-8") == "python sentinel secret"
     assert list(inspect.signature(smart3w_cache_search).parameters) == [
-        "query", "limit", "max_snippet_chars",
+        "query",
+        "limit",
+        "max_snippet_chars",
     ]
 
 
@@ -545,22 +549,16 @@ def test_mcp_registration_and_boundary_wrapping(monkeypatch, tmp_path) -> None:
     assert direct["success"] is True
     assert direct["results"][0]["snippet"] == "Python page body for cache search"
     assert direct["results"][0]["title"] == "Python <script> Guide"
-    result = asyncio.run(
-        mcp_server.mcp.call_tool("smart3w_cache_search", {"query": "python"})
-    )
+    result = asyncio.run(mcp_server.mcp.call_tool("smart3w_cache_search", {"query": "python"}))
     structured = result.structured_content
     assert structured is not None and structured["success"] is True
     assert structured["result_count"] == 1 and structured["engine"] == "cache-bm25"
     row = structured["results"][0]
     assert row["url"] == "https://example.com/a"
-    assert row["snippet"].startswith(
-        '<untrusted-web-content source="https://example.com/a">'
-    )
+    assert row["snippet"].startswith('<untrusted-web-content source="https://example.com/a">')
     assert row["snippet"].endswith("</untrusted-web-content>")
     assert "Python page body for cache search" in row["snippet"]
-    assert row["title"].startswith(
-        '<untrusted-web-content source="https://example.com/a">'
-    )
+    assert row["title"].startswith('<untrusted-web-content source="https://example.com/a">')
     assert "Python <script> Guide" in row["title"]
     assert isinstance(row["score"], (int, float))
     assert "content" not in row

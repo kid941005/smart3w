@@ -84,9 +84,7 @@ def smart3w_extract(
             "error_code": "INVALID_ARGUMENT",
         }
 
-    deadline = srv.request_deadline(
-        get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
-    )
+    deadline = srv.request_deadline(get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS))
     budget = srv.ByteBudget(srv.MAX_FETCH_OUTPUT_BYTES)
     state = {"budget_exceeded": False}
 

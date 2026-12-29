@@ -20,10 +20,24 @@ from typing import Any
 MAX_QUALITY_BYTES = 1024 * 1024
 
 _HIDDEN_TAGS = frozenset({"script", "style", "noscript", "template", "svg", "canvas"})
-_VOID_TAGS = frozenset({
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
-    "param", "source", "track", "wbr",
-})
+_VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
 _MOUNT_IDS = frozenset({"root", "app", "__next", "__nuxt", "svelte", "ng-root", "main-app", "q-app"})
 _MOUNT_CLASSES = frozenset({"app", "root", "__next", "__nuxt", "svelte", "ng-root"})
 
@@ -33,18 +47,30 @@ _CHALLENGE_PATTERNS = (
     (re.compile(r"checking (?:your browser|if the site connection is secure)", re.I), "challenge_text:browser_check"),
     (re.compile(r"attention required!?\s*\|?\s*cloudflare", re.I), "challenge_text:cloudflare_block"),
     (re.compile(r"verify (?:you are|that you are) (?:a )?human", re.I), "challenge_text:human_verification"),
-    (re.compile(r"(?:completing|performing) (?:the )?security (?:check|verification)", re.I), "challenge_text:security_check"),
+    (
+        re.compile(r"(?:completing|performing) (?:the )?security (?:check|verification)", re.I),
+        "challenge_text:security_check",
+    ),
     (re.compile(r"enable javascript and cookies to continue", re.I), "challenge_text:js_cookie_required"),
     (re.compile(r"ddos-guard", re.I), "challenge_text:ddos_guard"),
     (re.compile(r"checking your browser before accessing", re.I), "challenge_text:before_access"),
     (re.compile(r"请稍候.*(?:安全验证|验证)|安全验证.*请稍候", re.S), "challenge_text:zh_security_check"),
-    (re.compile(r"人机验证|验证您是人类|请完成(?:下方)?(?:安全)?验证|滑块验证|拖动滑块"), "challenge_text:zh_human_verification"),
+    (
+        re.compile(r"人机验证|验证您是人类|请完成(?:下方)?(?:安全)?验证|滑块验证|拖动滑块"),
+        "challenge_text:zh_human_verification",
+    ),
 )
 # 高特异原始 HTML 标记：普通接入 Cloudflare 的页面会带 /cdn-cgi/challenge-platform/
 # 脚本或 __CF$cv$params，因此这些通用标记不单独作为挑战信号，避免误升级所有 CF 站点。
 _CHALLENGE_RAW_PATTERNS = (
-    (re.compile(r"\b_cf_chl_opt\b|\bcf_chl_opt\b|\bcf_chl_prog\b|cf-chl-widget|challenge-error-text", re.I), "challenge_marker:cloudflare_chl"),
-    (re.compile(r"captcha-delivery\.com|datadome\.co/captcha|geo\.captcha-delivery\.com", re.I), "challenge_marker:datadome"),
+    (
+        re.compile(r"\b_cf_chl_opt\b|\bcf_chl_opt\b|\bcf_chl_prog\b|cf-chl-widget|challenge-error-text", re.I),
+        "challenge_marker:cloudflare_chl",
+    ),
+    (
+        re.compile(r"captcha-delivery\.com|datadome\.co/captcha|geo\.captcha-delivery\.com", re.I),
+        "challenge_marker:datadome",
+    ),
     (re.compile(r"px-captcha|perimeterx.*captcha|_pxhd\b", re.I), "challenge_marker:perimeterx"),
     (re.compile(r"_incapsula_resource|incapsula incident id", re.I), "challenge_marker:incapsula"),
     (re.compile(r"\b__ddg\d*_\w|ddos-guard\.net/", re.I), "challenge_marker:ddos_guard"),

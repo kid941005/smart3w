@@ -197,8 +197,10 @@ def test_search_budget_exhaustion_is_timeout_without_provider_cooldown():
 
 def test_search_external_clamps_request_timeout_to_provider_setting_and_total_budget(monkeypatch):
     for name in (
-        "SMART3W_DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY",
-        "SMART3W_DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEYS",
+        "SMART3W_DEEPSEEK_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "SMART3W_DEEPSEEK_API_KEYS",
+        "DEEPSEEK_API_KEYS",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("SMART3W_DEEPSEEK_API_KEY", "test-key")

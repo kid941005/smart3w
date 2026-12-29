@@ -113,9 +113,7 @@ QUOTA_RULES: tuple[QuotaRule, ...] = (
 )
 
 _RULES_BY_KEY: dict[str, QuotaRule] = {rule.key: rule for rule in QUOTA_RULES}
-_PROVIDER_TO_BUCKET: dict[str, str] = {
-    provider: rule.key for rule in QUOTA_RULES for provider in rule.providers
-}
+_PROVIDER_TO_BUCKET: dict[str, str] = {provider: rule.key for rule in QUOTA_RULES for provider in rule.providers}
 
 GLOBAL_NOTICE = (
     "本地估算，非官方实时余额：以下只记录 Smart3W 确认成功的上游调用，并按免费额度规则推算剩余。"

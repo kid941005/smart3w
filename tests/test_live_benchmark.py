@@ -83,9 +83,7 @@ def _public_content() -> str:
     return (
         "# Good\n\n"
         "Authorization: Bearer sk-supersecret123 token=fixturetoken999\n\n"
-        "<script>alert('x')</script>\n\n"
-        + "x" * 5000
-        + "\n\nBODY_SENTINEL_UNIQUE"
+        "<script>alert('x')</script>\n\n" + "x" * 5000 + "\n\nBODY_SENTINEL_UNIQUE"
     )
 
 
@@ -132,9 +130,7 @@ def _mock_fetch_execute(url: str, mode: str, timeout: float, retries: int) -> li
             http_status=403,
             content_type="",
             final_url=url,
-            error=(
-                "HTTP 403 token=deniedsecret999 Authorization: Bearer sk-supersecret123"
-            ),
+            error=("HTTP 403 token=deniedsecret999 Authorization: Bearer sk-supersecret123"),
         )
     raise AssertionError(f"unexpected fetch mock call: {url} {mode}")
 
@@ -157,18 +153,10 @@ def test_default_manifest_is_valid_and_keyless_only() -> None:
     assert manifest["search"]["fusion_providers"] == ["exa", "firecrawl", "anysearch"]
     assert len(manifest["search"]["queries"]) == 4
     assert len(manifest["fetch"]["samples"]) == 8
-    assert all(
-        provider in live.KEYLESS_PROVIDERS
-        for provider in manifest["search"]["providers"]
-    )
-    assert all(
-        rate == 0.0 for rate in manifest["search"]["pricing"]["per_call"].values()
-    )
+    assert all(provider in live.KEYLESS_PROVIDERS for provider in manifest["search"]["providers"])
+    assert all(rate == 0.0 for rate in manifest["search"]["pricing"]["per_call"].values())
     assert all(live.is_public_url(sample["url"]) for sample in manifest["fetch"]["samples"])
-    assert all(
-        set(sample["modes"]) <= {"get", "smart", "fetch"}
-        for sample in manifest["fetch"]["samples"]
-    )
+    assert all(set(sample["modes"]) <= {"get", "smart", "fetch"} for sample in manifest["fetch"]["samples"])
 
 
 def test_search_disabled_config_allows_empty_providers_and_queries(tmp_path: Path) -> None:
@@ -211,9 +199,7 @@ def test_search_disabled_config_allows_empty_providers_and_queries(tmp_path: Pat
             "只允许",
         ),
         (
-            lambda m: m["fetch"]["samples"][0].__setitem__(
-                "structure_expectations", {"not_a_metric": 1}
-            ),
+            lambda m: m["fetch"]["samples"][0].__setitem__("structure_expectations", {"not_a_metric": 1}),
             "不支持",
         ),
         (
@@ -222,9 +208,7 @@ def test_search_disabled_config_allows_empty_providers_and_queries(tmp_path: Pat
         ),
     ],
 )
-def test_manifest_validation_rejects_unsafe_or_malformed_config(
-    tmp_path: Path, mutate: Any, match: str
-) -> None:
+def test_manifest_validation_rejects_unsafe_or_malformed_config(tmp_path: Path, mutate: Any, match: str) -> None:
     payload = _raw_manifest()
     mutate(payload)
     path = _write_json(tmp_path / "bad.json", payload)
@@ -256,9 +240,7 @@ def test_manifest_validation_rejects_unsafe_or_malformed_config(
         (None, False),
     ],
 )
-def test_is_public_url_rejects_local_private_reserved_and_userinfo(
-    url: object, expected: bool
-) -> None:
+def test_is_public_url_rejects_local_private_reserved_and_userinfo(url: object, expected: bool) -> None:
     assert live.is_public_url(url) is expected
 
 
@@ -306,9 +288,7 @@ def test_run_benchmark_live_flag_delegates_with_explicit_paths(
         return {"benchmark": live.LIVE_BENCHMARK_NAME, "mode": "live"}
 
     monkeypatch.setattr(live, "run_live_benchmark", fake_live)
-    result = benchmark.run_benchmark(
-        live=True, live_manifest="m.json", record_fixtures="fixtures-dir"
-    )
+    result = benchmark.run_benchmark(live=True, live_manifest="m.json", record_fixtures="fixtures-dir")
     assert result["benchmark"] == live.LIVE_BENCHMARK_NAME
     assert captured == {
         "allow_live": True,
@@ -371,8 +351,7 @@ def test_fixture_excerpt_strips_script_redacts_secrets_and_truncates() -> None:
     raw = (
         "# Public Page\n\n"
         "<script>alert('x')</script>\n\n"
-        "Authorization: Bearer sk-supersecret123 token=fixturetoken999\n\n"
-        + "y" * 6000
+        "Authorization: Bearer sk-supersecret123 token=fixturetoken999\n\n" + "y" * 6000
     )
     excerpt = live.sanitize_fixture_excerpt(raw, limit=4000)
     assert len(excerpt) <= 4000
@@ -446,9 +425,7 @@ def test_search_anonymous_calls_keyless_path_without_key_lookup(
             return [FakeRow()]
 
     monkeypatch.setitem(live.PROVIDERS, "exa", FakeProvider())
-    rows = live._search_anonymous(
-        "exa", "python asyncio documentation", count=4, language="en", intent="docs"
-    )
+    rows = live._search_anonymous("exa", "python asyncio documentation", count=4, language="en", intent="docs")
     assert captured["kwargs"]["prefer_keyless"] is True
     assert captured["kwargs"]["intent"] == "docs"
     assert captured["args"][2:5] == (4, "en", "")
@@ -482,9 +459,7 @@ def test_run_live_search_measures_single_and_fusion_calls_costs_and_metrics(
         raise AssertionError(f"unexpected provider {name}")
 
     monkeypatch.setattr(live, "_search_anonymous", fake_search)
-    report = live.run_live_benchmark(
-        allow_live=True, manifest_path=_search_manifest(tmp_path)
-    )
+    report = live.run_live_benchmark(allow_live=True, manifest_path=_search_manifest(tmp_path))
     assert report["benchmark"] == live.LIVE_BENCHMARK_NAME
     assert report["mode"] == "live"
     assert report["offline"] is False
@@ -539,7 +514,7 @@ def test_run_live_search_measures_single_and_fusion_calls_costs_and_metrics(
     assert "Noise" not in rendered
     # 报告中不包含原始结果 snippet/title 或内部正文，只含指标与公开 qrels URL。
     serialized = json.dumps(report, ensure_ascii=False, allow_nan=False)
-    assert "\"snippet\"" not in serialized
+    assert '"snippet"' not in serialized
     assert relevant in serialized
 
 
@@ -555,15 +530,12 @@ def test_run_live_search_records_provider_failure_redacted_and_counts_failed_cal
             calls[name] = calls.get(name, 0) + 1
         if name == "exa":
             raise RuntimeError(
-                "HTTP 429 Authorization: Bearer sk-live-secret999 "
-                "https://api.example/x?api_key=hidden123"
+                "HTTP 429 Authorization: Bearer sk-live-secret999 https://api.example/x?api_key=hidden123"
             )
         return [{"url": relevant, "title": "Python asyncio docs", "snippet": "official", "provider": "firecrawl"}]
 
     monkeypatch.setattr(live, "_search_anonymous", fake_search)
-    report = live.run_live_benchmark(
-        allow_live=True, manifest_path=_search_manifest(tmp_path)
-    )
+    report = live.run_live_benchmark(allow_live=True, manifest_path=_search_manifest(tmp_path))
     search = report["search"]
     rows = {(row["mode"], row["query_id"]): row for row in search["queries"]}
     exa_row = rows[("exa", "q-asyncio")]
@@ -597,16 +569,12 @@ def test_run_live_search_records_provider_failure_redacted_and_counts_failed_cal
     assert "hidden123" not in serialized
 
 
-def test_unknown_rate_yields_null_estimated_cost(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_unknown_rate_yields_null_estimated_cost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     relevant = "https://docs.python.org/3/library/asyncio.html"
     monkeypatch.setattr(
         live,
         "_search_anonymous",
-        lambda name, query, **kwargs: [
-            {"url": relevant, "title": "docs", "snippet": "docs", "provider": name}
-        ],
+        lambda name, query, **kwargs: [{"url": relevant, "title": "docs", "snippet": "docs", "provider": name}],
     )
     report = live.run_live_benchmark(
         allow_live=True,
@@ -656,9 +624,7 @@ def test_smart_quality_ok_uses_http_only_and_never_browser(
         return _attempt(0, "<html><body><h1>Good</h1></body></html>")
 
     monkeypatch.setattr(live, "_run_fetch_once", fake_run)
-    monkeypatch.setattr(
-        live, "assess_page_quality", lambda raw, content_type: {"verdict": "content", "reasons": []}
-    )
+    monkeypatch.setattr(live, "assess_page_quality", lambda raw, content_type: {"verdict": "content", "reasons": []})
     monkeypatch.setattr(live, "_compress_html_to_markdown", lambda raw: "# Good\\n\\nBody")
     execution = live._exec_smart("https://example.com/", 5, 1)
     assert calls == [("get", False)]
@@ -811,9 +777,7 @@ def test_fetch_once_uses_current_python_for_fetch_script(monkeypatch: pytest.Mon
     monkeypatch.setattr(live, "_find_bash", lambda: "bash")
     monkeypatch.setattr(live.subprocess, "run", fake_run)
     monkeypatch.setattr(live, "url_policy_error", lambda url, **kwargs: None)
-    attempt = live._run_fetch_once(
-        "get", "https://example.com/", timeout_seconds=5, retries=1, compress=False
-    )
+    attempt = live._run_fetch_once("get", "https://example.com/", timeout_seconds=5, retries=1, compress=False)
     assert attempt.rc == 4
     assert captured["env"]["SMART3W_PYTHON"] == sys.executable
     assert "--no-compress" in captured["command"]
@@ -838,9 +802,7 @@ def test_fetch_once_rejects_policy_error_before_subprocess(
     monkeypatch.setattr(live, "url_policy_error", policy)
     monkeypatch.setattr(live.subprocess, "run", forbidden)
     monkeypatch.setattr(live, "_find_bash", forbidden)
-    attempt = live._run_fetch_once(
-        "get", "https://public.example/page", timeout_seconds=5, retries=1
-    )
+    attempt = live._run_fetch_once("get", "https://public.example/page", timeout_seconds=5, retries=1)
     assert attempt.rc == 2
     assert attempt.content == ""
     assert attempt.method == "unknown"
@@ -866,9 +828,7 @@ def test_fetch_once_rejects_dns_private_resolution_via_production_policy(
 
     monkeypatch.setattr(live.subprocess, "run", forbidden)
     monkeypatch.setattr(live, "_find_bash", forbidden)
-    attempt = live._run_fetch_once(
-        "smart", "https://rebind.example/page", timeout_seconds=5, retries=1
-    )
+    attempt = live._run_fetch_once("smart", "https://rebind.example/page", timeout_seconds=5, retries=1)
     assert attempt.rc == 2
     assert attempt.content == ""
     assert "URL 策略拒绝" in attempt.error
@@ -892,9 +852,7 @@ def test_fetch_once_policy_exception_fails_closed_without_subprocess(
     monkeypatch.setattr(live, "url_policy_error", explode)
     monkeypatch.setattr(live.subprocess, "run", forbidden)
     monkeypatch.setattr(live, "_find_bash", forbidden)
-    attempt = live._run_fetch_once(
-        "fetch", "https://public.example/page", timeout_seconds=5, retries=1
-    )
+    attempt = live._run_fetch_once("fetch", "https://public.example/page", timeout_seconds=5, retries=1)
     assert attempt.rc == 2
     assert attempt.content == ""
     assert "策略" in attempt.error
@@ -930,9 +888,7 @@ def test_live_benchmark_cli_main_delegates_and_help_works(
     assert "--live-manifest" in completed.stdout
 
 
-def test_live_benchmark_cli_live_fixture_routing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_live_benchmark_cli_live_fixture_routing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     manifest = _disabled_manifest(tmp_path)
     rc = live.main(["--live", "--live-manifest", str(manifest), "--json", "-"])
     assert rc == 0
@@ -1025,9 +981,9 @@ def test_evaluate_fetch_sample_recall_accuracy_structure_thresholds() -> None:
     assert row["content_sha256"] == hashlib.sha256(content.encode("utf-8")).hexdigest()
     assert row["method"] == "python-http"
     assert row["latency_ms"] == 42
-    relaxed = live._evaluate_fetch_sample(
-        sample, "get", execution, {"recall": 0.5, "accuracy": 0.5, "structure": 0.5}
-    )[0]
+    relaxed = live._evaluate_fetch_sample(sample, "get", execution, {"recall": 0.5, "accuracy": 0.5, "structure": 0.5})[
+        0
+    ]
     assert relaxed["success"] is True
     assert relaxed["failure_reasons"] == []
 
@@ -1318,9 +1274,7 @@ def test_observations_report_successful_gate_escalation_and_browser_diagnostics(
     assert not any("未触发浏览器升级" in item for item in observations)
     assert any("按质量门控升级浏览器" in item for item in recommendations)
     assert any(
-        "显式浏览器导航/执行未见失败" in item
-        and "尝试 4 次" in item
-        and "抽取洁净度" in item
+        "显式浏览器导航/执行未见失败" in item and "尝试 4 次" in item and "抽取洁净度" in item
         for item in recommendations
     )
     assert not any("显式浏览器样本失败" in item for item in recommendations)
@@ -1400,9 +1354,7 @@ def test_cli_live_disabled_manifest_json_alias_and_write_report(
 
     # --write-report 指向 .md 时只写 Markdown。
     only_md = tmp_path / "only.md"
-    rc = benchmark.main(
-        ["--live", "--live-manifest", str(manifest), "--write-report", str(only_md)]
-    )
+    rc = benchmark.main(["--live", "--live-manifest", str(manifest), "--write-report", str(only_md)])
     assert rc == 0
     assert only_md.is_file()
     assert not (tmp_path / "only.json").exists()

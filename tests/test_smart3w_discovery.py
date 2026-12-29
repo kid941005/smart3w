@@ -46,9 +46,7 @@ def test_extract_links_filters_and_resolves_relative_urls():
 
 def test_parse_robots_sitemaps_dedupes():
     text = "User-agent: *\nSitemap: /sitemap.xml\nsitemap: https://example.com/sitemap.xml\n"
-    assert parse_robots_sitemaps(text, "https://example.com/") == [
-        "https://example.com/sitemap.xml"
-    ]
+    assert parse_robots_sitemaps(text, "https://example.com/") == ["https://example.com/sitemap.xml"]
 
 
 def test_extract_fields_css_attr_and_all():

@@ -69,11 +69,7 @@ def _anysearch_success_payload():
         "code": 0,
         "message": "success",
         "request_id": "req-ok",
-        "data": {
-            "results": [
-                {"title": "A", "url": "https://example.com/anysearch", "snippet": "snip"}
-            ]
-        },
+        "data": {"results": [{"title": "A", "url": "https://example.com/anysearch", "snippet": "snip"}]},
     }
 
 
@@ -202,9 +198,7 @@ def test_tavily_dual_tier_headers_and_explicit_key_precedence(monkeypatch):
     assert "Authorization" not in call["headers"]
     assert call["headers"]["x-tavily-access-mode"] == "keyless"
 
-    rows = provider.search(
-        "hello", parsed, 3, "", "", False, api_key="tv-explicit-key", prefer_keyless=True
-    )
+    rows = provider.search("hello", parsed, 3, "", "", False, api_key="tv-explicit-key", prefer_keyless=True)
     assert rows[0].access_mode == "authenticated"
     call = calls[-1]
     assert call["headers"]["Authorization"] == "Bearer tv-explicit-key"
@@ -245,9 +239,7 @@ def test_firecrawl_dual_tier_headers_and_explicit_key_precedence(monkeypatch):
     call = calls[-1]
     assert call["headers"] == {"Content-Type": "application/json"}
 
-    rows = provider.search(
-        "hello", parsed, 3, "", "", False, api_key="fc-explicit-key", prefer_keyless=True
-    )
+    rows = provider.search("hello", parsed, 3, "", "", False, api_key="fc-explicit-key", prefer_keyless=True)
     assert rows[0].access_mode == "authenticated"
     call = calls[-1]
     assert call["headers"]["Authorization"] == "Bearer fc-explicit-key"
@@ -287,9 +279,7 @@ def test_anysearch_dual_tier_headers_and_explicit_key_precedence(monkeypatch):
     assert call["headers"] == {"Content-Type": "application/json"}
     assert "Authorization" not in call["headers"]
 
-    rows = provider.search(
-        "hello", parsed, 3, "", "", False, api_key="any-explicit-key", prefer_keyless=True
-    )
+    rows = provider.search("hello", parsed, 3, "", "", False, api_key="any-explicit-key", prefer_keyless=True)
     assert rows[0].access_mode == "authenticated"
     call = calls[-1]
     assert call["headers"]["Authorization"] == "Bearer any-explicit-key"
@@ -345,12 +335,12 @@ def test_exa_anonymous_mcp_and_keyed_rest_are_isolated(monkeypatch):
     assert len(text_calls) == 2 and len(json_calls) == 1
     assert "Authorization" not in text_calls[-1]["headers"]
 
-    rows = provider.search(
-        "hello", parsed, 3, "", "", False, api_key="exa-explicit-key", prefer_keyless=True
-    )
+    rows = provider.search("hello", parsed, 3, "", "", False, api_key="exa-explicit-key", prefer_keyless=True)
     assert rows[0].access_mode == "authenticated"
     assert len(json_calls) == 2 and len(text_calls) == 2
     assert json_calls[-1]["headers"]["Authorization"] == "Bearer exa-explicit-key"
+
+
 def test_search_external_anonymous_health_and_cooldown(monkeypatch):
     _clear_env(monkeypatch)
     now = [1000.0]
@@ -377,9 +367,7 @@ def test_search_external_anonymous_health_and_cooldown(monkeypatch):
 
     def fake_fail(method, url, **kwargs):
         calls.append(dict(kwargs["headers"]))
-        raise sp.ProviderError(
-            "Tavily 搜索请求失败（HTTP 429）", code="HTTP_429", status=429, retryable=True
-        )
+        raise sp.ProviderError("Tavily 搜索请求失败（HTTP 429）", code="HTTP_429", status=429, retryable=True)
 
     monkeypatch.setattr(sp, "_request_json", fake_fail)
     with pytest.raises(sp.ProviderError) as raised:
@@ -418,9 +406,7 @@ def test_search_external_prefer_keyless_never_falls_back_to_configured_key(monke
 
     def fake_fail(method, url, **kwargs):
         calls.append(dict(kwargs["headers"]))
-        raise sp.ProviderError(
-            "Tavily 搜索请求失败（HTTP 429）", code="HTTP_429", status=429, retryable=True
-        )
+        raise sp.ProviderError("Tavily 搜索请求失败（HTTP 429）", code="HTTP_429", status=429, retryable=True)
 
     monkeypatch.setattr(sp, "_request_json", fake_fail)
     parsed = sp.parse_query("hello")
@@ -470,9 +456,7 @@ def test_search_external_keyed_multi_key_rotation_and_no_anonymous_fallback(monk
         headers = dict(kwargs["headers"])
         calls.append(headers)
         if headers.get("Authorization") == "Bearer tv-key-one":
-            raise sp.ProviderError(
-                "Tavily 搜索请求失败（HTTP 429）", code="HTTP_429", status=429, retryable=True
-            )
+            raise sp.ProviderError("Tavily 搜索请求失败（HTTP 429）", code="HTTP_429", status=429, retryable=True)
         return 200, _tavily_payload()
 
     monkeypatch.setattr(sp, "_request_json", fake_rotate)
@@ -500,9 +484,7 @@ def test_search_external_keyed_multi_key_rotation_and_no_anonymous_fallback(monk
     def fake_all_fail(method, url, **kwargs):
         headers = dict(kwargs["headers"])
         all_fail_calls.append(headers)
-        raise sp.ProviderError(
-            "Tavily 搜索请求失败（HTTP 429）", code="HTTP_429", status=429, retryable=True
-        )
+        raise sp.ProviderError("Tavily 搜索请求失败（HTTP 429）", code="HTTP_429", status=429, retryable=True)
 
     monkeypatch.setattr(sp, "_request_json", fake_all_fail)
     with pytest.raises(sp.ProviderError) as raised:
@@ -516,18 +498,14 @@ def test_search_external_keyed_multi_key_rotation_and_no_anonymous_fallback(monk
     recorded_ids = [item["key_id"] for item in store_all_fail.status("tavily")["keys"]]
     assert set(recorded_ids) == {fp1, fp2}
     assert anon_fp not in recorded_ids
-    assert anon_fp not in [
-        item["key_id"] for item in store_all_fail.status("tavily")["keys"]
-    ]
+    assert anon_fp not in [item["key_id"] for item in store_all_fail.status("tavily")["keys"]]
 
 
 @pytest.mark.parametrize(
     ("status", "category"),
     [(403, "bot_wall"), (429, "rate_limit")],
 )
-def test_firecrawl_anonymous_botwall_and_rate_limit_are_cooled_down(
-    monkeypatch, status, category
-):
+def test_firecrawl_anonymous_botwall_and_rate_limit_are_cooled_down(monkeypatch, status, category):
     _clear_env(monkeypatch)
     store = ProviderHealthStore("", clock=lambda: 1000.0)
     calls = []
@@ -608,9 +586,7 @@ def test_anysearch_bad_key_auth_failure_does_not_auto_fallback_anonymous(monkeyp
     assert anon_fp not in [item["key_id"] for item in store.status("anysearch")["keys"]]
 
     # 只有显式免费档（prefer_keyless=True）才允许改用匿名档；keyed 冷却不阻止匿名档。
-    rows = sp.search_external(
-        "anysearch", "hello", parsed, 3, "", "", False, health=store, prefer_keyless=True
-    )
+    rows = sp.search_external("anysearch", "hello", parsed, 3, "", "", False, health=store, prefer_keyless=True)
     assert [row["access_mode"] for row in rows] == ["anonymous"]
     assert len(calls) == 2
     assert "Authorization" not in calls[1]
@@ -754,9 +730,7 @@ def test_auto_chain_engines_keeps_searxng_first_even_with_time_range(monkeypatch
     _clear_env(monkeypatch)
     parsed = sp.parse_query("hello")
 
-    usable, _ = sp.resolve_chain(
-        "auto", "", parsed, engines="google", time_range="week"
-    )
+    usable, _ = sp.resolve_chain("auto", "", parsed, engines="google", time_range="week")
 
     # 显式 engines/categories 强制 SearXNG 优先，不做时间能力重排。
     assert usable == ["searxng", "tavily", "exa", "firecrawl", "anysearch"]

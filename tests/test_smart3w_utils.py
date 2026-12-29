@@ -151,12 +151,22 @@ def test_search_passes_params_and_enriches_results(capsys, monkeypatch):
 
     def fake_urlopen(req, context=None, timeout=None):
         captured["url"] = req.full_url
-        return _FakeResp(b'{"results": [{"title": "t", "url": "https://example.com/a?utm_source=x", '
-                         b'"content": "c", "score": 0.9, "engines": ["google"], "positions": [1]}]}')
+        return _FakeResp(
+            b'{"results": [{"title": "t", "url": "https://example.com/a?utm_source=x", '
+            b'"content": "c", "score": 0.9, "engines": ["google"], "positions": [1]}]}'
+        )
 
     monkeypatch.setattr(core, "_open_search", fake_urlopen)
-    su.cmd_search("q", 5, "https://a.example", language="en-US", time_range="week",
-                  categories="news", safesearch=2, engines="google,bing")
+    su.cmd_search(
+        "q",
+        5,
+        "https://a.example",
+        language="en-US",
+        time_range="week",
+        categories="news",
+        safesearch=2,
+        engines="google,bing",
+    )
     data = json.loads(capsys.readouterr().out)
 
     assert data["success"] is True
@@ -213,10 +223,13 @@ def test_cmd_search_returns_false_on_validation_error(capsys):
 
 def test_merge_results_handles_mixed_engine_types():
     merged = {}
-    core._merge_results(merged, [
-        {"url": "https://example.com/a", "engines": ["google"]},
-        {"url": "https://example.com/a", "engines": [1]},
-    ])
+    core._merge_results(
+        merged,
+        [
+            {"url": "https://example.com/a", "engines": ["google"]},
+            {"url": "https://example.com/a", "engines": [1]},
+        ],
+    )
     assert merged["https://example.com/a"]["engines"] == ["1", "google"]
 
 
@@ -330,9 +343,7 @@ def test_sitemap_redirect_handler_blocks_private():
     handler = core._SitemapRedirectHandler()
     req = urllib.request.Request("https://example.com/sitemap.xml")
     with pytest.raises(urllib.error.HTTPError) as excinfo:
-        handler.redirect_request(
-            req, None, 302, "Found", {}, "http://127.0.0.1/sitemap.xml"
-        )
+        handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/sitemap.xml")
     assert excinfo.value.code == 403
 
 
@@ -394,7 +405,8 @@ def test_search_falls_back_to_backup_instance(capsys, monkeypatch):
 def test_search_dedupes_results_by_normalized_url(capsys, monkeypatch):
     body = b'{"results": [{"title": "t1", "url": "https://example.com/a?utm_source=x", "content": "c1", "engines": ["google"]}, {"title": "t2", "url": "https://example.com/a", "content": "c2", "engines": ["bing"], "score": 0.8}]}'
     monkeypatch.setattr(
-        core, "_open_search",
+        core,
+        "_open_search",
         lambda req, context=None, timeout=None: _FakeResp(body),
     )
     su.cmd_search("q", 5, "https://a.example")
@@ -430,12 +442,8 @@ def test_single_urlset_reports_truncation(monkeypatch):
         b"<url><loc>https://example.com/2</loc></url>"
         b"<url><loc>https://example.com/3</loc></url></urlset>"
     )
-    monkeypatch.setattr(
-        core, "_open_sitemap", lambda req, *a, **k: _SitemapResp(body, url=req.full_url)
-    )
-    entries, errors, truncated, _ = core.collect_sitemap_entries(
-        "https://example.com/sitemap.xml", max_urls=2
-    )
+    monkeypatch.setattr(core, "_open_sitemap", lambda req, *a, **k: _SitemapResp(body, url=req.full_url))
+    entries, errors, truncated, _ = core.collect_sitemap_entries("https://example.com/sitemap.xml", max_urls=2)
 
     assert len(entries) == 2
     assert errors == []
@@ -513,10 +521,7 @@ def test_sitemap_index_marks_child_sitemaps(capsys, monkeypatch):
 
 
 def test_sitemap_without_namespace(capsys, monkeypatch):
-    xml = (
-        b'<?xml version="1.0" encoding="UTF-8"?>'
-        b"<urlset><url><loc>https://example.com/a</loc></url></urlset>"
-    )
+    xml = b'<?xml version="1.0" encoding="UTF-8"?><urlset><url><loc>https://example.com/a</loc></url></urlset>'
     monkeypatch.setattr(core, "_open_sitemap", lambda *a, **k: _SitemapResp(xml))
     su.cmd_sitemap("https://example.com/sitemap.xml", 10)
 
@@ -528,9 +533,7 @@ def test_search_normalizes_engine_string_fields(capsys, monkeypatch):
         b'{"results": [{"title": "t", "url": "https://example.com/a", "content": "c", '
         b'"engines": "google", "positions": 1}]}'
     )
-    monkeypatch.setattr(
-        core, "_open_search", lambda *a, **k: _FakeResp(body)
-    )
+    monkeypatch.setattr(core, "_open_search", lambda *a, **k: _FakeResp(body))
     su.cmd_search("q", 5, "https://a.example")
     data = json.loads(capsys.readouterr().out)
 
@@ -540,9 +543,7 @@ def test_search_normalizes_engine_string_fields(capsys, monkeypatch):
 
 def test_search_ignores_non_dict_results(capsys, monkeypatch):
     body = b'{"results": [null, {"title": "t", "url": "https://example.com/a", "content": "c"}]}'
-    monkeypatch.setattr(
-        core, "_open_search", lambda *a, **k: _FakeResp(body)
-    )
+    monkeypatch.setattr(core, "_open_search", lambda *a, **k: _FakeResp(body))
     su.cmd_search("q", 5, "https://a.example")
     data = json.loads(capsys.readouterr().out)
 
@@ -570,10 +571,9 @@ def test_scrapling_wrapper_writes_effective_url(tmp_path):
     se._write_effective(str(target), " https://example.com/ ")
     assert target.read_text(encoding="utf-8") == "https://example.com/\n"
 
+
 def test_img_markdown_preserves_alt_and_title_with_escaping():
-    soup = _soup(
-        '<img src="https://example.com/a.png" alt=\'Logo [v2] "A"\' title=\'A "quoted" title\'>'
-    )
+    soup = _soup('<img src="https://example.com/a.png" alt=\'Logo [v2] "A"\' title=\'A "quoted" title\'>')
     assert core._img_markdown(soup.img) == '![Logo \\[v2\\] "A"](https://example.com/a.png "A \\"quoted\\" title")'
 
 
@@ -591,4 +591,6 @@ def test_dedupe_parts_dedupes_images_by_url_not_alt_or_title():
         "a",
         "a",
     ]
-    assert core._dedupe_parts(parts) == "![first](https://example.com/a.png)\n\n![other](https://example.com/b.png)\n\na"
+    assert (
+        core._dedupe_parts(parts) == "![first](https://example.com/a.png)\n\n![other](https://example.com/b.png)\n\na"
+    )

@@ -57,7 +57,7 @@ def _iter_tokens(text: str) -> Iterator[str]:
             for idx, ch in enumerate(run):
                 yield ch
                 if idx + 1 < len(run):
-                    yield run[idx:idx + 2]
+                    yield run[idx : idx + 2]
         else:
             yield run
 
@@ -293,10 +293,7 @@ def search_entries(
         for tok in q_tokens:
             if tf.get(tok, 0) > 0:
                 df[tok] += 1
-    idf = {
-        tok: math.log(1.0 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5))
-        for tok in q_tokens
-    }
+    idf = {tok: math.log(1.0 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5)) for tok in q_tokens}
     full_matches: list[tuple[dict[str, Any], list[str]]] = []
     any_matches: list[tuple[dict[str, Any], list[str]]] = []
     all_terms = [term for term, _ in term_tokens]

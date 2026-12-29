@@ -447,7 +447,9 @@ _CJK_ARXIV_TERMS = (
 )
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 _BIOMEDICAL_RE = re.compile(
-    r"(?<![a-z0-9])(?:" + "|".join(re.escape(t) for t in sorted(_BIOMEDICAL_TERMS, key=len, reverse=True)) + r")(?![a-z0-9])"
+    r"(?<![a-z0-9])(?:"
+    + "|".join(re.escape(t) for t in sorted(_BIOMEDICAL_TERMS, key=len, reverse=True))
+    + r")(?![a-z0-9])"
 )
 _ARXIV_RE = re.compile(
     r"(?<![a-z0-9])(?:" + "|".join(re.escape(t) for t in sorted(_ARXIV_TERMS, key=len, reverse=True)) + r")(?![a-z0-9])"
@@ -1051,7 +1053,9 @@ def _normalize_arxiv_entry(entry: ET.Element, include_abstract: bool) -> dict[st
         type_attr = str(link.get("type") or "").lower()
         rel_attr = str(link.get("rel") or "").lower()
         if not pdf_url and (
-            title_attr == "pdf" or type_attr == "application/pdf" or (rel_attr == "related" and href.lower().endswith(".pdf"))
+            title_attr == "pdf"
+            or type_attr == "application/pdf"
+            or (rel_attr == "related" and href.lower().endswith(".pdf"))
         ):
             pdf_url = href
         if not landing and rel_attr == "alternate" and type_attr in ("text/html", "application/xhtml+xml"):
@@ -1659,7 +1663,12 @@ def _merge_scholar_results(source_rows: list[tuple[str, list[dict[str, Any]]]]) 
                     break
                 existing_title = _normalize_title_key(existing.get("title"))
                 existing_year = _paper_year(existing)
-                if title_key and existing_title and title_key == existing_title and _years_compatible(year, existing_year):
+                if (
+                    title_key
+                    and existing_title
+                    and title_key == existing_title
+                    and _years_compatible(year, existing_year)
+                ):
                     match_index = idx
                     break
                 if (
@@ -2007,9 +2016,7 @@ def _run_fulltext(
                         token_limit = max_tokens * 4
                         effective_limit = min(max_chars, token_limit) if max_chars > 0 else token_limit
                     if content_query:
-                        filtered, stats = filter_content(
-                            cleaned_content, content_query, max_chars=effective_limit
-                        )
+                        filtered, stats = filter_content(cleaned_content, content_query, max_chars=effective_limit)
                         result["content"] = filtered
                         result["original_length"] = len(cleaned_content)
                         result["filter"] = {"query": content_query, **stats}
@@ -2059,9 +2066,7 @@ def _search_one_source(
     timeout: int,
 ) -> tuple[list[dict[str, Any]], int | None]:
     if source == "openalex":
-        return _oa_search(
-            query, count, page, year_from, year_to, open_access_only, sort, include_abstract, timeout
-        )
+        return _oa_search(query, count, page, year_from, year_to, open_access_only, sort, include_abstract, timeout)
     if source == "crossref":
         return _crossref_search(query, count, page, year_from, year_to, sort, include_abstract, timeout)
     if source == "arxiv":
@@ -2304,9 +2309,7 @@ def scholar_action(
             return _argument_error(
                 "arXiv 仅支持 arXiv ID 的作品/全文和学术检索；引用/参考文献请用 OpenAlex 或 auto", action
             )
-        if source == "europepmc" and (
-            action in ("citations", "references") or kind not in ("europepmc", "doi")
-        ):
+        if source == "europepmc" and (action in ("citations", "references") or kind not in ("europepmc", "doi")):
             return _argument_error(
                 "Europe PMC 支持 DOI、PMID 或 PMCID 的作品/全文和学术检索；引用/参考文献请用 OpenAlex 或 auto", action
             )

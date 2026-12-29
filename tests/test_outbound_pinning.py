@@ -114,9 +114,7 @@ class _TestHTTPServer(ThreadingHTTPServer):
 @contextmanager
 def _serve(*, routes=None, default=None, host="127.0.0.1", family=socket.AF_INET):
     httpd = _TestHTTPServer((host, 0), routes=routes, default=default, family=family)
-    thread = threading.Thread(
-        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-    )
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     try:
         yield httpd
@@ -138,9 +136,7 @@ def _serve_tls(*, certfile, keyfile, sni_seen, routes=None, default=None):
 
     context.sni_callback = _record_sni
     httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
-    thread = threading.Thread(
-        target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-    )
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     try:
         yield httpd
@@ -221,9 +217,7 @@ def _make_ca_and_leaf(directory: Path, hostname: str) -> tuple[Path, Path, Path]
         .not_valid_after(now + timedelta(days=1))
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
-        .add_extension(
-            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False
-        )
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
         .add_extension(
             x509.KeyUsage(
                 digital_signature=True,
@@ -252,9 +246,7 @@ def _make_ca_and_leaf(directory: Path, hostname: str) -> tuple[Path, Path, Path]
         .not_valid_after(now + timedelta(days=1))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
-        .add_extension(
-            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False
-        )
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
         .add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False)
         .add_extension(
             x509.KeyUsage(
@@ -316,9 +308,7 @@ def _trust_test_ca(monkeypatch, ca_pem: Path) -> ssl.SSLContext:
 
 def test_policy_result_uses_the_same_resolution_as_policy_check(outbound_env):
     outbound_env.delenv("SMART3W_ALLOW_PRIVATE_IPS", raising=False)
-    calls = _install_dns(
-        outbound_env, {"rebind.test": _DNSSequence(["93.184.216.34", "127.0.0.1"])}
-    )
+    calls = _install_dns(outbound_env, {"rebind.test": _DNSSequence(["93.184.216.34", "127.0.0.1"])})
 
     result = url_policy_result("https://rebind.test/path?q=1")
 
@@ -352,9 +342,7 @@ def test_policy_result_returns_shape_error_before_any_dns(outbound_env):
 
 
 def test_policy_result_collects_private_allowed_targets_and_ip_literals(outbound_env):
-    calls = _install_dns(
-        outbound_env, {"local.test": _DNSSequence(["127.0.0.1", "10.0.0.9"])}
-    )
+    calls = _install_dns(outbound_env, {"local.test": _DNSSequence(["127.0.0.1", "10.0.0.9"])})
 
     by_name = url_policy_result("http://local.test:8080/")
     assert by_name.error is None
@@ -422,9 +410,7 @@ def test_pinned_backend_falls_back_only_within_validated_ips(outbound_env):
         return "stream"
 
     outbound_env.setattr(SyncBackend, "connect_tcp", fake_connect)
-    backend = smart3w_http._PinnedBackend(
-        {"pin.test": ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"]}
-    )
+    backend = smart3w_http._PinnedBackend({"pin.test": ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"]})
 
     assert backend.connect_tcp("pin.test", 80, timeout=5) == "stream"
     assert attempts == [
@@ -441,9 +427,7 @@ def test_pinned_backend_raises_last_error_when_all_validated_ips_fail(outbound_e
         raise ConnectTimeout("timed out")
 
     outbound_env.setattr(SyncBackend, "connect_tcp", fake_connect)
-    backend = smart3w_http._PinnedBackend(
-        {"pin.test": ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"]}
-    )
+    backend = smart3w_http._PinnedBackend({"pin.test": ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"]})
 
     with pytest.raises(ConnectTimeout):
         backend.connect_tcp("pin.test", 443, timeout=2.0)
@@ -481,9 +465,7 @@ def test_pinned_backend_refuses_unix_socket():
 
 
 def test_build_pinned_transport_injects_backend_and_keeps_ssl_verify(outbound_env):
-    transport = smart3w_http._build_pinned_transport(
-        "pin.test", ("93.184.216.34",), verify=True
-    )
+    transport = smart3w_http._build_pinned_transport("pin.test", ("93.184.216.34",), verify=True)
     try:
         assert isinstance(transport._pool._network_backend, smart3w_http._PinnedBackend)
         context = transport._pool._ssl_context
@@ -492,9 +474,7 @@ def test_build_pinned_transport_injects_backend_and_keeps_ssl_verify(outbound_en
     finally:
         transport.close()
 
-    insecure = smart3w_http._build_pinned_transport(
-        "pin.test", ("93.184.216.34",), verify=False
-    )
+    insecure = smart3w_http._build_pinned_transport("pin.test", ("93.184.216.34",), verify=False)
     try:
         assert insecure._pool._ssl_context.verify_mode == ssl.CERT_NONE
         assert insecure._pool._ssl_context.check_hostname is False
@@ -533,16 +513,12 @@ def test_direct_fetch_uses_validated_ip_after_dns_rebinds(outbound_env, tmp_path
         outbound_env,
         {"pin.test": _DNSSequence(["127.0.0.1", "127.0.0.2", "127.0.0.2"])},
     )
-    with _serve(
-        default=(200, {"Content-Type": "text/plain; charset=utf-8"}, b"pinned-ok")
-    ) as server:
+    with _serve(default=(200, {"Content-Type": "text/plain; charset=utf-8"}, b"pinned-ok")) as server:
         port = server.server_port
         url = f"http://pin.test:{port}/final"
         output = tmp_path / "page.txt"
         effective = tmp_path / "page.effective"
-        content_type = smart3w_http.fetch_url(
-            url, str(output), timeout=5, effective_url_path=str(effective)
-        )
+        content_type = smart3w_http.fetch_url(url, str(output), timeout=5, effective_url_path=str(effective))
 
         assert content_type.startswith("text/plain")
         assert output.read_text(encoding="utf-8") == "pinned-ok"
@@ -553,9 +529,7 @@ def test_direct_fetch_uses_validated_ip_after_dns_rebinds(outbound_env, tmp_path
 
 def test_direct_public_host_never_connects_to_rebound_private_ip(outbound_env, tmp_path):
     outbound_env.delenv("SMART3W_ALLOW_PRIVATE_IPS", raising=False)
-    calls = _install_dns(
-        outbound_env, {"rebind.test": _DNSSequence(["93.184.216.34", "127.0.0.1"])}
-    )
+    calls = _install_dns(outbound_env, {"rebind.test": _DNSSequence(["93.184.216.34", "127.0.0.1"])})
     attempts = []
 
     def refuse_public(self, host, port, timeout=None, local_address=None, socket_options=None):
@@ -576,9 +550,7 @@ def test_direct_public_host_never_connects_to_rebound_private_ip(outbound_env, t
 def test_direct_fetch_fails_closed_when_policy_allows_without_pinned_ip(outbound_env, tmp_path):
     outbound_env.delenv("SMART3W_ALLOW_PRIVATE_IPS", raising=False)
     outbound_env.setenv("SMART3W_ALLOW_UNRESOLVED", "1")
-    calls = _install_dns(
-        outbound_env, {"unresolved.test": socket.gaierror(-2, "not known")}
-    )
+    calls = _install_dns(outbound_env, {"unresolved.test": socket.gaierror(-2, "not known")})
     attempts = []
 
     def fake_connect(self, host, port, timeout=None, local_address=None, socket_options=None):
@@ -603,13 +575,9 @@ def test_dns_pin_opt_out_keeps_unpinned_legacy_direct_connection(outbound_env, t
         raise AssertionError("SMART3W_DNS_PIN=0 must not build a pinned transport")
 
     outbound_env.setattr(smart3w_http, "_build_pinned_transport", forbidden_builder)
-    with _serve(
-        default=(200, {"Content-Type": "text/plain; charset=utf-8"}, b"legacy-ok")
-    ) as server:
+    with _serve(default=(200, {"Content-Type": "text/plain; charset=utf-8"}, b"legacy-ok")) as server:
         output = tmp_path / "page.txt"
-        content_type = smart3w_http.fetch_url(
-            f"http://127.0.0.1:{server.server_port}/final", str(output), timeout=5
-        )
+        content_type = smart3w_http.fetch_url(f"http://127.0.0.1:{server.server_port}/final", str(output), timeout=5)
         assert content_type.startswith("text/plain")
         assert output.read_text(encoding="utf-8") == "legacy-ok"
 
@@ -624,9 +592,7 @@ def test_direct_fetch_pins_ipv6_hostname_and_literal(outbound_env, tmp_path):
     except OSError:
         pytest.skip("IPv6 loopback unavailable")
 
-    calls = _install_dns(
-        outbound_env, {"v6.test": _DNSSequence(["::1", "127.0.0.2"])}
-    )
+    calls = _install_dns(outbound_env, {"v6.test": _DNSSequence(["::1", "127.0.0.2"])})
     with _serve(
         host="::1",
         family=socket.AF_INET6,
@@ -648,12 +614,8 @@ def test_direct_fetch_pins_ipv6_hostname_and_literal(outbound_env, tmp_path):
 
 
 def test_direct_fetch_falls_back_to_next_validated_ip(outbound_env, tmp_path):
-    calls = _install_dns(
-        outbound_env, {"multi.test": _DNSSequence([["127.0.0.2", "127.0.0.1"]])}
-    )
-    with _serve(
-        default=(200, {"Content-Type": "text/plain; charset=utf-8"}, b"fallback-ok")
-    ) as server:
+    calls = _install_dns(outbound_env, {"multi.test": _DNSSequence([["127.0.0.2", "127.0.0.1"]])})
+    with _serve(default=(200, {"Content-Type": "text/plain; charset=utf-8"}, b"fallback-ok")) as server:
         port = server.server_port
         output = tmp_path / "page.txt"
         smart3w_http.fetch_url(f"http://multi.test:{port}/final", str(output), timeout=5)
@@ -686,19 +648,13 @@ def test_redirect_to_new_host_revalidates_and_repins_each_hop(outbound_env, tmp_
             url = f"http://first.test:{first.server_port}/start"
             output = tmp_path / "page.txt"
             effective = tmp_path / "page.effective"
-            content_type = smart3w_http.fetch_url(
-                url, str(output), timeout=5, effective_url_path=str(effective)
-            )
+            content_type = smart3w_http.fetch_url(url, str(output), timeout=5, effective_url_path=str(effective))
 
             assert content_type.startswith("text/plain")
             assert output.read_text(encoding="utf-8") == "second-ok"
             assert effective.read_text(encoding="utf-8").strip() == target
-            assert [request["host"] for request in first.requests] == [
-                f"first.test:{first.server_port}"
-            ]
-            assert [request["host"] for request in second.requests] == [
-                f"second.test:{second.server_port}"
-            ]
+            assert [request["host"] for request in first.requests] == [f"first.test:{first.server_port}"]
+            assert [request["host"] for request in second.requests] == [f"second.test:{second.server_port}"]
     assert calls == ["first.test", "second.test"]
 
 
@@ -707,14 +663,10 @@ def test_redirect_to_new_host_revalidates_and_repins_each_hop(outbound_env, tmp_
 # ---------------------------------------------------------------------------
 
 
-def test_https_pinning_preserves_host_sni_and_certificate_verification(
-    outbound_env, tmp_path, tls_material
-):
+def test_https_pinning_preserves_host_sni_and_certificate_verification(outbound_env, tmp_path, tls_material):
     ca_pem, cert_pem, key_pem = tls_material
     _trust_test_ca(outbound_env, ca_pem)
-    calls = _install_dns(
-        outbound_env, {"tls.test": _DNSSequence(["127.0.0.1", "127.0.0.2"])}
-    )
+    calls = _install_dns(outbound_env, {"tls.test": _DNSSequence(["127.0.0.1", "127.0.0.2"])})
     sni_seen = []
     with _serve_tls(
         certfile=cert_pem,
@@ -724,9 +676,7 @@ def test_https_pinning_preserves_host_sni_and_certificate_verification(
     ) as server:
         port = server.server_port
         output = tmp_path / "page.txt"
-        content_type = smart3w_http.fetch_url(
-            f"https://tls.test:{port}/final", str(output), timeout=5
-        )
+        content_type = smart3w_http.fetch_url(f"https://tls.test:{port}/final", str(output), timeout=5)
 
         assert content_type.startswith("text/plain")
         assert output.read_text(encoding="utf-8") == "secure-ok"
@@ -735,9 +685,7 @@ def test_https_pinning_preserves_host_sni_and_certificate_verification(
     assert sni_seen == ["tls.test"]
 
 
-def test_https_certificate_hostname_is_still_verified_against_original_host(
-    outbound_env, tmp_path, tls_material
-):
+def test_https_certificate_hostname_is_still_verified_against_original_host(outbound_env, tmp_path, tls_material):
     ca_pem, cert_pem, key_pem = tls_material
     _trust_test_ca(outbound_env, ca_pem)
     calls = _install_dns(outbound_env, {"wrong.test": "127.0.0.1"})
@@ -750,23 +698,17 @@ def test_https_certificate_hostname_is_still_verified_against_original_host(
     ) as server:
         output = tmp_path / "page.txt"
         with pytest.raises(httpx.ConnectError):
-            smart3w_http.fetch_url(
-                f"https://wrong.test:{server.server_port}/final", str(output), timeout=5
-            )
+            smart3w_http.fetch_url(f"https://wrong.test:{server.server_port}/final", str(output), timeout=5)
         assert server.requests == []
         assert not output.exists()
     assert calls == ["wrong.test"]
     assert sni_seen == ["wrong.test"]
 
 
-def test_https_verify_off_still_pins_and_sends_original_sni(
-    outbound_env, tmp_path, tls_material
-):
+def test_https_verify_off_still_pins_and_sends_original_sni(outbound_env, tmp_path, tls_material):
     _ca_pem, cert_pem, key_pem = tls_material
     outbound_env.setenv("SMART3W_SSL_VERIFY", "0")
-    calls = _install_dns(
-        outbound_env, {"tls.test": _DNSSequence(["127.0.0.1", "127.0.0.2"])}
-    )
+    calls = _install_dns(outbound_env, {"tls.test": _DNSSequence(["127.0.0.1", "127.0.0.2"])})
     sni_seen = []
     with _serve_tls(
         certfile=cert_pem,
@@ -776,9 +718,7 @@ def test_https_verify_off_still_pins_and_sends_original_sni(
     ) as server:
         port = server.server_port
         output = tmp_path / "page.txt"
-        content_type = smart3w_http.fetch_url(
-            f"https://tls.test:{port}/final", str(output), timeout=5
-        )
+        content_type = smart3w_http.fetch_url(f"https://tls.test:{port}/final", str(output), timeout=5)
 
         assert content_type.startswith("text/plain")
         assert output.read_text(encoding="utf-8") == "insecure-ok"
@@ -794,28 +734,20 @@ def test_https_verify_off_still_pins_and_sends_original_sni(
 
 def test_proxy_path_is_proxy_routed_and_never_direct_pinned(outbound_env, tmp_path):
     outbound_env.delenv("SMART3W_ALLOW_PRIVATE_IPS", raising=False)
-    calls = _install_dns(
-        outbound_env, {"proxied.test": socket.gaierror(-2, "proxy must resolve target")}
-    )
+    calls = _install_dns(outbound_env, {"proxied.test": socket.gaierror(-2, "proxy must resolve target")})
 
     def forbidden_builder(*args, **kwargs):
         raise AssertionError("proxy requests must not build a direct pinned transport")
 
     outbound_env.setattr(smart3w_http, "_build_pinned_transport", forbidden_builder)
-    with _serve(
-        default=(200, {"Content-Type": "text/plain; charset=utf-8"}, b"via-proxy")
-    ) as proxy:
+    with _serve(default=(200, {"Content-Type": "text/plain; charset=utf-8"}, b"via-proxy")) as proxy:
         outbound_env.setenv("SMART3W_PROXY_URL", f"http://127.0.0.1:{proxy.server_port}")
         outbound_env.setenv("SMART3W_TRUST_PROXY_DNS", "1")
         output = tmp_path / "page.txt"
-        content_type = smart3w_http.fetch_url(
-            "http://proxied.test:8081/final", str(output), timeout=5
-        )
+        content_type = smart3w_http.fetch_url("http://proxied.test:8081/final", str(output), timeout=5)
 
         assert content_type.startswith("text/plain")
         assert output.read_text(encoding="utf-8") == "via-proxy"
-        assert [request["path"] for request in proxy.requests] == [
-            "http://proxied.test:8081/final"
-        ]
+        assert [request["path"] for request in proxy.requests] == ["http://proxied.test:8081/final"]
         assert [request["host"] for request in proxy.requests] == ["proxied.test:8081"]
     assert calls == []

@@ -75,16 +75,10 @@ def _attach_search_content(
     succeeded = reused
     if fetch_jobs:
         owner = current_owner()
-        deadline = srv.request_deadline(
-            get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
-        )
+        deadline = srv.request_deadline(get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS))
         read_timeout = max(
             1,
-            int(
-                get_runtime_setting(
-                    "read_top_timeout", getattr(srv, "READ_TOP_TIMEOUT", 8)
-                )
-            ),
+            int(get_runtime_setting("read_top_timeout", getattr(srv, "READ_TOP_TIMEOUT", 8))),
         )
         # read_top 最多 5 条，全部并发提交；每条再受独立的较短墙钟预算约束，
         # 避免单个慢页面把整次搜索拖到请求级上限。
@@ -118,9 +112,7 @@ def _attach_search_content(
                     row.update(
                         {
                             "content": fetched.get("content", ""),
-                            "content_truncated": bool(
-                                fetched.get("truncated") or fetched.get("content_truncated")
-                            ),
+                            "content_truncated": bool(fetched.get("truncated") or fetched.get("content_truncated")),
                             "content_total_length": fetched.get("total_length", 0),
                         }
                     )

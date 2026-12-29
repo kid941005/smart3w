@@ -142,8 +142,11 @@ def test_middleware_allow_insecure_empty_registry_still_rate_limited():
         await _ok_app(scope, receive, send)
 
     wrapped = auth.BearerAuthMiddleware(
-        app, auth.TokenRegistry([]), auth.AuthRateLimiter(limit_per_minute=1),
-        version="1.2.3", allow_insecure=True,
+        app,
+        auth.TokenRegistry([]),
+        auth.AuthRateLimiter(limit_per_minute=1),
+        version="1.2.3",
+        allow_insecure=True,
     )
     client = _client(wrapped)
     assert client.get("/mcp").status_code == 200
@@ -162,8 +165,11 @@ def test_middleware_public_redirects_are_opt_in_exact_and_get_head_only():
         await _ok_app(scope, receive, send)
 
     wrapped = auth.BearerAuthMiddleware(
-        app, auth.TokenRegistry([]), auth.AuthRateLimiter(limit_per_minute=100),
-        version="1.2.3", public_redirects={"/": "/ui"},
+        app,
+        auth.TokenRegistry([]),
+        auth.AuthRateLimiter(limit_per_minute=100),
+        version="1.2.3",
+        public_redirects={"/": "/ui"},
     )
     client = _client(wrapped)
     for method in ("GET", "HEAD"):
@@ -183,9 +189,12 @@ def test_middleware_public_redirects_are_opt_in_exact_and_get_head_only():
 
 def _mcp_initialize_body(request_id: int = 1) -> dict:
     return {
-        "jsonrpc": "2.0", "id": request_id, "method": "initialize",
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "initialize",
         "params": {
-            "protocolVersion": "2025-03-26", "capabilities": {},
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
             "clientInfo": {"name": "pytest", "version": "1"},
         },
     }
@@ -196,15 +205,16 @@ def test_real_mcp_asgi_without_tokens_rejects_initialize_list_and_call():
 
     inner = mcp_server.mcp.streamable_http_app(streamable_http_path="/mcp", host="127.0.0.1")
     wrapped = auth.BearerAuthMiddleware(
-        inner, auth.TokenRegistry([]), auth.AuthRateLimiter(limit_per_minute=600),
+        inner,
+        auth.TokenRegistry([]),
+        auth.AuthRateLimiter(limit_per_minute=600),
         version=mcp_server.__version__,
     )
     headers = {"Accept": "application/json, text/event-stream"}
     requests = [
         _mcp_initialize_body(),
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-         "params": {"name": "smart3w_doctor", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "smart3w_doctor", "arguments": {}}},
     ]
     with _client(wrapped, base_url="http://127.0.0.1:50826") as client:
         for body in requests:
@@ -219,7 +229,9 @@ def test_real_mcp_asgi_authenticated_handshake_and_unauth_tool_calls():
 
     inner = mcp_server.mcp.streamable_http_app(streamable_http_path="/mcp", host="127.0.0.1")
     wrapped = auth.BearerAuthMiddleware(
-        inner, auth.TokenRegistry([GOOD_TOKEN]), auth.AuthRateLimiter(limit_per_minute=600),
+        inner,
+        auth.TokenRegistry([GOOD_TOKEN]),
+        auth.AuthRateLimiter(limit_per_minute=600),
         version=mcp_server.__version__,
     )
     base_headers = {
@@ -240,7 +252,8 @@ def test_real_mcp_asgi_authenticated_handshake_and_unauth_tool_calls():
         )
         assert initialized.status_code == 202
         listed = client.post(
-            "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
             headers=session_headers,
         )
         assert listed.status_code == 200
@@ -251,8 +264,12 @@ def test_real_mcp_asgi_authenticated_handshake_and_unauth_tool_calls():
         for headers in (no_auth, bad_auth):
             for body in (
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
-                {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                 "params": {"name": "smart3w_doctor", "arguments": {}}},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "smart3w_doctor", "arguments": {}},
+                },
             ):
                 resp = client.post("/mcp", json=body, headers=headers)
                 assert resp.status_code == 401
@@ -265,7 +282,9 @@ def test_real_mcp_asgi_session_is_bound_to_authenticated_owner():
     other_token = "unit-token-b-0123456789abcdef"
     inner = mcp_server.mcp.streamable_http_app(streamable_http_path="/mcp", host="127.0.0.1")
     wrapped = auth.BearerAuthMiddleware(
-        inner, auth.TokenRegistry([GOOD_TOKEN, other_token]), auth.AuthRateLimiter(limit_per_minute=600),
+        inner,
+        auth.TokenRegistry([GOOD_TOKEN, other_token]),
+        auth.AuthRateLimiter(limit_per_minute=600),
         version=mcp_server.__version__,
     )
     headers_a = {
@@ -280,10 +299,13 @@ def test_real_mcp_asgi_session_is_bound_to_authenticated_owner():
         init_a = client.post("/mcp", json=_mcp_initialize_body(), headers=headers_a)
         assert init_a.status_code == 200
         session_a = init_a.headers["mcp-session-id"]
-        session_a_headers = dict(headers_a, **{
-            "mcp-session-id": session_a,
-            "mcp-protocol-version": "2025-03-26",
-        })
+        session_a_headers = dict(
+            headers_a,
+            **{
+                "mcp-session-id": session_a,
+                "mcp-protocol-version": "2025-03-26",
+            },
+        )
         initialized_a = client.post(
             "/mcp",
             json={"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -292,13 +314,14 @@ def test_real_mcp_asgi_session_is_bound_to_authenticated_owner():
         assert initialized_a.status_code == 202
 
         # token B 不能复用 token A 创建的 Mcp-Session-Id。
-        hijack = dict(headers_b, **{
-            "mcp-session-id": session_a,
-            "mcp-protocol-version": "2025-03-26",
-        })
-        stolen = client.post(
-            "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=hijack
+        hijack = dict(
+            headers_b,
+            **{
+                "mcp-session-id": session_a,
+                "mcp-protocol-version": "2025-03-26",
+            },
         )
+        stolen = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=hijack)
         assert stolen.status_code == 404
         assert "smart3w_fetch" not in stolen.text
 
@@ -316,17 +339,18 @@ def test_real_mcp_asgi_session_is_bound_to_authenticated_owner():
         assert session_b != session_a
 
         # 只带 B 自己的会话可用，仍不能劫持 A 的会话。
-        session_b_headers = dict(headers_b, **{
-            "mcp-session-id": session_b,
-            "mcp-protocol-version": "2025-03-26",
-        })
+        session_b_headers = dict(
+            headers_b,
+            **{
+                "mcp-session-id": session_b,
+                "mcp-protocol-version": "2025-03-26",
+            },
+        )
         listed_b = client.post(
             "/mcp", json={"jsonrpc": "2.0", "id": 4, "method": "tools/list"}, headers=session_b_headers
         )
         assert listed_b.status_code == 200
-        stolen_again = client.post(
-            "/mcp", json={"jsonrpc": "2.0", "id": 5, "method": "tools/list"}, headers=hijack
-        )
+        stolen_again = client.post("/mcp", json={"jsonrpc": "2.0", "id": 5, "method": "tools/list"}, headers=hijack)
         assert stolen_again.status_code == 404
 
 
@@ -429,9 +453,7 @@ def test_middleware_requires_bearer_token_and_sets_owner():
         seen["owner"] = auth.current_owner()
         await _ok_app(scope, receive, send)
 
-    wrapped = auth.BearerAuthMiddleware(
-        app, auth.TokenRegistry([GOOD_TOKEN]), version="1.2.3"
-    )
+    wrapped = auth.BearerAuthMiddleware(app, auth.TokenRegistry([GOOD_TOKEN]), version="1.2.3")
     client = _client(wrapped)
     assert client.get("/mcp").status_code == 401
     assert client.get("/mcp", headers={"Authorization": "Bearer bad-token-000000"}).status_code == 401

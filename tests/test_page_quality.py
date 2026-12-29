@@ -119,18 +119,30 @@ def test_cli_exit_codes_and_json_output(tmp_path: Path) -> None:
     bad.write_text('<html><body><div id="root"></div><script src="/x.js"></script></body></html>', encoding="utf-8")
     script = str(ROOT / "scripts" / "page_quality.py")
 
-    ok = subprocess.run([sys.executable, script, str(good), "--content-type", "text/html"], capture_output=True, text=True, encoding="utf-8")
+    ok = subprocess.run(
+        [sys.executable, script, str(good), "--content-type", "text/html"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     assert ok.returncode == 0
     assert json.loads(ok.stdout)["verdict"] == "ok"
     assert ok.stderr == ""
 
-    suspect = subprocess.run([sys.executable, script, str(bad), "--content-type", "text/html"], capture_output=True, text=True, encoding="utf-8")
+    suspect = subprocess.run(
+        [sys.executable, script, str(bad), "--content-type", "text/html"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
     assert suspect.returncode == 3
     payload = json.loads(suspect.stdout)
     assert payload["verdict"] == "suspect"
     assert "页面疑似" in suspect.stderr
 
-    missing = subprocess.run([sys.executable, script, str(tmp_path / "missing.html")], capture_output=True, text=True, encoding="utf-8")
+    missing = subprocess.run(
+        [sys.executable, script, str(tmp_path / "missing.html")], capture_output=True, text=True, encoding="utf-8"
+    )
     assert missing.returncode == 2
     assert "读取页面失败" in missing.stderr
     assert assess_file(bad)["verdict"] == "suspect"

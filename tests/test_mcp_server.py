@@ -90,9 +90,7 @@ def test_main_explicit_allow_insecure_starts_with_limiter(monkeypatch):
     monkeypatch.delenv("SMART3W_AUTH_TOKENS", raising=False)
     monkeypatch.setenv("SMART3W_ALLOW_INSECURE", "1")
     monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: Starlette())
-    monkeypatch.setattr(
-        mcp_server.uvicorn, "run", lambda app, **kwargs: captured.update(app=app, **kwargs)
-    )
+    monkeypatch.setattr(mcp_server.uvicorn, "run", lambda app, **kwargs: captured.update(app=app, **kwargs))
     mcp_server.main(["--transport", "streamable-http"])
     assert isinstance(captured["app"], mcp_server.BearerAuthMiddleware)
     assert captured["app"].allow_insecure is True
@@ -201,9 +199,7 @@ def test_search_caches_successful_results(monkeypatch):
         "result_count": 1,
     }
     calls = []
-    monkeypatch.setattr(
-        mcp_server, "search_web", lambda *args, **kwargs: calls.append(args) or payload
-    )
+    monkeypatch.setattr(mcp_server, "search_web", lambda *args, **kwargs: calls.append(args) or payload)
 
     first = mcp_server.smart3w_search("cache-hit", 5)
     second = mcp_server.smart3w_search("cache-hit", 5)
@@ -239,9 +235,7 @@ def test_search_does_not_cache_failures(monkeypatch):
         "error": "boom",
     }
     calls = []
-    monkeypatch.setattr(
-        mcp_server, "search_web", lambda *args, **kwargs: calls.append(args) or payload
-    )
+    monkeypatch.setattr(mcp_server, "search_web", lambda *args, **kwargs: calls.append(args) or payload)
 
     mcp_server.smart3w_search("cache-miss", 5)
     mcp_server.smart3w_search("cache-miss", 5)
@@ -254,10 +248,15 @@ def test_sitemap_returns_structured_urls_and_text(monkeypatch):
 
     def fake_collect(url, max_urls=50, recursive=False):
         calls.append((url, max_urls, recursive))
-        return [
-            ("2026-01-01", "page", "https://example.com/a"),
-            ("", "page", "https://example.com/b"),
-        ], ["https://example.com/bad: timeout"], True, 2
+        return (
+            [
+                ("2026-01-01", "page", "https://example.com/a"),
+                ("", "page", "https://example.com/b"),
+            ],
+            ["https://example.com/bad: timeout"],
+            True,
+            2,
+        )
 
     monkeypatch.setattr(mcp_server, "collect_sitemap_entries", fake_collect)
     result = mcp_server.smart3w_sitemap("https://example.com/sitemap.xml", 5, recursive=True)
@@ -324,9 +323,7 @@ def test_do_fetch_file_adds_accept_html_flag(monkeypatch):
         return "   方法: python-http\n"
 
     monkeypatch.setattr(mcp_server, "_run_fetch", fake_run_fetch)
-    result = mcp_server._do_fetch_file(
-        "http://example.com/", "get", False, 30, accept_html=True
-    )
+    result = mcp_server._do_fetch_file("http://example.com/", "get", False, 30, accept_html=True)
 
     assert result["success"] is True
     assert "--accept-html" in captured["args"]
@@ -343,14 +340,26 @@ def test_run_fetch_file_requests_html_for_uncompressed_content(monkeypatch):
     monkeypatch.setattr(mcp_server.RATE_LIMITER, "wait", lambda url: None)
 
     mcp_server._run_fetch_file(
-        "https://example.com/", "get", False, 10, 0, 0,
-        use_cache=False, respect_robots=False,
+        "https://example.com/",
+        "get",
+        False,
+        10,
+        0,
+        0,
+        use_cache=False,
+        respect_robots=False,
     )
     assert captured["accept_html"] is True
 
     mcp_server._run_fetch_file(
-        "https://example.com/", "get", True, 10, 0, 0,
-        use_cache=False, respect_robots=False,
+        "https://example.com/",
+        "get",
+        True,
+        10,
+        0,
+        0,
+        use_cache=False,
+        respect_robots=False,
     )
     assert captured["accept_html"] is False
 
@@ -360,9 +369,7 @@ def test_fetch_timeout_returns_structured_error(monkeypatch):
         raise mcp_server.FetchTimeoutError("fetch.sh 执行超时")
 
     monkeypatch.setattr(mcp_server, "_run_fetch", fake_run_fetch)
-    result = mcp_server.smart3w_fetch(
-        "http://93.184.216.34/", mode="get", timeout=5, use_cache=False
-    )
+    result = mcp_server.smart3w_fetch("http://93.184.216.34/", mode="get", timeout=5, use_cache=False)
 
     assert result["success"] is False
     assert result["error_code"] == "FETCH_TIMEOUT"
@@ -389,9 +396,7 @@ def test_crawl_reports_invalid_and_duplicate_urls(monkeypatch):
         "_run_fetch_file",
         lambda *args, **kwargs: {"success": False, "error": "boom"},
     )
-    result = mcp_server.smart3w_crawl(
-        ["not a url", "https://example.com", "https://example.com"], mode="get"
-    )
+    result = mcp_server.smart3w_crawl(["not a url", "https://example.com", "https://example.com"], mode="get")
 
     assert result["invalid_count"] == 1
     assert result["duplicates_skipped"] == 1
@@ -431,6 +436,7 @@ def test_crawl_preserves_input_order(monkeypatch):
         "https://example.com/slow",
         "https://example.com/fast",
     ]
+
 
 def test_search_read_top_attaches_content(monkeypatch):
     payload = {
@@ -528,10 +534,7 @@ def test_search_rejects_invalid_read_top():
 def test_do_fetch_file_parses_document_marker(monkeypatch):
     def fake_run_fetch(args, timeout=mcp_server.DEFAULT_TIMEOUT, respect_robots=None):
         Path(args[2]).write_text("Hello PDF", encoding="utf-8")
-        return (
-            '__SMART3W_DOCUMENT__ {"kind": "pdf", "pages": 1, "chars": 9}\n'
-            "   方法: curl\n"
-        )
+        return '__SMART3W_DOCUMENT__ {"kind": "pdf", "pages": 1, "chars": 9}\n   方法: curl\n'
 
     monkeypatch.setattr(mcp_server, "_run_fetch", fake_run_fetch)
     result = mcp_server._do_fetch_file("http://example.com/sample.pdf", "get", True, 30)
@@ -548,6 +551,7 @@ def test_resolve_bash_prefers_override(monkeypatch, tmp_path):
     fake.write_text("", encoding="utf-8")
     monkeypatch.setenv("SMART3W_BASH", str(fake))
     assert mcp_server._resolve_bash() == str(fake)
+
 
 def test_map_collects_sitemap_and_homepage_links(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
@@ -586,12 +590,11 @@ def test_map_success_requires_at_least_one_url(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
     monkeypatch.setattr(
-        mcp_server, "collect_sitemap_entries",
+        mcp_server,
+        "collect_sitemap_entries",
         lambda sitemap_url, max_urls=50, recursive=False: ([], [], False, 1),
     )
-    result = mcp_server.smart3w_map(
-        "https://example.com/", include_sitemap=True, include_homepage=False
-    )
+    result = mcp_server.smart3w_map("https://example.com/", include_sitemap=True, include_homepage=False)
 
     assert result["success"] is False
     assert result["count"] == 0
@@ -612,14 +615,11 @@ def test_map_marks_partial_when_a_source_fails(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
     monkeypatch.setattr(
-        mcp_server, "collect_sitemap_entries",
-        lambda sitemap_url, max_urls=50, recursive=False: (
-            [], ["https://example.com/sitemap.xml: timeout"], False, 0
-        ),
+        mcp_server,
+        "collect_sitemap_entries",
+        lambda sitemap_url, max_urls=50, recursive=False: ([], ["https://example.com/sitemap.xml: timeout"], False, 0),
     )
-    result = mcp_server.smart3w_map(
-        "https://example.com/", include_sitemap=True, include_homepage=True
-    )
+    result = mcp_server.smart3w_map("https://example.com/", include_sitemap=True, include_homepage=True)
 
     assert result["success"] is True
     assert result["count"] >= 2
@@ -631,12 +631,11 @@ def test_map_marks_partial_when_a_source_fails(monkeypatch):
 def test_map_homepage_failure_is_not_a_success(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
     monkeypatch.setattr(
-        mcp_server, "_run_fetch_file",
+        mcp_server,
+        "_run_fetch_file",
         lambda *args, **kwargs: {"success": False, "error": "blocked"},
     )
-    result = mcp_server.smart3w_map(
-        "https://example.com/", include_sitemap=False, include_homepage=True
-    )
+    result = mcp_server.smart3w_map("https://example.com/", include_sitemap=False, include_homepage=True)
 
     assert result["success"] is False
     assert result["complete"] is False
@@ -657,9 +656,7 @@ def test_map_respects_path_filters(monkeypatch):
         }
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
-    result = mcp_server.smart3w_map(
-        "https://example.com/", include_sitemap=False, path_include="/docs/*"
-    )
+    result = mcp_server.smart3w_map("https://example.com/", include_sitemap=False, path_include="/docs/*")
 
     assert [item["url"] for item in result["urls"]] == ["https://example.com/docs/a"]
 
@@ -683,9 +680,7 @@ def test_crawl_site_bfs_follows_links(monkeypatch):
         }
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
-    result = mcp_server.smart3w_crawl(
-        seed_url="https://example.com/", max_depth=1, max_pages=10, compress=False
-    )
+    result = mcp_server.smart3w_crawl(seed_url="https://example.com/", max_depth=1, max_pages=10, compress=False)
 
     assert result["success"] is True
     assert result["unique"] == 3
@@ -717,9 +712,7 @@ def test_crawl_site_deadline_marks_truncated(monkeypatch):
         }
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", slow_fetch)
-    result = mcp_server.smart3w_crawl(
-        seed_url="https://example.com/", max_depth=1, max_pages=10, compress=False
-    )
+    result = mcp_server.smart3w_crawl(seed_url="https://example.com/", max_depth=1, max_pages=10, compress=False)
 
     assert result["truncated"] is True
     assert result.get("deadline_exceeded") is True
@@ -743,9 +736,7 @@ def test_crawl_site_shares_deadline_with_subfetches(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
     started = time.monotonic()
-    result = mcp_server.smart3w_crawl(
-        seed_url="https://example.com/", max_depth=1, max_pages=10, compress=False
-    )
+    result = mcp_server.smart3w_crawl(seed_url="https://example.com/", max_depth=1, max_pages=10, compress=False)
     elapsed = time.monotonic() - started
 
     assert len(deadlines) == 2
@@ -792,12 +783,8 @@ def test_job_missing_returns_not_found():
 
 def test_crawl_run_async_creates_and_completes_job(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
-    monkeypatch.setattr(
-        mcp_server, "_crawl_site", lambda *args, **kwargs: {"success": True, "results": []}
-    )
-    submitted = mcp_server.smart3w_crawl(
-        seed_url="https://example.com/", max_depth=1, run_async=True
-    )
+    monkeypatch.setattr(mcp_server, "_crawl_site", lambda *args, **kwargs: {"success": True, "results": []})
+    submitted = mcp_server.smart3w_crawl(seed_url="https://example.com/", max_depth=1, run_async=True)
     assert submitted["success"] is True
     assert submitted["status"] == "queued"
 
@@ -843,9 +830,7 @@ def test_async_crawl_cancel_interrupts_inflight_fetch(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
     monkeypatch.setattr(mcp_server, "_run_fetch_file", slow_fetch)
-    submitted = mcp_server.smart3w_crawl(
-        seed_url="https://example.com/", max_depth=1, run_async=True
-    )
+    submitted = mcp_server.smart3w_crawl(seed_url="https://example.com/", max_depth=1, run_async=True)
     assert submitted["success"] is True
     job_id = submitted["job_id"]
     assert fetch_started.wait(2)
@@ -869,16 +854,11 @@ def test_map_does_not_reuse_host_policy_for_invalid_port(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
 
     def fake_fetch(url, *args, **kwargs):
-        body = (
-            '<a href="https://example.com/good">good</a>'
-            '<a href="https://example.com:99999/bad">bad</a>'
-        )
+        body = '<a href="https://example.com/good">good</a><a href="https://example.com:99999/bad">bad</a>'
         return {"success": True, "content": body, "effective_url": url}
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
-    result = mcp_server.smart3w_map(
-        "https://example.com/", include_sitemap=False, include_homepage=True
-    )
+    result = mcp_server.smart3w_map("https://example.com/", include_sitemap=False, include_homepage=True)
     urls = [item["url"] for item in result["urls"]]
     assert "https://example.com/good" in urls
     assert not any("99999" in url for url in urls)
@@ -922,9 +902,7 @@ def test_crawl_strips_urls_before_validation(monkeypatch):
         "_run_fetch_file",
         lambda url, *a, **k: {"success": True, "content": "", "effective_url": url},
     )
-    result = mcp_server.smart3w_crawl(
-        urls=[" https://example.com/ ", "https://example.com/two "], max_depth=0
-    )
+    result = mcp_server.smart3w_crawl(urls=[" https://example.com/ ", "https://example.com/two "], max_depth=0)
     assert result["success"] is True
     assert result["invalid_count"] == 0
     assert result["unique"] == 2
@@ -936,7 +914,9 @@ def test_extract_strips_urls_before_validation(monkeypatch):
         mcp_server,
         "_run_fetch_file",
         lambda url, *a, **k: {
-            "success": True, "content": "<h1>Hello</h1>", "effective_url": url,
+            "success": True,
+            "content": "<h1>Hello</h1>",
+            "effective_url": url,
         },
     )
     result = mcp_server.smart3w_extract([" https://example.com/ "], {"title": "h1"})
@@ -967,7 +947,9 @@ def test_main_rejects_invalid_transport_env(monkeypatch):
 
 def test_main_defaults_empty_path_to_mcp(monkeypatch):
     captured = {}
-    monkeypatch.setattr(mcp_server.mcp, "streamable_http_app", lambda **kwargs: (captured.update(kwargs), Starlette())[1])
+    monkeypatch.setattr(
+        mcp_server.mcp, "streamable_http_app", lambda **kwargs: (captured.update(kwargs), Starlette())[1]
+    )
     monkeypatch.setattr(mcp_server.uvicorn, "run", lambda app, **kwargs: None)
     monkeypatch.setenv("MCP_PATH", "")
     monkeypatch.setenv("SMART3W_AUTH_TOKEN", "test-token-0123456789abcdef")
@@ -1034,9 +1016,7 @@ def test_map_checks_url_shape_even_when_origin_is_cached(monkeypatch):
             "effective_url": "https://example.com/",
         },
     )
-    result = mcp_server.smart3w_map(
-        "https://example.com/", include_sitemap=False, include_homepage=True
-    )
+    result = mcp_server.smart3w_map("https://example.com/", include_sitemap=False, include_homepage=True)
     assert result["success"] is True
     assert [item["url"] for item in result["urls"]] == ["https://example.com/"]
 
@@ -1070,9 +1050,7 @@ def test_crawl_seed_failure_sets_error_code(monkeypatch):
 
 def test_extract_rejects_non_boolean_respect_robots(monkeypatch):
     monkeypatch.setattr(mcp_server, "_validate_http_url", lambda url: None)
-    result = mcp_server.smart3w_extract(
-        ["https://example.com/"], {"title": "h1"}, respect_robots="false"
-    )
+    result = mcp_server.smart3w_extract(["https://example.com/"], {"title": "h1"}, respect_robots="false")
     assert result["success"] is False
     assert result["error_code"] == "INVALID_ARGUMENT"
 

@@ -319,9 +319,7 @@ class RobotsChecker:
                 self._cache.pop(oldest, None)
             self._cache[key] = (time.monotonic(), rp)
 
-    def _fresh_entry(
-        self, key: tuple[str, str], now: float
-    ) -> tuple[bool, urllib.robotparser.RobotFileParser | None]:
+    def _fresh_entry(self, key: tuple[str, str], now: float) -> tuple[bool, urllib.robotparser.RobotFileParser | None]:
         entry = self._cache.get(key)
         if entry is None:
             return False, None
@@ -495,12 +493,14 @@ def apply_window(result: dict, start_index: int = 0, max_length: int = 0) -> dic
     if truncated:
         content = content[:limit]
     out = dict(result)
-    out.update({
-        "content": content,
-        "total_length": total_length,
-        "chars_returned": len(content),
-        "truncated": truncated,
-        "start_index": start,
-        "max_length": limit,
-    })
+    out.update(
+        {
+            "content": content,
+            "total_length": total_length,
+            "chars_returned": len(content),
+            "truncated": truncated,
+            "start_index": start,
+            "max_length": limit,
+        }
+    )
     return out

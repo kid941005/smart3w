@@ -29,13 +29,36 @@ _ENV_KEYS = (
 )
 
 _CALL_KEYS = {
-    "id", "timestamp", "kind", "name", "owner", "status", "resultCount",
-    "latencyMs", "cached", "provider", "queryPreview", "queryLength",
-    "errorCode", "category",
+    "id",
+    "timestamp",
+    "kind",
+    "name",
+    "owner",
+    "status",
+    "resultCount",
+    "latencyMs",
+    "cached",
+    "provider",
+    "queryPreview",
+    "queryLength",
+    "errorCode",
+    "category",
 }
 _ENGINE_KEYS = {
-    "id", "timestamp", "kind", "name", "provider", "callId", "owner", "status",
-    "resultCount", "latencyMs", "cached", "category", "errorCode", "phase",
+    "id",
+    "timestamp",
+    "kind",
+    "name",
+    "provider",
+    "callId",
+    "owner",
+    "status",
+    "resultCount",
+    "latencyMs",
+    "cached",
+    "category",
+    "errorCode",
+    "phase",
 }
 
 
@@ -145,7 +168,9 @@ def test_entry_capacity_evicts_oldest_and_tracks_dropped(monkeypatch):
     assert snap["storedCount"] == 3
     assert snap["droppedCount"] == 2
     assert [item["queryPreview"] for item in snap["recent"]] == [
-        "query-2", "query-3", "query-4",
+        "query-2",
+        "query-3",
+        "query-4",
     ]
     assert snap["totals"]["calls"] == 5
     assert snap["totals"]["byStatus"]["ok"] == 5
@@ -162,8 +187,7 @@ def test_byte_capacity_evicts_oldest_and_single_oversized_record(monkeypatch):
     assert 0 < snap["storedCount"] < 6
     assert snap["droppedCount"] == 6 - snap["storedCount"]
     total = sum(
-        len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-        for item in snap["recent"]
+        len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) for item in snap["recent"]
     )
     assert total <= 600
     # 单条记录本身超过字节上限时也不能留存，并计入 droppedCount。
@@ -183,7 +207,8 @@ def test_snapshot_limit_validation_and_slicing():
         with activity.activity_call(f"limit-{index}", owner="core") as call:
             call.finish(status="ok", result_count=1, latency_ms=1)
     assert [item["queryPreview"] for item in activity.activity_snapshot(limit=2)["recent"]] == [
-        "limit-3", "limit-4",
+        "limit-3",
+        "limit-4",
     ]
     assert activity.activity_snapshot(limit=0)["recent"] == []
     assert len(activity.activity_snapshot(limit=-5)["recent"]) == 5
@@ -199,9 +224,7 @@ def test_thread_safety_concurrent_calls_and_engines(monkeypatch):
         try:
             for index in range(30):
                 with activity.activity_call(f"thread-{worker_id}-{index}", owner="core") as call:
-                    activity.record_engine(
-                        "tavily", status="ok", result_count=2, latency_ms=1
-                    )
+                    activity.record_engine("tavily", status="ok", result_count=2, latency_ms=1)
                     call.finish(status="ok", result_count=2, latency_ms=1)
         except BaseException as exc:  # pragma: no cover - 测试失败时暴露线程异常
             errors.append(exc)
@@ -274,18 +297,23 @@ def test_result_content_is_never_stored():
         "success": True,
         "provider": "searxng",
         "result_count": 1,
-        "results": [{
-            "title": "TITLE_SENTINEL",
-            "url": "https://example.com/URL_SENTINEL",
-            "snippet": "SNIPPET_SENTINEL",
-            "content": "CONTENT_SENTINEL",
-        }],
+        "results": [
+            {
+                "title": "TITLE_SENTINEL",
+                "url": "https://example.com/URL_SENTINEL",
+                "snippet": "SNIPPET_SENTINEL",
+                "content": "CONTENT_SENTINEL",
+            }
+        ],
     }
     with activity.activity_call("summary only", owner="mcp") as call:
         call.finish_from_result(payload)
     text = json.dumps(activity.activity_snapshot(limit=10), ensure_ascii=False)
     for forbidden in (
-        "TITLE_SENTINEL", "URL_SENTINEL", "SNIPPET_SENTINEL", "CONTENT_SENTINEL",
+        "TITLE_SENTINEL",
+        "URL_SENTINEL",
+        "SNIPPET_SENTINEL",
+        "CONTENT_SENTINEL",
     ):
         assert forbidden not in text
     record = _call_records(activity.activity_snapshot(limit=10))[0]
@@ -356,10 +384,16 @@ def test_engine_status_classification_ok_empty_failed():
     assert snap["totals"]["engines"] == 5
     assert snap["totals"]["calls"] == 1
     assert snap["totals"]["byStatus"] == {
-        "ok": 2, "empty": 1, "failed": 3, "cached": 0,
+        "ok": 2,
+        "empty": 1,
+        "failed": 3,
+        "cached": 0,
     }
     assert snap["totals"]["byProvider"]["brave"] == {
-        "ok": 0, "empty": 0, "failed": 1, "cached": 0,
+        "ok": 0,
+        "empty": 0,
+        "failed": 1,
+        "cached": 0,
     }
     call_record = _call_records(snap)[0]
     assert call_record["status"] == "ok"
@@ -391,9 +425,7 @@ def test_cached_engine_attribution_and_cached_flag():
             cached=True,
             phase="cache",
         )
-        call.finish(
-            status="ok", result_count=2, latency_ms=0, cached=True, provider="tavily"
-        )
+        call.finish(status="ok", result_count=2, latency_ms=0, cached=True, provider="tavily")
     snap = activity.activity_snapshot(limit=10)
     engine = _engine_records(snap)[0]
     assert engine["name"] == "tavily"
@@ -423,11 +455,7 @@ def test_optional_jsonl_persistence_rotation_and_gzip(tmp_path, monkeypatch):
             activity.record_engine("tavily", status="ok", result_count=1, latency_ms=1)
             call.finish(status="ok", result_count=1, latency_ms=1)
     assert log_path.is_file()
-    lines = [
-        json.loads(line)
-        for line in log_path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert lines
     for record in lines:
         assert record["kind"] in ("call", "engine")
@@ -552,9 +580,7 @@ def test_core_low_quality_fallback_records_both_engines_ok(monkeypatch):
     monkeypatch.setattr(
         core,
         "search_external",
-        lambda name, *args, **kwargs: [
-            _template_row(name) if name == "exa" else _good_row(name)
-        ],
+        lambda name, *args, **kwargs: [_template_row(name) if name == "exa" else _good_row(name)],
     )
     out = core.search_web("rust async runtime", count=5, provider="priority")
     assert out["success"] is True
@@ -622,9 +648,7 @@ def test_mcp_cache_hit_records_original_provider_cached(monkeypatch):
     first_call, second_call = calls_recorded
     assert first_call["owner"] == current_owner() and first_call["cached"] is False
     assert second_call["owner"] == current_owner() and second_call["cached"] is True
-    cached_engines = [
-        item for item in _engine_records(snap) if item["cached"] is True
-    ]
+    cached_engines = [item for item in _engine_records(snap) if item["cached"] is True]
     assert len(cached_engines) == 1
     engine = cached_engines[0]
     assert engine["name"] == "searxng"
@@ -756,9 +780,7 @@ def test_mcp_singleflight_follower_records_reused_engine(monkeypatch):
 def isolated_health(monkeypatch) -> ProviderHealthStore:
     store = ProviderHealthStore(path="")
     monkeypatch.setattr(core, "get_provider_health_store", lambda *args, **kwargs: store)
-    monkeypatch.setattr(
-        core, "_intended_search_access_mode", lambda name, requested: "anonymous"
-    )
+    monkeypatch.setattr(core, "_intended_search_access_mode", lambda name, requested: "anonymous")
     return store
 
 
@@ -789,9 +811,7 @@ def test_fusion_initial_and_top_up_attempts_attributed(monkeypatch, isolated_hea
         "exa": lambda: [_fusion_row("exa", shared)],
     }
     _patch_fusion(monkeypatch, ["searxng", "tavily", "brave", "exa"], results)
-    out = core.search_web(
-        "rust async runtime", count=5, provider="multi", fusion_mode="balanced"
-    )
+    out = core.search_web("rust async runtime", count=5, provider="multi", fusion_mode="balanced")
     assert out["success"] is True
     assert out["fusion"]["top_up"]["attempted"] == ["exa"]
     snap = activity.activity_snapshot(limit=30)
@@ -827,9 +847,7 @@ def test_fusion_initial_and_top_up_failures_are_classified(monkeypatch, isolated
         "exa": failing("exa", 503),
     }
     _patch_fusion(monkeypatch, ["searxng", "tavily", "brave", "exa"], results)
-    out = core.search_web(
-        "rust async runtime", count=5, provider="multi", fusion_mode="balanced"
-    )
+    out = core.search_web("rust async runtime", count=5, provider="multi", fusion_mode="balanced")
     assert out["success"] is True
     assert out["fusion"]["top_up"]["attempted"] == ["exa"]
     snap = activity.activity_snapshot(limit=30)
@@ -875,16 +893,12 @@ def test_fusion_timeout_records_failed_once(monkeypatch, isolated_health):
         release.wait(2.0)
         return [_fusion_row(name, f"https://{name}.example/page")]
 
-    monkeypatch.setattr(
-        core, "resolve_chain", lambda *args, **kwargs: (["searxng", "tavily", "brave"], [])
-    )
+    monkeypatch.setattr(core, "resolve_chain", lambda *args, **kwargs: (["searxng", "tavily", "brave"], []))
     monkeypatch.setattr(core, "_search_searxng", blocking_searxng)
     monkeypatch.setattr(core, "search_external", blocking_external)
     monkeypatch.setattr(core, "get_fusion_budget_seconds", lambda: 0.05)
     try:
-        out = core.search_web(
-            "rust async runtime", count=5, provider="multi", fusion_mode="balanced"
-        )
+        out = core.search_web("rust async runtime", count=5, provider="multi", fusion_mode="balanced")
         assert started.wait(1.0)
         assert out["success"] is False
         snap = activity.activity_snapshot(limit=20)
@@ -919,13 +933,9 @@ def test_doctor_includes_activity_summary(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor_mod.srv, "_run_fetch", lambda args: "dependency report\n")
     monkeypatch.setattr(doctor_mod.srv, "provider_health_status", lambda: [])
     monkeypatch.setattr(doctor_mod.srv, "PersistentFetchCache", _FakeCache)
-    monkeypatch.setattr(
-        doctor_mod.srv, "get_runtime_setting", lambda key, default: default
-    )
+    monkeypatch.setattr(doctor_mod.srv, "get_runtime_setting", lambda key, default: default)
     monkeypatch.setattr("smart3w_cache_metrics.snapshot", lambda store: {"ok": True})
-    monkeypatch.setattr(
-        "smart3w_rust.doctor", lambda: {"available": False, "mode": "missing"}
-    )
+    monkeypatch.setattr("smart3w_rust.doctor", lambda: {"available": False, "mode": "missing"})
     with activity.activity_call("doctor activity probe", owner=current_owner()) as call:
         activity.record_engine("tavily", status="ok", result_count=1, latency_ms=1)
         call.finish(status="ok", result_count=1, latency_ms=1)
@@ -934,7 +944,15 @@ def test_doctor_includes_activity_summary(monkeypatch, tmp_path):
     assert out["activity"]["enabled"] is True
     assert out["activity"]["storedCount"] == 2
     assert out["activity"]["recent"][-1]["queryPreview"] == "doctor activity probe"
-    assert set(out["activity"]) >= {"enabled", "capacity", "maxBytes", "storedCount", "droppedCount", "totals", "recent"}
+    assert set(out["activity"]) >= {
+        "enabled",
+        "capacity",
+        "maxBytes",
+        "storedCount",
+        "droppedCount",
+        "totals",
+        "recent",
+    }
     text_out = doctor_mod.smart3w_doctor(format="text")
     assert text_out["success"] is True
     assert "doctor activity probe" not in str(text_out["diagnostics"])

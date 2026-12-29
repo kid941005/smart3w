@@ -267,9 +267,7 @@ def _inject_docx_notes(path: Path, footnotes_xml: str, endnotes_xml: str) -> Non
     ct_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
     ET.register_namespace("", ct_ns)
     ct_root = ET.fromstring(members["[Content_Types].xml"])
-    existing_parts = {
-        item.get("PartName") for item in ct_root.findall("{" + ct_ns + "}Override")
-    }
+    existing_parts = {item.get("PartName") for item in ct_root.findall("{" + ct_ns + "}Override")}
     for part_name, content_type in (
         (
             "/word/footnotes.xml",
@@ -296,9 +294,7 @@ def _inject_docx_notes(path: Path, footnotes_xml: str, endnotes_xml: str) -> Non
 # ----------------------------- OCR 测试 -----------------------------
 
 
-def test_ocr_scans_page_order_empty_and_metadata(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_scans_page_order_empty_and_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "scanned.pdf"
     _write_image_pdf(pdf, pages=3)
     _script, record, _state = _fake_ocr(
@@ -324,9 +320,7 @@ def test_ocr_scans_page_order_empty_and_metadata(
         assert not Path(item["argv"][0]).exists()
 
 
-def test_ocr_mixed_pdf_keeps_text_and_ocr_in_page_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_mixed_pdf_keeps_text_and_ocr_in_page_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "mixed.pdf"
     text_one = "Visible text page with enough words to skip OCR."
     text_two = "Second visible page also has enough words."
@@ -341,14 +335,10 @@ def test_ocr_mixed_pdf_keeps_text_and_ocr_in_page_order(
     assert len(_ocr_records(record)) == 1
 
 
-def test_ocr_merges_low_text_page_without_duplicate_substrings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_merges_low_text_page_without_duplicate_substrings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "short-text.pdf"
     _write_text_pdf(pdf, ["Confidential", "Scanned"])
-    _script, _record, _state = _fake_ocr(
-        tmp_path, monkeypatch, ["Confidential Report", "Scanned page details"]
-    )
+    _script, _record, _state = _fake_ocr(tmp_path, monkeypatch, ["Confidential Report", "Scanned page details"])
     result = extract_document_file(pdf)
     assert result["markdown"].split("\n\n") == ["Confidential Report", "Scanned page details"]
     assert result["markdown"].count("Confidential") == 1
@@ -356,9 +346,7 @@ def test_ocr_merges_low_text_page_without_duplicate_substrings(
     assert result["ocr_attempted"] == 2
 
 
-def test_ocr_disabled_and_missing_engine_keep_existing_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_disabled_and_missing_engine_keep_existing_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "mixed.pdf"
     text_one = "Visible text page with enough words to skip OCR."
     text_two = "Second visible page also has enough words."
@@ -374,9 +362,7 @@ def test_ocr_disabled_and_missing_engine_keep_existing_text(
     assert missing["ocr_pages"] == 0
     assert missing["ocr_failed"] == 0
 
-    script, record, _state = _fake_ocr(
-        tmp_path, monkeypatch, ["Should never be used"], script_name="disabled_ocr.py"
-    )
+    script, record, _state = _fake_ocr(tmp_path, monkeypatch, ["Should never be used"], script_name="disabled_ocr.py")
     assert script.exists()
     monkeypatch.setenv("SMART3W_OCR_ENABLED", "0")
     disabled = extract_document_file(pdf)
@@ -406,9 +392,7 @@ def test_ocr_disabled_and_missing_engine_keep_existing_text(
     assert rust_result["markdown"] == "RUST PDF"
 
 
-def test_ocr_missing_engine_report_metadata_on_low_text_pdf(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_missing_engine_report_metadata_on_low_text_pdf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "short.pdf"
     _write_text_pdf(pdf, ["Confidential"])
     monkeypatch.setattr(smart3w_document, "_extract_with_rust", lambda kind, path: None)
@@ -419,9 +403,7 @@ def test_ocr_missing_engine_report_metadata_on_low_text_pdf(
     assert result["ocr_attempted"] == 0
 
 
-def test_ocr_single_page_failure_preserves_other_pages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_single_page_failure_preserves_other_pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "scanned.pdf"
     _write_image_pdf(pdf, pages=3)
     _script, _record, _state = _fake_ocr(
@@ -439,9 +421,7 @@ def test_ocr_single_page_failure_preserves_other_pages(
     assert any("第 2 页" in item and "退出码 3" in item for item in result["ocr_errors"])
 
 
-def test_ocr_timeout_is_bounded_and_keeps_existing_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_timeout_is_bounded_and_keeps_existing_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "mixed.pdf"
     text_one = "Visible text page with enough words to skip OCR."
     text_two = "Second visible page also has enough words."
@@ -459,14 +439,10 @@ def test_ocr_timeout_is_bounded_and_keeps_existing_text(
     assert any("超时" in item for item in result["ocr_errors"])
 
 
-def test_ocr_page_limit_skips_extra_low_text_pages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_page_limit_skips_extra_low_text_pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "scanned.pdf"
     _write_image_pdf(pdf, pages=3)
-    _script, record, _state = _fake_ocr(
-        tmp_path, monkeypatch, ["Scan one", "Scan two", "Scan three"]
-    )
+    _script, record, _state = _fake_ocr(tmp_path, monkeypatch, ["Scan one", "Scan two", "Scan three"])
     monkeypatch.setenv("SMART3W_OCR_MAX_PAGES", "2")
     result = extract_document_file(pdf)
     assert result["markdown"] == "Scan one\n\nScan two"
@@ -563,9 +539,7 @@ def test_ocr_temp_dir_failure_keeps_existing_text_and_reports_error(
     assert _ocr_records(record) == []
 
 
-def test_ocr_scan_only_failure_reports_clear_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_scan_only_failure_reports_clear_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = tmp_path / "scan-only.pdf"
     _write_image_pdf(pdf, pages=1)
     _fake_ocr(tmp_path, monkeypatch, [], fail_at=[0])
@@ -576,9 +550,7 @@ def test_ocr_scan_only_failure_reports_clear_error(
     assert "第 1 页" in message and "退出码 3" in message
 
 
-def test_ocr_windows_cmd_wrapper_with_spaces_in_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ocr_windows_cmd_wrapper_with_spaces_in_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import os
 
     if os.name != "nt":

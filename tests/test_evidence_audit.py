@@ -259,21 +259,23 @@ def test_markdown_code_links_lists_and_heading_do_not_create_false_claims() -> N
             "content": "verified quote 42 中文引文",
         }
     ]
-    report = "\n".join([
-        "# Report",
-        "",
-        '- "verified quote" [E1].',
-        "1. 42 [E1].",
-        "",
-        "```python",
-        "x = 999",
-        '"not a claim"',
-        "```",
-        "",
-        "Inline `123` and [link](https://example.com) should not become claims.",
-        "",
-        '"中文引文" [E1].',
-    ])
+    report = "\n".join(
+        [
+            "# Report",
+            "",
+            '- "verified quote" [E1].',
+            "1. 42 [E1].",
+            "",
+            "```python",
+            "x = 999",
+            '"not a claim"',
+            "```",
+            "",
+            "Inline `123` and [link](https://example.com) should not become claims.",
+            "",
+            '"中文引文" [E1].',
+        ]
+    )
 
     result = audit_report(report, sources)
 
@@ -288,11 +290,7 @@ def test_markdown_code_links_lists_and_heading_do_not_create_false_claims() -> N
 
 def test_url_only_citations_and_unknown_url_attribution() -> None:
     sources = [{"url": "https://a.example/page", "id": "E1", "content": "alpha 42"}]
-    report = (
-        '"alpha" https://a.example/page. '
-        '42 [E1] https://unknown.example/x. '
-        '"alpha" https://unknown.example/y.'
-    )
+    report = '"alpha" https://a.example/page. 42 [E1] https://unknown.example/x. "alpha" https://unknown.example/y.'
 
     result = audit_report(report, sources)
 
@@ -338,15 +336,14 @@ def test_reference_style_definition_unknown_url_cannot_hide_from_audit() -> None
 def test_reference_style_links_resolve_known_source_urls() -> None:
     """P2-14：完整/折叠/快捷引用链接应按目标 URL 归属到来源。"""
     sources = [{"url": "https://a.example/page", "content": "alpha 42"}]
-    report = (
-        '"alpha" [report][src]. 42 [src][]. "alpha" [src].\n\n'
-        '[src]: <https://a.example/page> "Source"\n'
-    )
+    report = '"alpha" [report][src]. 42 [src][]. "alpha" [src].\n\n[src]: <https://a.example/page> "Source"\n'
 
     result = audit_report(report, sources)
 
     assert [claim["status"] for claim in result["claims"]] == [
-        "verified", "verified", "verified",
+        "verified",
+        "verified",
+        "verified",
     ]
     assert result["unknownUrls"] == []
     assert result["unfetchedUrls"] == []
@@ -404,7 +401,7 @@ def test_cli_reads_files_prints_json_and_fail_on_flagged(tmp_path: Path) -> None
     assert payload["success"] is True
     assert payload["verifiedClaims"] == 1
 
-    report_path.write_text('The number is 42.', encoding="utf-8")
+    report_path.write_text("The number is 42.", encoding="utf-8")
     failed = subprocess.run(
         command + ["--fail-on-flagged"],
         capture_output=True,

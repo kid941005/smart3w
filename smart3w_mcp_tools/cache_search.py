@@ -104,8 +104,7 @@ def smart3w_cache_search(
     entries = {
         key: entry
         for key, entry in entries.items()
-        if isinstance(entry, dict)
-        and (entry.get("owner") if entry.get("owner") is not None else OWNER_LOCAL) == owner
+        if isinstance(entry, dict) and (entry.get("owner") if entry.get("owner") is not None else OWNER_LOCAL) == owner
     }
     try:
         outcome = search_entries(

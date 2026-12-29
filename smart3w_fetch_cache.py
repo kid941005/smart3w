@@ -216,9 +216,7 @@ class _PathState:
                         continue
                     if name not in self._pending_events and len(self._pending_events) >= MAX_EVENT_KEYS:
                         continue
-                    self._pending_events[name] = min(
-                        MAX_COUNTER_VALUE, self._pending_events.get(name, 0) + int(value)
-                    )
+                    self._pending_events[name] = min(MAX_COUNTER_VALUE, self._pending_events.get(name, 0) + int(value))
                     accepted = True
         return accepted
 
@@ -574,6 +572,7 @@ class PersistentFetchCache:
         ``record_timeout=False`` 时不写 pending 指标（供只读快照使用）；``reason`` 可选列表
         用于回传失败类别 ``busy`` / ``unavailable``。
         """
+
         def _mark(kind_name: str) -> None:
             if reason is not None:
                 reason.append(kind_name)
@@ -1063,9 +1062,7 @@ class PersistentFetchCache:
         entries: dict[str, Any] = {k: v for k, v in raw_entries.items() if isinstance(k, str)}
         return entries, 0, True
 
-    def _prune(
-        self, entries: dict[str, Any], *, now: float
-    ) -> tuple[dict[str, dict[str, Any]], int, list[str]]:
+    def _prune(self, entries: dict[str, Any], *, now: float) -> tuple[dict[str, dict[str, Any]], int, list[str]]:
         """去掉损坏/过期条目，再按 (stored_at, key) 从旧到新淘汰直到满足数量与字节上限。"""
         kept: dict[str, dict[str, Any]] = {}
         sizes: dict[str, int] = {}
@@ -1126,12 +1123,7 @@ class PersistentFetchCache:
             for name, value in raw_events.items():
                 if len(events) >= MAX_EVENT_KEYS:
                     break
-                if (
-                    _valid_event_name(name)
-                    and isinstance(value, int)
-                    and not isinstance(value, bool)
-                    and value >= 0
-                ):
+                if _valid_event_name(name) and isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                     events[name] = min(value, MAX_COUNTER_VALUE)
         token = hashlib.sha256(raw_bytes).hexdigest()[:16]
         return counters, events, token, True

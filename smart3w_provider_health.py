@@ -569,10 +569,7 @@ class ProviderHealthStore:
                     ok
                     and self._journal_clean
                     and self._flushed_end >= self._journal_end
-                    and (
-                        self._journal_lines >= JOURNAL_COMPACT_EVENTS
-                        or self._journal_bytes >= JOURNAL_COMPACT_BYTES
-                    )
+                    and (self._journal_lines >= JOURNAL_COMPACT_EVENTS or self._journal_bytes >= JOURNAL_COMPACT_BYTES)
                 ):
                     self._compact_locked()
                 self._flushing = False

@@ -179,10 +179,7 @@ def matches_result(parsed: ParsedQuery, result: dict) -> bool:
     if parsed.exclude_sites and any(_host_matches(host, site) for site in parsed.exclude_sites):
         return False
 
-    haystack = " ".join(
-        str(result.get(key) or "")
-        for key in ("title", "snippet", "summary", "content")
-    ).casefold()
+    haystack = " ".join(str(result.get(key) or "") for key in ("title", "snippet", "summary", "content")).casefold()
     if parsed.phrases and not all(p.casefold() in haystack for p in parsed.phrases):
         return False
     if parsed.exclude_phrases and any(p.casefold() in haystack for p in parsed.exclude_phrases):

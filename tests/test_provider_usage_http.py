@@ -520,10 +520,21 @@ def test_deepseek_available_with_empty_balances_does_not_invent_zero(monkeypatch
 @pytest.mark.parametrize(
     ("provider", "env_name", "payload"),
     [
-        pytest.param("deepseek", "SMART3W_DEEPSEEK_API_KEY", {"is_available": True, "balance_infos": "bad"}, id="deepseek-wrong-balance-type"),
-        pytest.param("deepseek", "SMART3W_DEEPSEEK_API_KEY", {"balance_infos": []}, id="deepseek-no-balances-and-no-availability"),
-        pytest.param("firecrawl", "SMART3W_FIRECRAWL_API_KEY", {"success": True, "data": {}}, id="firecrawl-empty-data"),
-        pytest.param("firecrawl", "SMART3W_FIRECRAWL_API_KEY", {"success": True, "data": "bad"}, id="firecrawl-wrong-data-type"),
+        pytest.param(
+            "deepseek",
+            "SMART3W_DEEPSEEK_API_KEY",
+            {"is_available": True, "balance_infos": "bad"},
+            id="deepseek-wrong-balance-type",
+        ),
+        pytest.param(
+            "deepseek", "SMART3W_DEEPSEEK_API_KEY", {"balance_infos": []}, id="deepseek-no-balances-and-no-availability"
+        ),
+        pytest.param(
+            "firecrawl", "SMART3W_FIRECRAWL_API_KEY", {"success": True, "data": {}}, id="firecrawl-empty-data"
+        ),
+        pytest.param(
+            "firecrawl", "SMART3W_FIRECRAWL_API_KEY", {"success": True, "data": "bad"}, id="firecrawl-wrong-data-type"
+        ),
     ],
 )
 def test_supported_provider_malformed_payloads_are_safe_errors(
@@ -610,9 +621,7 @@ def test_http_errors_are_classified_and_never_echo_upstream_body(
 
 
 @pytest.mark.parametrize("body_kind", ["empty", "whitespace", "html", "truncated"])
-def test_invalid_json_bodies_return_safe_invalid_json_error(
-    monkeypatch: pytest.MonkeyPatch, body_kind: str
-) -> None:
+def test_invalid_json_bodies_return_safe_invalid_json_error(monkeypatch: pytest.MonkeyPatch, body_kind: str) -> None:
     key = TAVILY_KEY
     monkeypatch.setenv("SMART3W_TAVILY_API_KEY", key)
     marker = f"upstream-invalid-json-marker-{key}"
@@ -643,10 +652,8 @@ def test_invalid_json_bodies_return_safe_invalid_json_error(
     _dumped(result, key, marker)
 
 
-@pytest.mark.parametrize("body", [b'\"text\"', b"123", b"true", b"null", b"[]"])
-def test_valid_json_non_object_payload_is_safe_invalid_response(
-    monkeypatch: pytest.MonkeyPatch, body: bytes
-) -> None:
+@pytest.mark.parametrize("body", [b'"text"', b"123", b"true", b"null", b"[]"])
+def test_valid_json_non_object_payload_is_safe_invalid_response(monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
     key = FIRECRAWL_KEY
     monkeypatch.setenv("SMART3W_FIRECRAWL_API_KEY", key)
     transport, _ = _recording_transport(lambda request: httpx.Response(200, content=body))
@@ -869,8 +876,18 @@ def test_deepseek_multikey_same_currency_sums_across_keys(monkeypatch: pytest.Mo
     d1, d2 = DEEPSEEK_KEY, DEEPSEEK_KEY_2
     monkeypatch.setenv("SMART3W_DEEPSEEK_API_KEYS", f"{d1}\n{d2}")
     balances = {
-        d1: {"is_available": True, "balance_infos": [{"currency": "CNY", "total_balance": 5.5, "granted_balance": 1, "topped_up_balance": 4.5}]},
-        d2: {"is_available": True, "balance_infos": [{"currency": "CNY", "total_balance": 4.25, "granted_balance": 0.25, "topped_up_balance": 4}]},
+        d1: {
+            "is_available": True,
+            "balance_infos": [
+                {"currency": "CNY", "total_balance": 5.5, "granted_balance": 1, "topped_up_balance": 4.5}
+            ],
+        },
+        d2: {
+            "is_available": True,
+            "balance_infos": [
+                {"currency": "CNY", "total_balance": 4.25, "granted_balance": 0.25, "topped_up_balance": 4}
+            ],
+        },
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -899,8 +916,14 @@ def test_deepseek_multikey_different_currencies_are_not_merged(monkeypatch: pyte
     d1, d2 = DEEPSEEK_KEY, DEEPSEEK_KEY_2
     monkeypatch.setenv("SMART3W_DEEPSEEK_API_KEYS", f"{d1}\n{d2}")
     balances = {
-        d1: {"is_available": True, "balance_infos": [{"currency": "CNY", "total_balance": 10, "granted_balance": 0, "topped_up_balance": 10}]},
-        d2: {"is_available": True, "balance_infos": [{"currency": "USD", "total_balance": 5, "granted_balance": 0, "topped_up_balance": 5}]},
+        d1: {
+            "is_available": True,
+            "balance_infos": [{"currency": "CNY", "total_balance": 10, "granted_balance": 0, "topped_up_balance": 10}],
+        },
+        d2: {
+            "is_available": True,
+            "balance_infos": [{"currency": "USD", "total_balance": 5, "granted_balance": 0, "topped_up_balance": 5}],
+        },
     }
 
     def handler(request: httpx.Request) -> httpx.Response:

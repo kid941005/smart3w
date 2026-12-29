@@ -174,9 +174,9 @@ def test_dedupe_reranks_only_merged_targets(monkeypatch):
 
 
 def test_select_diverse_caps_same_domain_and_backfills():
-    results = [
-        {"url": f"https://same.example/{i}", "title": f"t{i}"} for i in range(5)
-    ] + [{"url": "https://other.example/x", "title": "other"}]
+    results = [{"url": f"https://same.example/{i}", "title": f"t{i}"} for i in range(5)] + [
+        {"url": "https://other.example/x", "title": "other"}
+    ]
     picked = select_diverse(results, 3, max_per_domain=2)
     assert len(picked) == 3
     assert sum(1 for item in picked if "same.example" in item["url"]) == 2

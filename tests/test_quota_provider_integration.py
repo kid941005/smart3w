@@ -56,22 +56,39 @@ def _capture(monkeypatch, payload, status=200):
 
 
 def _yuanbao_payload():
-    return {"Response": {"RequestId": "req-yb", "Pages": [
-        {"title": "Yuanbao", "url": "https://example.com/y", "passage": "passage"},
-        {"title": "Second", "url": "https://example.com/y2", "passage": "second"},
-    ]}}
+    return {
+        "Response": {
+            "RequestId": "req-yb",
+            "Pages": [
+                {"title": "Yuanbao", "url": "https://example.com/y", "passage": "passage"},
+                {"title": "Second", "url": "https://example.com/y2", "passage": "second"},
+            ],
+        }
+    }
 
 
 def _doubao_payload():
-    return {"ResponseMetadata": {"RequestId": "req-db"}, "Result": {"WebResults": [
-        {"Title": "Doubao", "Url": "https://example.com/d", "Summary": "summary"},
-    ]}}
+    return {
+        "ResponseMetadata": {"RequestId": "req-db"},
+        "Result": {
+            "WebResults": [
+                {"Title": "Doubao", "Url": "https://example.com/d", "Summary": "summary"},
+            ]
+        },
+    }
 
 
 def _anysearch_payload():
-    return {"code": 0, "message": "success", "request_id": "req-as", "data": {"results": [
-        {"title": "AnySearch", "url": "https://example.com/a", "snippet": "snippet"},
-    ]}}
+    return {
+        "code": 0,
+        "message": "success",
+        "request_id": "req-as",
+        "data": {
+            "results": [
+                {"title": "AnySearch", "url": "https://example.com/a", "snippet": "snippet"},
+            ]
+        },
+    }
 
 
 PROVIDER_CASES = [
@@ -169,8 +186,10 @@ def test_failed_or_malformed_responses_never_consume_local_quota(
             provider.search("rust", parse_query("rust"), 5, "en", "week", False)
         assert _items()[name]["used"] == 0
         assert not ql.quota_ledger_path().exists()
+
     def raise_http_error(*args, **kwargs):
         raise sp.ProviderError("upstream failure", code="HTTP_503", retryable=True, status=503)
+
     monkeypatch.setattr(sp, "_request_json", raise_http_error)
     with pytest.raises(sp.ProviderError):
         provider.search("rust", parse_query("rust"), 5, "en", "week", False)
@@ -182,7 +201,9 @@ def test_failed_or_malformed_responses_never_consume_local_quota(
     assert _items()[name]["used"] == 1
 
 
-@pytest.mark.parametrize("name, env_name", [("yuanbao", "SMART3W_YUANBAO_API_KEY"), ("doubao", "SMART3W_DOUBAO_API_KEY")])
+@pytest.mark.parametrize(
+    "name, env_name", [("yuanbao", "SMART3W_YUANBAO_API_KEY"), ("doubao", "SMART3W_DOUBAO_API_KEY")]
+)
 def test_missing_key_and_empty_query_are_rejected_before_counting(monkeypatch, name, env_name):
     provider = sp.PROVIDERS[name]
     with pytest.raises(sp.ProviderError) as missing:
@@ -314,16 +335,21 @@ def test_connection_probes_for_yuanbao_and_doubao_count_when_successful(monkeypa
         assert _items()[name]["used"] == 1
 
 
-@pytest.mark.parametrize("name, env_name, payload", [
-    ("yuanbao", "SMART3W_YUANBAO_API_KEY", _yuanbao_payload()),
-    ("doubao", "SMART3W_DOUBAO_API_KEY", _doubao_payload()),
-    ("anysearch", "SMART3W_ANYSEARCH_API_KEY", _anysearch_payload()),
-])
+@pytest.mark.parametrize(
+    "name, env_name, payload",
+    [
+        ("yuanbao", "SMART3W_YUANBAO_API_KEY", _yuanbao_payload()),
+        ("doubao", "SMART3W_DOUBAO_API_KEY", _doubao_payload()),
+        ("anysearch", "SMART3W_ANYSEARCH_API_KEY", _anysearch_payload()),
+    ],
+)
 def test_ledger_write_failure_never_breaks_successful_search(monkeypatch, caplog, name, env_name, payload):
     monkeypatch.setenv(env_name, SECRET)
     _capture(monkeypatch, payload)
+
     def boom(_data):
         raise PermissionError("simulated read-only ledger mount")
+
     monkeypatch.setattr(ql, "_write_ledger", boom)
     with caplog.at_level("WARNING"):
         rows = sp.PROVIDERS[name].search("rust", parse_query("rust"), 5, "en", "", False)
@@ -335,8 +361,10 @@ def test_ledger_write_failure_never_breaks_successful_search(monkeypatch, caplog
 def test_unexpected_ledger_exception_never_breaks_search(monkeypatch, caplog):
     monkeypatch.setenv("SMART3W_YUANBAO_API_KEY", SECRET)
     _capture(monkeypatch, _yuanbao_payload())
+
     def boom():
         raise RuntimeError("simulated bug")
+
     monkeypatch.setattr(ql, "_read_ledger", boom)
     with caplog.at_level("WARNING"):
         rows = sp.PROVIDERS["yuanbao"].search("rust", parse_query("rust"), 5, "en", "", False)
@@ -355,7 +383,10 @@ def test_other_providers_are_not_in_local_free_buckets(monkeypatch):
         "deepseek": {"results": [{"title": "D", "url": "https://example.com/ds", "snippet": "s"}]},
         "tavily": {"results": [{"title": "T", "url": "https://example.com/tv", "content": "s"}]},
         "exa": {"results": [{"title": "E", "url": "https://example.com/ex", "text": "s"}]},
-        "firecrawl": {"success": True, "data": {"web": [{"title": "F", "url": "https://example.com/fc", "description": "s"}]}},
+        "firecrawl": {
+            "success": True,
+            "data": {"web": [{"title": "F", "url": "https://example.com/fc", "description": "s"}]},
+        },
         "brave": {"web": {"results": [{"title": "B", "url": "https://example.com/br", "description": "s"}]}},
     }
     for name, payload in payloads.items():
@@ -390,4 +421,3 @@ def test_mcp_search_cache_hits_do_not_double_count_quota(monkeypatch, tmp_path):
         assert len(calls) == 2 and _items()["yuanbao"]["used"] == 2
     finally:
         ph.reset_provider_health()
-

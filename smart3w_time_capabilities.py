@@ -148,7 +148,9 @@ def validate_time_range(value: str | TimeWindow | None, *, allow_empty: bool = T
     raise ValueError("time_range 必须是 day/week/month/year，或 <数字><h|d|w|mo|y>（如 12h、3d、2w、2mo）")
 
 
-def time_window(parsed: ParsedQuery | Any, time_range: str | TimeWindow | None, *, now: datetime | None = None) -> TimeWindow | None:
+def time_window(
+    parsed: ParsedQuery | Any, time_range: str | TimeWindow | None, *, now: datetime | None = None
+) -> TimeWindow | None:
     """合并 ParsedQuery 的绝对边界与 time_range；没有任何时间约束时返回 None。"""
     explicit_after = _utc(getattr(parsed, "after", None))
     explicit_before = _utc(getattr(parsed, "before", None))
@@ -362,7 +364,9 @@ def brave_freshness(value: TimeWindow | str | None) -> str:
     window = _coerce_window(value)
     if window is None:
         return ""
-    bucket = window.canonical if (not window.from_absolute and window.kind == "fixed") else approximate_fixed_range(window)
+    bucket = (
+        window.canonical if (not window.from_absolute and window.kind == "fixed") else approximate_fixed_range(window)
+    )
     return BRAVE_FRESHNESS.get(bucket, "")
 
 
@@ -371,7 +375,9 @@ def yuanbao_freshness(value: TimeWindow | str | None) -> str:
     window = _coerce_window(value)
     if window is None:
         return ""
-    bucket = window.canonical if (not window.from_absolute and window.kind == "fixed") else approximate_fixed_range(window)
+    bucket = (
+        window.canonical if (not window.from_absolute and window.kind == "fixed") else approximate_fixed_range(window)
+    )
     return YUANBAO_FRESHNESS.get(bucket, "")
 
 
@@ -492,16 +498,21 @@ def time_filter_capability(
         if explicit:
             if not tbs:
                 return result("unsupported", [], "Firecrawl 无可用日期范围，不下发 tbs。")
-            fields = ["tbs"] + (["cd_min"] if window.after is not None else []) + (
-                ["cd_max"] if window.before is not None else []
+            fields = (
+                ["tbs"]
+                + (["cd_min"] if window.after is not None else [])
+                + (["cd_max"] if window.before is not None else [])
             )
             return result(
                 "exact",
                 fields,
-                "Firecrawl 使用 tbs=cdr:1,cd_min/cd_max（UTC 日期，M/D/YYYY）自定义日期范围；纯绝对边界按日精确。" + token_note,
+                "Firecrawl 使用 tbs=cdr:1,cd_min/cd_max（UTC 日期，M/D/YYYY）自定义日期范围；纯绝对边界按日精确。"
+                + token_note,
             )
         if window.kind == "fixed" and window.canonical in FIRECRAWL_TBS:
-            return result("exact", ["tbs"], f"Firecrawl 原生支持 tbs={FIRECRAWL_TBS[window.canonical]}（{window.canonical}）。")
+            return result(
+                "exact", ["tbs"], f"Firecrawl 原生支持 tbs={FIRECRAWL_TBS[window.canonical]}（{window.canonical}）。"
+            )
         if tbs == "qdr:d":
             return result(
                 "approximate",

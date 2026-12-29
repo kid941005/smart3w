@@ -25,10 +25,7 @@ def _run_threads(targets):
         except BaseException as exc:  # noqa: BLE001 - 测试收集线程异常
             errors[index] = exc
 
-    threads = [
-        threading.Thread(target=runner, args=(i, fn), daemon=True)
-        for i, fn in enumerate(targets)
-    ]
+    threads = [threading.Thread(target=runner, args=(i, fn), daemon=True) for i, fn in enumerate(targets)]
     for thread in threads:
         thread.start()
     return threads, results, errors
@@ -43,8 +40,7 @@ def _join(threads):
 def _wait_for_waiters(count: int):
     with url_utils._DNS_COND:
         ok = url_utils._DNS_COND.wait_for(
-            lambda: len(url_utils._DNS_INFLIGHT) == 1
-            and next(iter(url_utils._DNS_INFLIGHT.values())).waiters == count,
+            lambda: len(url_utils._DNS_INFLIGHT) == 1 and next(iter(url_utils._DNS_INFLIGHT.values())).waiters == count,
             timeout=2.0,
         )
     assert ok
@@ -270,10 +266,12 @@ def test_singleflight_failure_shared_then_retry_succeeds(monkeypatch):
         return [_addr("198.51.100.12")]
 
     monkeypatch.setattr(socket, "getaddrinfo", fake)
-    threads, results, errors = _run_threads([
-        lambda: url_utils.resolve_target_ips("fail.example"),
-        lambda: url_utils.resolve_target_ips("fail.example"),
-    ])
+    threads, results, errors = _run_threads(
+        [
+            lambda: url_utils.resolve_target_ips("fail.example"),
+            lambda: url_utils.resolve_target_ips("fail.example"),
+        ]
+    )
     _wait_for_waiters(1)
     gate.set()
     _join(threads)
@@ -298,10 +296,12 @@ def test_singleflight_base_exception_propagates_to_all_waiters(monkeypatch):
         raise _FatalLookup("fatal")
 
     monkeypatch.setattr(socket, "getaddrinfo", fake)
-    threads, results, errors = _run_threads([
-        lambda: url_utils.resolve_target_ips("fatal.example"),
-        lambda: url_utils.resolve_target_ips("fatal.example"),
-    ])
+    threads, results, errors = _run_threads(
+        [
+            lambda: url_utils.resolve_target_ips("fatal.example"),
+            lambda: url_utils.resolve_target_ips("fatal.example"),
+        ]
+    )
     _wait_for_waiters(1)
     gate.set()
     _join(threads)

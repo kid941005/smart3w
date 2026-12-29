@@ -36,19 +36,21 @@ DEFAULT_INTERACT_MAX_SECONDS = 300
 
 _LOGGER = logging.getLogger(__name__)
 
-ACTION_TYPES = frozenset({
-    "goto",
-    "click",
-    "click_text",
-    "fill",
-    "press",
-    "select",
-    "check",
-    "uncheck",
-    "wait",
-    "wait_for_load",
-    "scroll",
-})
+ACTION_TYPES = frozenset(
+    {
+        "goto",
+        "click",
+        "click_text",
+        "fill",
+        "press",
+        "select",
+        "check",
+        "uncheck",
+        "wait",
+        "wait_for_load",
+        "scroll",
+    }
+)
 
 CONTENT_FORMATS = frozenset({"markdown", "html", "text"})
 
@@ -95,8 +97,21 @@ def normalize_actions(actions: object) -> list[dict[str, object]]:
         raise InteractionError(f"actions 最多 {MAX_ACTIONS} 个", "INVALID_ARGUMENT")
 
     allowed_keys = {
-        "type", "action", "selector", "value", "text", "key", "url", "ms", "state",
-        "to", "y", "wait_ms", "timeout_ms", "exact", "option",
+        "type",
+        "action",
+        "selector",
+        "value",
+        "text",
+        "key",
+        "url",
+        "ms",
+        "state",
+        "to",
+        "y",
+        "wait_ms",
+        "timeout_ms",
+        "exact",
+        "option",
     }
     normalized: list[dict[str, object]] = []
     for index, raw in enumerate(actions):
@@ -150,7 +165,9 @@ def normalize_actions(actions: object) -> list[dict[str, object]]:
             if has_ms:
                 item["ms"] = _require_int(raw.get("ms"), f"{prefix}.ms", 0, 60_000)
             if has_selector:
-                item["selector"] = _require_text(raw.get("selector"), f"{prefix}.selector", max_length=MAX_SELECTOR_LENGTH)
+                item["selector"] = _require_text(
+                    raw.get("selector"), f"{prefix}.selector", max_length=MAX_SELECTOR_LENGTH
+                )
         if kind == "wait_for_load":
             state = raw.get("state", "load")
             if state not in {"load", "domcontentloaded", "networkidle"}:
@@ -280,10 +297,7 @@ def _chrome_candidates() -> list[str]:
             os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
             os.environ.get("LOCALAPPDATA", ""),
         ]
-        return [
-            str(Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe")
-            for root in roots if root
-        ]
+        return [str(Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe") for root in roots if root]
     if sys.platform == "darwin":
         return ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
     return []
@@ -325,6 +339,7 @@ def _proxy_config():
     if pwd:
         config["password"] = pwd
     return config
+
 
 def _launch_browser(playwright, timeout_ms: float | None = None, proxy_server: BrowserPolicyProxy | None = None):
     args = ["--disable-dev-shm-usage", "--disable-gpu", "--disable-blink-features=AutomationControlled"]
@@ -387,6 +402,7 @@ def _is_timeout_error(exc: BaseException) -> bool:
     """识别 Playwright 的 TimeoutError（不依赖其内部导入路径）。"""
     return isinstance(exc, TimeoutError) or type(exc).__name__ == "TimeoutError"
 
+
 _ALLOWED_NON_HTTP_SCHEMES = ("data", "blob", "about")
 
 
@@ -423,7 +439,7 @@ def _install_request_guard(target, blocked_errors: list[str]):
     def _policy_blocked(url: str, scheme: str) -> str | None:
         check_url = url
         if scheme in ("ws", "wss"):
-            check_url = ("https" if scheme == "wss" else "http") + url[len(scheme):]
+            check_url = ("https" if scheme == "wss" else "http") + url[len(scheme) :]
         shape_error = url_shape_error(check_url)
         if shape_error:
             return shape_error
@@ -499,7 +515,9 @@ def _execute_actions(
             elif kind == "click":
                 page.locator(str(action["selector"])).first.click(timeout=timeout)
             elif kind == "click_text":
-                page.get_by_text(str(action["text"]), exact=bool(action.get("exact", False))).first.click(timeout=timeout)
+                page.get_by_text(str(action["text"]), exact=bool(action.get("exact", False))).first.click(
+                    timeout=timeout
+                )
             elif kind == "fill":
                 page.locator(str(action["selector"])).first.fill(str(action.get("value", "")), timeout=timeout)
             elif kind == "press":
@@ -541,9 +559,7 @@ def _execute_actions(
         except InteractionError:
             raise
         except Exception as exc:
-            if deadline is not None and (
-                time.monotonic() >= deadline or (deadline_capped and _is_timeout_error(exc))
-            ):
+            if deadline is not None and (time.monotonic() >= deadline or (deadline_capped and _is_timeout_error(exc))):
                 raise InteractionError("浏览器交互总时长超限", "INTERACTION_TIMEOUT") from exc
             raise InteractionError(f"actions[{index}] ({kind}) 执行失败: {exc}", "ACTION_FAILED") from exc
 
@@ -619,9 +635,7 @@ def run_interaction(
     result: dict[str, object] = {}
 
     try:
-        with sync_playwright() as playwright, BrowserPolicyProxy(
-            on_block=blocked_errors.append
-        ) as policy_proxy:
+        with sync_playwright() as playwright, BrowserPolicyProxy(on_block=blocked_errors.append) as policy_proxy:
             browser = _launch_browser(
                 playwright,
                 timeout_ms=_remaining_timeout_ms(deadline),
@@ -656,9 +670,7 @@ def run_interaction(
                 except Exception as exc:
                     if blocked_errors:
                         raise InteractionError(f"页面导航被安全策略拒绝: {blocked_errors[0]}", "SSRF_BLOCKED") from exc
-                    if time.monotonic() >= deadline or (
-                        timeout * 1000 >= page_timeout_ms and _is_timeout_error(exc)
-                    ):
+                    if time.monotonic() >= deadline or (timeout * 1000 >= page_timeout_ms and _is_timeout_error(exc)):
                         raise InteractionError("浏览器交互总时长超限", "INTERACTION_TIMEOUT") from exc
                     raise
                 if wait_ms:

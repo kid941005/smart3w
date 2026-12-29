@@ -139,9 +139,7 @@ def _log_startup(transport: str, host: str, port: int, path: str) -> None:
     if not _startup_logger.handlers:
         handler = logging.StreamHandler()
         handler.setLevel(logging.INFO)
-        handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-        )
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         _startup_logger.addHandler(handler)
     _startup_logger.setLevel(logging.INFO)
     _startup_logger.propagate = False
@@ -186,9 +184,13 @@ MAX_FETCH_SECONDS = max(10, min(600, _env_int("SMART3W_MAX_FETCH_SECONDS", 110))
 # 递归 crawl 的整体墙钟预算，避免宽站/慢站把一次 MCP 调用拖到客户端超时
 MAX_CRAWL_SECONDS = max(10, min(600, _env_int("SMART3W_MAX_CRAWL_SECONDS", 110)))
 # 子进程 stdout/stderr 保留上限，避免异常页面把日志无限读入内存
-MAX_SUBPROCESS_OUTPUT_BYTES = max(65536, min(64 * 1024 * 1024, _env_int("SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES", 4 * 1024 * 1024)))
+MAX_SUBPROCESS_OUTPUT_BYTES = max(
+    65536, min(64 * 1024 * 1024, _env_int("SMART3W_MAX_SUBPROCESS_OUTPUT_BYTES", 4 * 1024 * 1024))
+)
 # 单次抓取正文读取上限：fetch.sh 写出的文件可能远大于 max_length，先限制读入内存的字节数
-MAX_FETCH_OUTPUT_BYTES = max(1_000_000, min(64 * 1024 * 1024, _env_int("SMART3W_MAX_FETCH_OUTPUT_BYTES", 8 * 1024 * 1024)))
+MAX_FETCH_OUTPUT_BYTES = max(
+    1_000_000, min(64 * 1024 * 1024, _env_int("SMART3W_MAX_FETCH_OUTPUT_BYTES", 8 * 1024 * 1024))
+)
 # 任务持久化单条结果上限：完整结果仍保留在内存，落盘时截断避免 jobs.json 无限膨胀
 JOB_RESULT_MAX_BYTES = max(262144, min(64 * 1024 * 1024, _env_int("SMART3W_JOB_RESULT_MAX_BYTES", 4 * 1024 * 1024)))
 
@@ -226,9 +228,7 @@ def _on_runtime_settings_changed(changed: frozenset[str]) -> None:
         return
     FETCH_CACHE.clear()
     SEARCH_CACHE.clear()
-    store = PersistentFetchCache.from_env(
-        max_entries=int(get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE))
-    )
+    store = PersistentFetchCache.from_env(max_entries=int(get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE)))
     if store is not None:
         store.trim()
     _sync_runtime_cache_limits()
@@ -401,9 +401,7 @@ def _resolve_bash() -> str:
             continue
         return candidate
 
-    raise FetchUnavailableError(
-        "找不到可用的 bash；请安装 Git Bash/MSYS2，或用 SMART3W_BASH 指定 bash 路径"
-    )
+    raise FetchUnavailableError("找不到可用的 bash；请安装 Git Bash/MSYS2，或用 SMART3W_BASH 指定 bash 路径")
 
 
 def _read_stream_capped(handle) -> str:
@@ -420,12 +418,14 @@ def _fetch_process_env(respect_robots: bool | None = None) -> dict[str, str]:
     """按白名单构造 fetch.sh 子进程环境，绝不传递鉴权 token 或任意 API key/secret。"""
     from smart3w_fetch_pipeline import build_child_env
 
-    env = build_child_env({
-        "SEARXNG_INSTANCE": effective_searxng_instance(),
-        # 让 fetch.sh 使用当前 Python 解释器，避免 Windows/venv 下找不到 python3
-        "SMART3W_PYTHON": sys.executable,
-        "PYTHONIOENCODING": "utf-8",
-    })
+    env = build_child_env(
+        {
+            "SEARXNG_INSTANCE": effective_searxng_instance(),
+            # 让 fetch.sh 使用当前 Python 解释器，避免 Windows/venv 下找不到 python3
+            "SMART3W_PYTHON": sys.executable,
+            "PYTHONIOENCODING": "utf-8",
+        }
+    )
     # 让 Python HTTP 抓取器在每个 redirect hop 上检查 robots.txt
     if respect_robots is not None:
         env["SMART3W_RESPECT_ROBOTS"] = "1" if respect_robots else "0"
@@ -622,11 +622,19 @@ def _do_fetch_file(
         else:
             # 兼容既有测试/扩展点：monkeypatch _run_fetch 时沿用外部 fetch.sh 路径。
             args = [
-                mode, url, out_path,
-                "--timeout", str(timeout), "--retry", str(FETCH_RETRY),
-                "--effective-url", effective_path,
-                "--meta-out", meta_path,
-                "--http-meta", http_meta_path,
+                mode,
+                url,
+                out_path,
+                "--timeout",
+                str(timeout),
+                "--retry",
+                str(FETCH_RETRY),
+                "--effective-url",
+                effective_path,
+                "--meta-out",
+                meta_path,
+                "--http-meta",
+                http_meta_path,
             ]
             if not compress:
                 args.append("--no-compress")
@@ -789,9 +797,7 @@ class _InflightFetch:
 
 _FETCH_INFLIGHT: dict[tuple[str, bool, str, str, bool, bool], _InflightFetch] = {}
 _FETCH_INFLIGHT_LOCK = threading.Lock()
-_FETCH_EPHEMERAL_KEYS = frozenset(
-    {"cached", "cache_age", "cache_source", "revalidated", "not_modified", "coalesced"}
-)
+_FETCH_EPHEMERAL_KEYS = frozenset({"cached", "cache_age", "cache_source", "revalidated", "not_modified", "coalesced"})
 
 
 def _cacheable_fetch_result(result: dict[str, Any]) -> dict[str, Any]:
@@ -826,9 +832,7 @@ def _run_fetch_file(
     if cancel_event is not None and cancel_event.is_set():
         raise FetchCancelledError("抓取已取消")
     if deadline is None:
-        deadline = request_deadline(
-            get_runtime_setting("request_budget_seconds", MAX_REQUEST_BUDGET_SECONDS)
-        )
+        deadline = request_deadline(get_runtime_setting("request_budget_seconds", MAX_REQUEST_BUDGET_SECONDS))
     left = deadline - time.monotonic()
     if left <= 0:
         raise FetchTimeoutError("请求预算已耗尽，抓取已停止")
@@ -845,9 +849,7 @@ def _run_fetch_file(
     # robots 检查必须先于缓存：否则 robots 关闭时写入的缓存会绕过后续的 robots 开启请求
     if respect_robots:
         try:
-            allowed = allows_with_budget(
-                ROBOTS_CHECKER, url, deadline=deadline, is_cancelled=_is_cancelled
-            )
+            allowed = allows_with_budget(ROBOTS_CHECKER, url, deadline=deadline, is_cancelled=_is_cancelled)
         except FetchWaitCancelled as exc:
             raise FetchCancelledError(str(exc)) from exc
         except TimeoutError as exc:
@@ -869,13 +871,9 @@ def _run_fetch_file(
     # -1 表示按全局 TTL（SMART3W_CACHE_TTL，默认 300s）判定新鲜度；
     # 缓存本身保留 7 天，只用于支持显式 max_age_seconds 的大值。
     effective_max_age = float(
-        get_runtime_setting("cache_ttl", DEFAULT_CACHE_TTL)
-        if max_age_seconds < 0
-        else max_age_seconds
+        get_runtime_setting("cache_ttl", DEFAULT_CACHE_TTL) if max_age_seconds < 0 else max_age_seconds
     )
-    store = PersistentFetchCache.from_env(
-        max_entries=int(get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE))
-    )
+    store = PersistentFetchCache.from_env(max_entries=int(get_runtime_setting("cache_max_entries", DEFAULT_CACHE_SIZE)))
 
     def _record_cache_event(name: str) -> None:
         """进程内指标始终计数；启用共享缓存时同步累计持久事件，写失败不影响抓取。"""
@@ -925,11 +923,7 @@ def _run_fetch_file(
 
     if result is None:
         conditional: dict[str, str] = {}
-        if (
-            stale_result is not None
-            and stale_result.get("success")
-            and isinstance(stale_result.get("content"), str)
-        ):
+        if stale_result is not None and stale_result.get("success") and isinstance(stale_result.get("content"), str):
             etag = _safe_cache_validator(stale_result.get("etag"))
             last_modified = _safe_cache_validator(stale_result.get("last_modified"))
             if etag:
@@ -941,25 +935,24 @@ def _run_fetch_file(
 
         def _execute_fetch_once() -> dict[str, Any]:
             try:
-                wait_with_budget(
-                    RATE_LIMITER, url, deadline=deadline, is_cancelled=_is_cancelled
-                )
+                wait_with_budget(RATE_LIMITER, url, deadline=deadline, is_cancelled=_is_cancelled)
             except FetchWaitCancelled as exc:
                 raise FetchCancelledError(str(exc)) from exc
             except TimeoutError as exc:
                 raise FetchTimeoutError("请求预算已耗尽，抓取已停止") from exc
             if cancel_event is not None and cancel_event.is_set():
                 raise FetchCancelledError("抓取已取消")
-            acquired = FETCH_SEMAPHORE.acquire(
-                timeout=min(30.0, max(0.1, deadline - time.monotonic()))
-            )
+            acquired = FETCH_SEMAPHORE.acquire(timeout=min(30.0, max(0.1, deadline - time.monotonic())))
             if not acquired:
                 raise FetchTimeoutError("抓取并发已满，请稍后重试")
             try:
                 try:
                     _record_cache_event(EVENT_UPSTREAM_FETCH)
                     raw = _do_fetch_file(
-                        url, mode, compress, timeout,
+                        url,
+                        mode,
+                        compress,
+                        timeout,
                         respect_robots=respect_robots,
                         cancel_event=cancel_event,
                         accept_html=accept_html,
@@ -1117,9 +1110,7 @@ JOB_ERROR_MAX_LEN = 8192
 JOB_MAX_KEEP = 50
 # 每 owner 最多保留 JOB_MAX_KEEP 条；全局硬上限用于兜底内存（跨 owner 只淘汰已完成任务）。
 JOB_MAX_TOTAL = 200
-JOB_STATE_PATH = Path(
-    os.getenv("SMART3W_JOB_STATE") or (Path.home() / ".smart3w" / "jobs.json")
-).expanduser()
+JOB_STATE_PATH = Path(os.getenv("SMART3W_JOB_STATE") or (Path.home() / ".smart3w" / "jobs.json")).expanduser()
 _jobs_logger = logging.getLogger("smart3w")
 
 
@@ -1219,8 +1210,6 @@ def _sanitize_loaded_result(result: object) -> object:
     return None
 
 
-
-
 def _persist_jobs_locked() -> None:
     """把当前任务表原子写入 JOB_STATE_PATH；调用方必须已持有 JOBS_LOCK。
 
@@ -1233,9 +1222,7 @@ def _persist_jobs_locked() -> None:
             "jobs": [_job_view(job, persist=True) for job in JOBS.values()],
         }
         JOB_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(JOB_STATE_PATH.parent), prefix=".jobs-", suffix=".tmp"
-        )
+        fd, tmp_path = tempfile.mkstemp(dir=str(JOB_STATE_PATH.parent), prefix=".jobs-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(payload, handle, ensure_ascii=False)
@@ -1283,9 +1270,7 @@ def _load_jobs() -> None:
             return
         raw = json.loads(JOB_STATE_PATH.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
-            _jobs_logger.warning(
-                "任务状态文件结构无效，已忽略 path=%s", redact_secrets(str(JOB_STATE_PATH))
-            )
+            _jobs_logger.warning("任务状态文件结构无效，已忽略 path=%s", redact_secrets(str(JOB_STATE_PATH)))
             return
         version = raw.get("version")
         if isinstance(version, bool) or not isinstance(version, int) or version != JOBS_STATE_VERSION:
@@ -1297,9 +1282,7 @@ def _load_jobs() -> None:
             return
         items = raw.get("jobs")
         if not isinstance(items, list):
-            _jobs_logger.warning(
-                "任务状态文件 jobs 字段无效，已忽略 path=%s", redact_secrets(str(JOB_STATE_PATH))
-            )
+            _jobs_logger.warning("任务状态文件 jobs 字段无效，已忽略 path=%s", redact_secrets(str(JOB_STATE_PATH)))
             return
 
         loaded: list[dict] = []
@@ -1309,12 +1292,7 @@ def _load_jobs() -> None:
                 skipped += 1
                 continue
             job_id = item.get("job_id")
-            if (
-                not isinstance(job_id, str)
-                or not job_id.strip()
-                or len(job_id) > JOB_ID_MAX_LEN
-                or job_id in seen_ids
-            ):
+            if not isinstance(job_id, str) or not job_id.strip() or len(job_id) > JOB_ID_MAX_LEN or job_id in seen_ids:
                 skipped += 1
                 continue
             status = item.get("status")
@@ -1428,9 +1406,11 @@ def _new_job(owner: str | None = None) -> dict[str, Any]:
     with JOBS_LOCK:
         # 每 owner 独立配额：只淘汰该 owner 自己最早完成的任务，其他租户无法挤占。
         owner = job["owner"]
+
         def _finished_for(owner_filter: str | None = None) -> list[str]:
             return [
-                key for key, value in JOBS.items()
+                key
+                for key, value in JOBS.items()
                 if (owner_filter is None or value.get("owner") == owner_filter)
                 and value.get("status") in ("completed", "failed", "cancelled")
             ]
@@ -1467,7 +1447,11 @@ def _run_job(job: dict, target, *args, **kwargs) -> None:
                 job["status"] = "cancelled"
             elif failed:
                 job["status"] = "failed"
-                job["error"] = redact_secrets(str(result.get("error") or "任务返回失败")) if isinstance(result, dict) else "任务返回失败"
+                job["error"] = (
+                    redact_secrets(str(result.get("error") or "任务返回失败"))
+                    if isinstance(result, dict)
+                    else "任务返回失败"
+                )
             else:
                 job["status"] = "completed"
             job["result"] = result
@@ -1563,9 +1547,7 @@ def main(argv: list[str] | None = None) -> None:
         registry = _auth_registry()
         allow_insecure = allow_insecure_enabled()
         if len(registry):
-            logging.getLogger("smart3w").info(
-                "鉴权已启用：token 数=%d，绑定=%s", len(registry), DEFAULT_HOST
-            )
+            logging.getLogger("smart3w").info("鉴权已启用：token 数=%d，绑定=%s", len(registry), DEFAULT_HOST)
         elif allow_insecure:
             logging.getLogger("smart3w").warning(
                 "SMART3W_ALLOW_INSECURE 已显式启用：未配置 token，"

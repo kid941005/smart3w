@@ -42,9 +42,7 @@ def test_fetch_subprocess_timeout_respects_deadline():
 
 def test_run_fetch_file_fails_fast_when_budget_exhausted():
     with pytest.raises(srv.FetchTimeoutError, match="预算"):
-        srv._run_fetch_file(
-            "https://example.com/", "get", True, 10, 0, 0, deadline=time.monotonic() - 1
-        )
+        srv._run_fetch_file("https://example.com/", "get", True, 10, 0, 0, deadline=time.monotonic() - 1)
 
 
 def test_fetch_process_env_does_not_leak_auth_tokens(monkeypatch):

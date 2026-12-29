@@ -42,9 +42,7 @@ def test_near_duplicate_prefilter_matches_sequence_matcher_at_boundaries():
     rng = random.Random(20261226)
     for _ in range(400):
         alphabet = rng.choice(["ab", "abc ", "aab ", "xyz 中文"])
-        left = "".join(
-            rng.choice(alphabet) for _ in range(rng.choice([0, 5, 19, 20, 40, 199, 200, 201, 260, 360]))
-        )
+        left = "".join(rng.choice(alphabet) for _ in range(rng.choice([0, 5, 19, 20, 40, 199, 200, 201, 260, 360])))
         if left and rng.random() < 0.5:
             chars = list(left)
             for _ in range(rng.randint(1, 4)):
@@ -197,9 +195,28 @@ def test_dedupe_preserves_second_pass_provider_rounding(monkeypatch):
 
 
 _WORDS = [
-    "python", "asyncio", "event", "loop", "rust", "async", "runtime", "tokio",
-    "space", "telescope", "quantum", "computing", "guide", "tutorial", "docs",
-    "神经网络", "量子计算", "教程", "最新", "example", "search", "foo_bar",
+    "python",
+    "asyncio",
+    "event",
+    "loop",
+    "rust",
+    "async",
+    "runtime",
+    "tokio",
+    "space",
+    "telescope",
+    "quantum",
+    "computing",
+    "guide",
+    "tutorial",
+    "docs",
+    "神经网络",
+    "量子计算",
+    "教程",
+    "最新",
+    "example",
+    "search",
+    "foo_bar",
 ]
 _DOMAINS = ["docs.python.org", "github.com", "a.example", "b.example", "medium.com", "spam.example"]
 _QUERIES = [

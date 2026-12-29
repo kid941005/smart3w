@@ -73,6 +73,8 @@ _SETEXT_UNDERLINE_RE = re.compile(r"^(?:=+|-+)$")
 _ATX_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
 _LINK_RE = re.compile(r"(?<!!)\[[^\]\n]+\]\([^)\n]+\)|<https?://[^>\s]+>")
 _MARKDOWN_ESCAPE_RE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|>~])")
+
+
 def _read_json(path: str | Path, label: str) -> dict[str, Any]:
     target = Path(path)
     try:
@@ -130,9 +132,7 @@ def _normalize_extraction_weights(raw: object) -> dict[str, float]:
         raise ValueError("extraction weights 必须是对象")
     expected = set(EXTRACTION_DIMENSIONS)
     if set(raw.keys()) != expected:
-        raise ValueError(
-            "extraction weights 必须且只能包含 " + ", ".join(EXTRACTION_DIMENSIONS)
-        )
+        raise ValueError("extraction weights 必须且只能包含 " + ", ".join(EXTRACTION_DIMENSIONS))
     values: dict[str, float] = {}
     for dimension in EXTRACTION_DIMENSIONS:
         value = raw[dimension]
@@ -198,19 +198,13 @@ def load_search_dataset(path: str | Path | None = None) -> dict[str, Any]:
         provider_results: dict[str, list[dict[str, Any]]] = {}
         for provider, raw_rows in raw_by_provider.items():
             if not isinstance(provider, str) or provider not in providers:
-                raise ValueError(
-                    f"queries[{query_id}].provider_results 含未知 provider: {provider!r}"
-                )
+                raise ValueError(f"queries[{query_id}].provider_results 含未知 provider: {provider!r}")
             if not isinstance(raw_rows, list):
-                raise ValueError(
-                    f"queries[{query_id}].provider_results[{provider}] 必须是数组"
-                )
+                raise ValueError(f"queries[{query_id}].provider_results[{provider}] 必须是数组")
             rows: list[dict[str, Any]] = []
             for row_index, raw_row in enumerate(raw_rows):
                 if not isinstance(raw_row, Mapping):
-                    raise ValueError(
-                        f"queries[{query_id}].provider_results[{provider}][{row_index}] 必须是对象"
-                    )
+                    raise ValueError(f"queries[{query_id}].provider_results[{provider}][{row_index}] 必须是对象")
                 row = dict(raw_row)
                 _require_str(
                     row.get("url"),
@@ -302,9 +296,7 @@ def run_search_benchmark(
     baseline: dict[str, list[dict[str, Any]]] = {}
     optimized: dict[str, list[dict[str, Any]]] = {}
     fusion: dict[str, list[dict[str, Any]]] = {}
-    provider_runs: dict[str, dict[str, list[dict[str, Any]]]] = {
-        provider: {} for provider in providers
-    }
+    provider_runs: dict[str, dict[str, list[dict[str, Any]]]] = {provider: {} for provider in providers}
 
     for query in queries:
         query_id = _require_str(query.get("id"), "query.id")
@@ -402,9 +394,7 @@ def load_extraction_dataset(path: str | Path | None = None) -> dict[str, Any]:
     if not isinstance(description, str):
         raise ValueError("description 必须是字符串")
     raw_weights = payload.get("weights")
-    weights = _normalize_extraction_weights(
-        DEFAULT_EXTRACTION_WEIGHTS if raw_weights is None else raw_weights
-    )
+    weights = _normalize_extraction_weights(DEFAULT_EXTRACTION_WEIGHTS if raw_weights is None else raw_weights)
 
     raw_samples = payload.get("samples")
     if not isinstance(raw_samples, list) or not raw_samples:
@@ -424,22 +414,14 @@ def load_extraction_dataset(path: str | Path | None = None) -> dict[str, Any]:
         html_text = item.get("html")
         if not isinstance(html_text, str) or not html_text:
             raise ValueError(f"samples[{sample_id}].html 必须是非空字符串")
-        must_include = _validate_unique_terms(
-            item.get("must_include", []), f"samples[{sample_id}].must_include"
-        )
-        noise_terms = _validate_unique_terms(
-            item.get("noise_terms", []), f"samples[{sample_id}].noise_terms"
-        )
+        must_include = _validate_unique_terms(item.get("must_include", []), f"samples[{sample_id}].must_include")
+        noise_terms = _validate_unique_terms(item.get("noise_terms", []), f"samples[{sample_id}].noise_terms")
         raw_structure = item.get("structure")
         structure = (
-            {}
-            if raw_structure is None
-            else _validate_structure_spec(raw_structure, f"samples[{sample_id}].structure")
+            {} if raw_structure is None else _validate_structure_spec(raw_structure, f"samples[{sample_id}].structure")
         )
         if not must_include and not noise_terms and not structure:
-            raise ValueError(
-                f"samples[{sample_id}] 至少需要 must_include、noise_terms 或 structure 之一"
-            )
+            raise ValueError(f"samples[{sample_id}] 至少需要 must_include、noise_terms 或 structure 之一")
         samples.append(
             {
                 "id": sample_id,
@@ -571,16 +553,10 @@ def calculate_extraction_metrics(
     must_include = _validate_unique_terms(sample.get("must_include", []), "must_include")
     noise_terms = _validate_unique_terms(sample.get("noise_terms", []), "noise_terms")
     raw_structure = sample.get("structure")
-    structure_spec = (
-        {}
-        if raw_structure is None
-        else _validate_structure_spec(raw_structure, "structure")
-    )
+    structure_spec = {} if raw_structure is None else _validate_structure_spec(raw_structure, "structure")
     if not must_include and not noise_terms and not structure_spec:
         raise ValueError("抽取样本至少需要 must_include、noise_terms 或 structure 之一")
-    normalized_weights = _normalize_extraction_weights(
-        DEFAULT_EXTRACTION_WEIGHTS if weights is None else weights
-    )
+    normalized_weights = _normalize_extraction_weights(DEFAULT_EXTRACTION_WEIGHTS if weights is None else weights)
 
     normalized_output = _normalize_matching_text(output)
     input_bytes = len(html_source.encode("utf-8"))
@@ -594,9 +570,7 @@ def calculate_extraction_metrics(
             matched_facts.append(fact)
         else:
             missing_facts.append(fact)
-    recall: float | None = (
-        round(len(matched_facts) / len(must_include), 4) if must_include else None
-    )
+    recall: float | None = round(len(matched_facts) / len(must_include), 4) if must_include else None
 
     noise_hits: list[str] = []
     noise_occurrences = 0
@@ -615,10 +589,7 @@ def calculate_extraction_metrics(
 
     actual_structure = structure_counts(output)
     if structure_spec:
-        ratios = [
-            min(actual_structure[key] / required, 1.0)
-            for key, required in structure_spec.items()
-        ]
+        ratios = [min(actual_structure[key] / required, 1.0) for key, required in structure_spec.items()]
         structure_score: float | None = round(sum(ratios) / len(ratios), 4)
     else:
         structure_score = None
@@ -628,18 +599,12 @@ def calculate_extraction_metrics(
         "cleanliness": cleanliness,
         "structure": structure_score,
     }
-    applicable = {
-        dimension: value for dimension, value in dimension_values.items() if value is not None
-    }
+    applicable = {dimension: value for dimension, value in dimension_values.items() if value is not None}
     if applicable:
         weight_sum = sum(normalized_weights[dimension] for dimension in applicable)
-        weights_used = {
-            dimension: round(normalized_weights[dimension] / weight_sum, 4)
-            for dimension in applicable
-        }
+        weights_used = {dimension: round(normalized_weights[dimension] / weight_sum, 4) for dimension in applicable}
         overall_score = round(
-            sum(value * normalized_weights[dimension] for dimension, value in applicable.items())
-            / weight_sum,
+            sum(value * normalized_weights[dimension] for dimension, value in applicable.items()) / weight_sum,
             4,
         )
     else:  # pragma: no cover - 前置校验保证至少一个维度存在
@@ -668,6 +633,7 @@ def calculate_extraction_metrics(
 
 def summarize_extraction(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """汇总若干抽取样本；各维度只平均适用行，压缩比为语料级描述指标。"""
+
     def mean_metric(key: str) -> float | None:
         values = [float(row[key]) for row in rows if row.get(key) is not None]
         return round(sum(values) / len(values), 4) if values else None
@@ -691,9 +657,7 @@ def run_extraction_benchmark(dataset: Mapping[str, Any]) -> dict[str, Any]:
     raw_samples = dataset.get("samples")
     if not isinstance(raw_samples, list) or not raw_samples:
         raise ValueError("抽取基准数据缺少非空 samples")
-    weights = _normalize_extraction_weights(
-        dataset.get("weights", DEFAULT_EXTRACTION_WEIGHTS)
-    )
+    weights = _normalize_extraction_weights(dataset.get("weights", DEFAULT_EXTRACTION_WEIGHTS))
     baseline_rows: list[dict[str, Any]] = []
     optimized_rows: list[dict[str, Any]] = []
     for item in raw_samples:
@@ -849,8 +813,7 @@ def summarize_page_predictions(rows: Sequence[Mapping[str, Any]]) -> dict[str, A
         category = str(row.get("category", "unknown"))
         categories.setdefault(category, []).append(row)
     summary["by_category"] = {
-        category: _page_prediction_metrics(category_rows)
-        for category, category_rows in categories.items()
+        category: _page_prediction_metrics(category_rows) for category, category_rows in categories.items()
     }
     return summary
 
@@ -958,7 +921,14 @@ def run_benchmark(
         if allow_live is not None and not isinstance(allow_live, bool):
             raise ValueError("allow_live 必须是布尔值")
     else:
-        if suite != "all" or k is not None or search_data is not None or extraction_data is not None or pages_data is not None or extra_runs:
+        if (
+            suite != "all"
+            or k is not None
+            or search_data is not None
+            or extraction_data is not None
+            or pages_data is not None
+            or extra_runs
+        ):
             raise ValueError("live 模式由 manifest 配置驱动，不支持同时使用 --suite/--k/--*-data/--runs")
         from smart3w_live_benchmark import run_live_benchmark
 
@@ -987,9 +957,7 @@ def run_benchmark(
     if "search" in suites_run:
         search_dataset = load_search_dataset(search_data)
         loaded_external = _load_extra_run_files(extra_paths)
-        report["search"] = run_search_benchmark(
-            search_dataset, k=k, extra_runs=loaded_external
-        )
+        report["search"] = run_search_benchmark(search_dataset, k=k, extra_runs=loaded_external)
     if "extraction" in suites_run:
         extraction_dataset = load_extraction_dataset(extraction_data)
         report["extraction"] = run_extraction_benchmark(extraction_dataset)
@@ -1028,9 +996,7 @@ def _markdown_search(report: Mapping[str, Any]) -> list[str]:
     k = search.get("k")
     lines = ["## 搜索排序（离线夹具）", ""]
     lines.append(f"- 数据集：`{search.get('dataset', '')}`")
-    lines.append(
-        f"- 查询数：{len(search.get('queries') or [])}，带分级 qrels：{search.get('qrels_queries')}，k={k}"
-    )
+    lines.append(f"- 查询数：{len(search.get('queries') or [])}，带分级 qrels：{search.get('qrels_queries')}，k={k}")
     lines.append(
         "- 运行说明：baseline 为各 provider 原始结果按顺序拼接；optimized 经 smart3w_query 过滤与 "
         "smart3w_rank 去重/重排/多样性截断；fusion 经 smart3w_fusion 合并后重排；其他命名为外部输入 run。"
@@ -1112,13 +1078,9 @@ def _markdown_extraction(report: Mapping[str, Any]) -> list[str]:
     lines.append(f"- 数据集：`{extraction.get('dataset', '')}`")
     weights = extraction.get("weights")
     if isinstance(weights, Mapping):
-        weight_text = "，".join(
-            f"{dimension}={_fmt(weights.get(dimension))}" for dimension in EXTRACTION_DIMENSIONS
-        )
+        weight_text = "，".join(f"{dimension}={_fmt(weights.get(dimension))}" for dimension in EXTRACTION_DIMENSIONS)
         lines.append(f"- 评分权重：{weight_text}；某维度不适用时剔除并重新归一。")
-    lines.append(
-        "- 压缩比 = 输出 UTF-8 字节 / 输入 UTF-8 字节，仅作描述，不参与综合分；长度本身不计为质量。"
-    )
+    lines.append("- 压缩比 = 输出 UTF-8 字节 / 输入 UTF-8 字节，仅作描述，不参与综合分；长度本身不计为质量。")
     lines.extend(["", "### 总体对比", ""])
     overall_rows: list[list[Any]] = []
     for label in ("baseline", "optimized"):
@@ -1146,22 +1108,14 @@ def _markdown_extraction(report: Mapping[str, Any]) -> list[str]:
         )
     )
     baseline_samples = (
-        extraction.get("baseline", {}).get("samples", [])
-        if isinstance(extraction.get("baseline"), Mapping)
-        else []
+        extraction.get("baseline", {}).get("samples", []) if isinstance(extraction.get("baseline"), Mapping) else []
     )
     optimized_samples = (
-        extraction.get("optimized", {}).get("samples", [])
-        if isinstance(extraction.get("optimized"), Mapping)
-        else []
+        extraction.get("optimized", {}).get("samples", []) if isinstance(extraction.get("optimized"), Mapping) else []
     )
     if isinstance(baseline_samples, list) and isinstance(optimized_samples, list) and baseline_samples:
         lines.extend(["", "### 逐样本对比", ""])
-        optimized_by_id = {
-            str(row.get("id")): row
-            for row in optimized_samples
-            if isinstance(row, Mapping)
-        }
+        optimized_by_id = {str(row.get("id")): row for row in optimized_samples if isinstance(row, Mapping)}
         sample_rows: list[list[Any]] = []
         for base in baseline_samples:
             if not isinstance(base, Mapping):
@@ -1236,20 +1190,10 @@ def _markdown_pages(report: Mapping[str, Any]) -> list[str]:
             metrics_rows,
         )
     )
-    base_samples = (
-        pages.get("baseline", {}).get("samples", [])
-        if isinstance(pages.get("baseline"), Mapping)
-        else []
-    )
-    opt_samples = (
-        pages.get("optimized", {}).get("samples", [])
-        if isinstance(pages.get("optimized"), Mapping)
-        else []
-    )
+    base_samples = pages.get("baseline", {}).get("samples", []) if isinstance(pages.get("baseline"), Mapping) else []
+    opt_samples = pages.get("optimized", {}).get("samples", []) if isinstance(pages.get("optimized"), Mapping) else []
     if isinstance(base_samples, list) and isinstance(opt_samples, list) and base_samples:
-        optimized_by_id = {
-            str(row.get("id")): row for row in opt_samples if isinstance(row, Mapping)
-        }
+        optimized_by_id = {str(row.get("id")): row for row in opt_samples if isinstance(row, Mapping)}
         sample_rows: list[list[Any]] = []
         for base in base_samples:
             if not isinstance(base, Mapping):
