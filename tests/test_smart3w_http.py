@@ -131,12 +131,13 @@ def test_redirect_to_private_address_is_blocked(local_server, tmp_path, monkeypa
 
 def test_blocked_url_reason_distinguishes_policy_and_robots(local_server, tmp_path, monkeypatch):
     # 错误文本里即使含 robots 字样（例如主机名 robots.example），仍是普通策略拒绝。
-    real_policy_check = smart3w_http._url_policy_error
-    monkeypatch.setattr(smart3w_http, "_url_policy_error", lambda url: f"主机不在允许列表: {url}")
+    # 用真实的允许列表策略，覆盖固定 DNS 的直连分支和走代理的兼容分支。
+    monkeypatch.setenv("SMART3W_ALLOWED_HOSTS", "example.com")
     with pytest.raises(smart3w_http.BlockedURLError) as policy_exc:
         smart3w_http.fetch_url("https://robots.example/page", str(tmp_path / "policy.html"), engine="curl")
     assert policy_exc.value.reason == "policy"
-    monkeypatch.setattr(smart3w_http, "_url_policy_error", real_policy_check)
+    assert "robots.example" in str(policy_exc.value)
+    monkeypatch.delenv("SMART3W_ALLOWED_HOSTS", raising=False)
 
     class _DenyAll:
         def allows(self, _url):

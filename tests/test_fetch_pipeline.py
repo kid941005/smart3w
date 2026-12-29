@@ -494,8 +494,17 @@ def _install_convertor_popen(monkeypatch, output_args):
     from scrapling.parser import Selector
 
     class _Completed:
+        # 与真实 Popen 一样暴露 pid；这个子进程已退出，Linux 清理分支仍会查询进程组。
+        pid = 424242
+
         def poll(self):
             return 0
+
+    def fake_getpgid(pid):
+        raise ProcessLookupError
+
+    # 不要拿测试中伪造的 pid 查询或清理宿主机的真实进程组。
+    monkeypatch.setattr(pipeline.os, "getpgid", fake_getpgid, raising=False)
 
     def fake_popen(argv, **kwargs):
         output = argv[4]
