@@ -65,14 +65,17 @@ def allow_insecure_enabled(environ: dict[str, str] | None = None) -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
-def read_auth_tokens(environ: dict[str, str] | None = None) -> list[str]:
-    """从环境变量读取 token 列表；空值忽略，保序去重。"""
-    env = os.environ if environ is None else environ
+ADMIN_TOKEN_ENV = "SMART3W_ADMIN_TOKEN"
+ADMIN_TOKENS_ENV = "SMART3W_ADMIN_TOKENS"
+
+
+def _read_token_values(env: Mapping[str, str], single_key: str, multi_key: str) -> list[str]:
+    """读取单个 + 逗号分隔 token 环境变量；空值忽略，保序去重。"""
     raw: list[str] = []
-    single = (env.get("SMART3W_AUTH_TOKEN") or "").strip()
+    single = (env.get(single_key) or "").strip()
     if single:
         raw.append(single)
-    multi = env.get("SMART3W_AUTH_TOKENS") or ""
+    multi = env.get(multi_key) or ""
     for item in multi.split(","):
         value = item.strip()
         if value:
@@ -82,6 +85,44 @@ def read_auth_tokens(environ: dict[str, str] | None = None) -> list[str]:
         if token not in tokens:
             tokens.append(token)
     return tokens
+
+
+def read_admin_tokens(environ: Mapping[str, str] | None = None) -> list[str]:
+    """读取显式配置的 WebUI 管理员 token（SMART3W_ADMIN_TOKEN(S)）。"""
+    env = os.environ if environ is None else environ
+    return _read_token_values(env, ADMIN_TOKEN_ENV, ADMIN_TOKENS_ENV)
+
+
+def read_auth_tokens(environ: Mapping[str, str] | None = None) -> list[str]:
+    """从环境变量读取 token 列表（含管理员 token）；空值忽略，保序去重。"""
+    env = os.environ if environ is None else environ
+    raw = _read_token_values(env, "SMART3W_AUTH_TOKEN", "SMART3W_AUTH_TOKENS")
+    raw.extend(read_admin_tokens(env))
+    tokens: list[str] = []
+    for token in raw:
+        if token not in tokens:
+            tokens.append(token)
+    return tokens
+
+
+def resolve_admin_tokens(tokens: Iterable[str], environ: Mapping[str, str] | None = None) -> list[str]:
+    """决定哪些已配置 token 拥有 WebUI 管理员权限。
+
+    优先级：显式 SMART3W_ADMIN_TOKEN(S) → 单个 SMART3W_AUTH_TOKEN（兼容旧单 token
+    部署）→ 仅一个 token 时自动为管理员。多 token 且未配置管理员 token 时默认
+    没有管理员（fail-closed，控制台只读），升级后需显式配置管理员 token。
+    """
+    env = os.environ if environ is None else environ
+    known = list(tokens)
+    configured = read_admin_tokens(env)
+    if configured:
+        return [token for token in configured if token in known]
+    single = (env.get("SMART3W_AUTH_TOKEN") or "").strip()
+    if single and single in known:
+        return [single]
+    if len(known) == 1:
+        return [known[0]]
+    return []
 
 
 def validate_tokens(tokens: Iterable[str]) -> None:
@@ -96,13 +137,26 @@ def validate_tokens(tokens: Iterable[str]) -> None:
 class TokenRegistry:
     """静态 token 表；比较使用常量时间，避免时序侧信道。"""
 
-    def __init__(self, tokens: Iterable[str]):
+    def __init__(self, tokens: Iterable[str], admin_tokens: Iterable[str] | None = None):
         self._owners: dict[str, str] = {}
         for token in tokens:
             self._owners[token] = token_owner(token)
+        if admin_tokens is None:
+            # 单 token 部署保持兼容；多 token 且未显式指定管理员时默认无管理员。
+            admin_tokens = list(self._owners) if len(self._owners) == 1 else []
+        self._admin_owners: frozenset[str] = frozenset(
+            self._owners[token] for token in admin_tokens if token in self._owners
+        )
 
     def __len__(self) -> int:
         return len(self._owners)
+
+    def is_admin_owner(self, owner: str | None) -> bool:
+        return bool(owner) and owner in self._admin_owners
+
+    def is_admin_token(self, token: str) -> bool:
+        owner = self.owner_for(token)
+        return self.is_admin_owner(owner)
 
     def owner_for(self, token: str) -> str | None:
         if not token:

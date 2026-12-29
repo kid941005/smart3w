@@ -218,9 +218,9 @@ def classify_provider_error(error: BaseException | object) -> str:
 
 def cooldown_seconds_for(error: BaseException | object, category: str | None = None) -> float:
     """计算失败后应冷却的秒数；显式 Retry-After 优先并被钳制到安全范围。"""
-    # 单次尝试达到自身超时上限不代表 provider 整体不可用：只记录失败事实，
-    # 不写入冷却，让本次请求可立即回退到下一个 provider，也不影响后续请求。
-    if str(getattr(error, "code", "") or "").upper() == "PROVIDER_TIMEOUT":
+    # 单次尝试达到自身超时上限、或本次搜索的总时间预算耗尽，都不代表 provider 整体不可用：
+    # 只记录失败事实，不写入冷却，让本次请求可立即回退，也不影响后续请求。
+    if str(getattr(error, "code", "") or "").upper() in ("PROVIDER_TIMEOUT", "SEARCH_BUDGET_EXCEEDED"):
         return 0.0
     kind = category or classify_provider_error(error)
     base = DEFAULT_COOLDOWNS.get(kind, 0.0)

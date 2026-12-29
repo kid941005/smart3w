@@ -17,7 +17,7 @@ from starlette.testclient import TestClient
 
 import smart3w_quota_ledger as quota_ledger
 import smart3w_webui as ui
-from smart3w_auth import AuthRateLimiter, BearerAuthMiddleware, TokenRegistry
+from smart3w_auth import AuthRateLimiter, BearerAuthMiddleware, TokenRegistry, resolve_admin_tokens
 from smart3w_search_providers import PROVIDERS, anonymous_fingerprint, key_fingerprint
 from smart3w_version import __version__
 
@@ -64,6 +64,8 @@ def ui_env(tmp_path, monkeypatch):
         "SMART3W_UI_SESSION_TTL",
         "SMART3W_UI_MAX_SESSIONS",
         "SMART3W_UI_LOGIN_RATE_LIMIT",
+        "SMART3W_ADMIN_TOKEN",
+        "SMART3W_ADMIN_TOKENS",
     ):
         monkeypatch.delenv(var, raising=False)
     path = tmp_path / "state" / "provider_config.json"
@@ -79,7 +81,8 @@ def make_ui(ui_env, monkeypatch):
         monkeypatch.setenv("SMART3W_UI_SESSION_TTL", str(ttl))
         monkeypatch.setenv("SMART3W_UI_MAX_SESSIONS", str(max_sessions))
         monkeypatch.setenv("SMART3W_UI_LOGIN_RATE_LIMIT", str(login_rate))
-        registry = TokenRegistry(list(tokens))
+        token_list = list(tokens)
+        registry = TokenRegistry(token_list, admin_tokens=resolve_admin_tokens(token_list))
         limiter = AuthRateLimiter(rate_limit)
 
         async def _protected(request):
@@ -302,10 +305,62 @@ def test_login_rate_limit_counts_failed_attempts_per_ip(make_ui):
     client = make_ui(login_rate=2).client
     assert _login(client, token=WRONG_TOKEN).status_code == 401
     assert _login(client, token=WRONG_TOKEN).status_code == 401
-    blocked = _login(client)
+    blocked = _login(client, token=WRONG_TOKEN)
     assert blocked.status_code == 429 and blocked.json()["error_code"] == "RATE_LIMITED"
     assert blocked.headers["retry-after"] == "60"
     assert "set-cookie" not in blocked.headers
+    # 失败尝试的 IP 桶不能锁住有效 token：有效登录走独立 owner 桶。
+    assert _login(client).status_code == 200
+
+
+def test_login_success_rate_limit_uses_owner_bucket(make_ui):
+    client = make_ui(login_rate=2).client
+    assert _login(client).status_code == 200
+    assert _login(client).status_code == 200
+    blocked = _login(client)
+    assert blocked.status_code == 429 and blocked.json()["error_code"] == "RATE_LIMITED"
+
+
+def test_multi_token_without_admin_config_is_read_only(make_ui, ui_env):
+    env = _logged_in(make_ui, tokens=(TOKEN, TOKEN_SECOND))
+    state = env.client.get("/ui/api/state").json()
+    assert state["role"] == "viewer" and state["can_manage"] is False
+    response = env.client.post("/ui/api/order", json={"order": DEFAULT_ORDER}, headers=CSRF)
+    assert response.status_code == 403 and response.json()["error_code"] == "FORBIDDEN"
+    assert not ui_env.exists()
+
+
+def test_explicit_admin_token_manages_while_other_token_is_viewer(make_ui, ui_env, monkeypatch):
+    monkeypatch.setenv("SMART3W_ADMIN_TOKENS", TOKEN_SECOND)
+    env = _logged_in(make_ui, tokens=(TOKEN, TOKEN_SECOND), **{})
+    viewer_state = env.client.get("/ui/api/state").json()
+    assert viewer_state["role"] == "viewer" and viewer_state["can_manage"] is False
+    assert env.client.post("/ui/api/order", json={"order": DEFAULT_ORDER}, headers=CSRF).status_code == 403
+    # 管理员可用 Bearer token 直接调用写接口。
+    admin = {"Authorization": f"Bearer {TOKEN_SECOND}", **CSRF}
+    state = env.client.get("/ui/api/state", headers=admin).json()
+    assert state["role"] == "admin" and state["can_manage"] is True
+    order = ["exa", "searxng", "deepseek", "tavily", "brave", "firecrawl", "yuanbao", "doubao", "anysearch"]
+    response = env.client.post("/ui/api/order", json={"order": order}, headers=admin)
+    assert response.status_code == 200, response.text
+    assert response.json()["state"]["order"] == order
+    assert ui_env.exists()
+
+
+def test_admin_token_can_be_configured_without_mcp_token_list(make_ui, monkeypatch):
+    monkeypatch.setenv("SMART3W_AUTH_TOKENS", TOKEN)
+    monkeypatch.setenv("SMART3W_ADMIN_TOKEN", TOKEN_SECOND)
+    env = _logged_in(make_ui, tokens=(TOKEN, TOKEN_SECOND))
+    assert env.client.get("/ui/api/state").json()["can_manage"] is False
+    other = env.client.get("/ui/api/state", headers={"Authorization": f"Bearer {TOKEN_SECOND}"}).json()
+    assert other["can_manage"] is True
+
+
+def test_insecure_local_mode_can_manage(make_ui):
+    env = make_ui(tokens=(), allow_insecure=True)
+    state = env.client.get("/ui/api/state")
+    assert state.status_code == 200
+    assert state.json()["role"] == "admin" and state.json()["can_manage"] is True
 
 
 def test_request_rate_limit_applies_to_ui_and_mcp_owners(make_ui):

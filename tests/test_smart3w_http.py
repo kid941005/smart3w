@@ -227,3 +227,83 @@ def test_pinned_ip_disabled_by_env(monkeypatch):
     monkeypatch.setattr(smart3w_http, "resolve_target_ips", lambda host: ["93.184.216.34"])
 
     assert smart3w_http._pinned_ip_for("https://example.com/") is None
+
+
+def _clean_proxy_env(monkeypatch):
+    for name in (
+        "SMART3W_PROXY_URL", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",
+        "NO_PROXY", "no_proxy", "SMART3W_ALLOW_PRIVATE_IPS", "SMART3W_ALLOWED_HOSTS", "SMART3W_ALLOW_UNRESOLVED",
+        "SMART3W_TRUST_PROXY_DNS", "SMART3W_DNS_PIN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_curl_engine_pins_to_policy_resolution_without_second_dns_lookup(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    _clean_proxy_env(monkeypatch)
+    monkeypatch.setenv("SMART3W_DNS_PIN", "1")
+    answers = ["93.184.216.34", "127.0.0.1"]
+    resolve_calls = []
+
+    def fake_resolve(host):
+        resolve_calls.append(host)
+        return [answers.pop(0)] if answers else ["127.0.0.1"]
+
+    import smart3w_url_utils as url_utils
+
+    monkeypatch.setattr(url_utils, "resolve_target_ips", fake_resolve)
+    commands = []
+
+    def fake_run(cmd, capture_output=True, text=True, timeout=None):
+        commands.append(list(cmd))
+        header_path = cmd[cmd.index("-D") + 1]
+        Path(header_path).write_text("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n", encoding="utf-8")
+        out_path = cmd[cmd.index("-o") + 1]
+        Path(out_path).write_text("PINNED-BODY", encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="200", stderr="")
+
+    monkeypatch.setattr(smart3w_http.subprocess, "run", fake_run)
+    output = tmp_path / "pinned.html"
+    smart3w_http._fetch_with_curl("http://rebind.test:8080/secret", str(output), timeout=5)
+    assert output.read_text(encoding="utf-8") == "PINNED-BODY"
+    assert resolve_calls == ["rebind.test"]
+    assert len(commands) == 1
+    cmd = commands[0]
+    assert "--resolve" in cmd
+    assert cmd[cmd.index("--resolve") + 1] == "rebind.test:8080:93.184.216.34"
+
+
+def test_curl_engine_fails_closed_when_policy_allows_without_pinned_ip(tmp_path, monkeypatch):
+    _clean_proxy_env(monkeypatch)
+    monkeypatch.setenv("SMART3W_DNS_PIN", "1")
+    monkeypatch.setenv("SMART3W_ALLOW_UNRESOLVED", "1")
+    import smart3w_url_utils as url_utils
+
+    monkeypatch.setattr(url_utils, "resolve_target_ips", lambda host: [])
+    called = []
+    monkeypatch.setattr(smart3w_http.subprocess, "run", lambda *a, **k: called.append(1))
+    with pytest.raises(smart3w_http.OutboundPinningError):
+        smart3w_http._fetch_with_curl("http://unresolved.test:8080/secret", str(tmp_path / "x.html"), timeout=5)
+    assert called == []
+
+
+def test_curl_engine_ip_literal_does_not_need_resolve_override(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    _clean_proxy_env(monkeypatch)
+    monkeypatch.setenv("SMART3W_DNS_PIN", "1")
+    monkeypatch.setattr(smart3w_http, "resolve_target_ips", lambda host: (_ for _ in ()).throw(AssertionError("IP literal must not resolve")))
+    commands = []
+
+    def fake_run(cmd, capture_output=True, text=True, timeout=None):
+        commands.append(list(cmd))
+        Path(cmd[cmd.index("-D") + 1]).write_text("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n", encoding="utf-8")
+        Path(cmd[cmd.index("-o") + 1]).write_text("LITERAL-OK", encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="200", stderr="")
+
+    monkeypatch.setattr(smart3w_http.subprocess, "run", fake_run)
+    out = tmp_path / "literal.txt"
+    smart3w_http._fetch_with_curl("http://93.184.216.34/x", str(out), timeout=5)
+    assert out.read_text(encoding="utf-8") == "LITERAL-OK"
+    assert "--resolve" not in commands[0]

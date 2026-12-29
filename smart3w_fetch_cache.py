@@ -389,7 +389,11 @@ def _valid_entry(entry: Any) -> bool:
     except (OverflowError, ValueError):
         return False
     result = entry.get("result")
-    return isinstance(result, dict) and bool(result.get("success"))
+    if not (isinstance(result, dict) and bool(result.get("success"))):
+        return False
+    owner = entry.get("owner")
+    # 旧版本条目没有 owner：保留为本地（stdio/单机）遗留条目；显式写入的 owner 必须是非空字符串。
+    return owner is None or (isinstance(owner, str) and bool(owner.strip()))
 
 
 def _entry_size(entry: dict[str, Any]) -> int:
@@ -677,7 +681,14 @@ class PersistentFetchCache:
             return entries
         return {}
 
-    def put(self, cache_key: object, result: dict[str, Any], *, now: float | None = None) -> bool:
+    def put(
+        self,
+        cache_key: object,
+        result: dict[str, Any],
+        *,
+        now: float | None = None,
+        owner: str | None = None,
+    ) -> bool:
         """合并写入一个成功结果；失败仅告警/计数并返回 False，不向抓取调用方抛异常。"""
         if not isinstance(result, dict) or not result.get("success"):
             self._register_rejection()
@@ -686,6 +697,8 @@ class PersistentFetchCache:
         clean = {k: v for k, v in result.items() if k not in _EPHEMERAL_KEYS}
         stored_at = time.time() if now is None else float(now)
         entry: dict[str, Any] = {"stored_at": stored_at, "result": clean}
+        if owner is not None:
+            entry["owner"] = owner
         try:
             encoded_result = json.dumps({"result": clean}, ensure_ascii=False)
             # 与内存缓存上限同源的硬保护，避免单条异常结果把磁盘缓存撑大。
@@ -711,6 +724,8 @@ class PersistentFetchCache:
                 # 持锁后再取提交时刻：等锁期间不会因时间戳偏旧被误判为“最旧”而刚写即淘汰。
                 stored_at = time.time()
                 entry = {"stored_at": stored_at, "result": clean}
+                if owner is not None:
+                    entry["owner"] = owner
                 if _entry_size(entry) > self.max_bytes:
                     self._register_rejection()
                     return False

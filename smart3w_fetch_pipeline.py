@@ -211,49 +211,213 @@ def _http_via(
     return "failed", method, last_error
 
 
+def _attach_windows_job(proc: subprocess.Popen) -> int | None:
+    """把浏览器抓取子进程放入 Windows Job Object，退出后仍可清理整棵进程树。
+
+    taskkill /T 只对仍存活的组长有效；抓取器异常退出后，Chrome 等孙进程会
+    脱离父子关系继续驻留。Job Object 会跟踪后代进程，关闭句柄或显式终止作业
+    都能回收它们，即使组长已经退出。
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _IoCounters(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class _BasicLimits(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", ctypes.c_uint32),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", ctypes.c_uint32),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", ctypes.c_uint32),
+                ("SchedulingClass", ctypes.c_uint32),
+            ]
+
+        class _ExtendedLimits(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _BasicLimits),
+                ("IoInfo", _IoCounters),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+        ]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = _ExtendedLimits()
+        # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE：即使宿主异常结束，关闭最后一个句柄也会回收整组进程。
+        info.BasicLimitInformation.LimitFlags = 0x2000
+        if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            kernel32.CloseHandle(job)
+            return None
+        handle = getattr(proc, "_handle", None)
+        if handle is None or not kernel32.AssignProcessToJobObject(job, wintypes.HANDLE(int(handle))):
+            kernel32.CloseHandle(job)
+            return None
+        return int(job)
+    except Exception:  # noqa: BLE001 - 作业对象不可用时退回 taskkill，不影响抓取
+        return None
+
+
+def _terminate_windows_job(job_handle: int) -> None:
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.TerminateJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.TerminateJobObject(wintypes.HANDLE(job_handle), 1)
+        kernel32.CloseHandle(wintypes.HANDLE(job_handle))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _terminate_process_tree(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
-    killpg = None
-    pgid: int | None = None
-    if os.name == "nt":
+    """清理抓取子进程及其后代；组长已退出时仍要回收残留的浏览器/渲染进程。"""
+    job_handle = getattr(proc, "_smart3w_job_handle", None)
+    if job_handle is not None:
         try:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=5)
-            return
+            setattr(proc, "_smart3w_job_handle", None)
+        except Exception:  # noqa: BLE001
+            pass
+        _terminate_windows_job(job_handle)
+        try:
+            if proc.poll() is None:
+                proc.wait(timeout=2)
         except (OSError, subprocess.TimeoutExpired):
             pass
-    else:
+        return
+    leader_alive = proc.poll() is None
+    if os.name == "nt":
+        if not leader_alive:
+            return
         try:
-            import signal
-            killpg = getattr(os, "killpg", None)
-            getpgid = getattr(os, "getpgid", None)
-            if killpg is not None and getpgid is not None:
-                pgid = getpgid(proc.pid)
-                killpg(pgid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=5)
             try:
-                proc.terminate()
-            except OSError:
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
-    try:
-        proc.wait(timeout=2)
-    except subprocess.TimeoutExpired:
-        # 仅杀组长可能留下浏览器/渲染进程等其他同组进程；宽限期后强制清理整个进程组。
-        if pgid is not None and killpg is not None:
-            try:
-                sigkill = getattr(signal, "SIGKILL", None)
-                if sigkill is not None:
-                    killpg(pgid, sigkill)
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
+            return
+        except (OSError, subprocess.TimeoutExpired, AttributeError):
+            pass
         try:
             proc.kill()
         except OSError:
             pass
         try:
             proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
+        except (OSError, subprocess.TimeoutExpired):
             pass
+        return
+
+    import signal
+
+    killpg = getattr(os, "killpg", None)
+    pgid = getattr(proc, "_smart3w_pgid", None)
+    if pgid is None:
+        try:
+            getpgid = getattr(os, "getpgid", None)
+            if getpgid is not None:
+                pgid = getpgid(proc.pid)
+        except (ProcessLookupError, PermissionError, OSError):
+            pgid = None
+    if pgid is None:
+        if not leader_alive:
+            return
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return
+
+    def _group_alive() -> bool:
+        if killpg is None:
+            return False
+        try:
+            killpg(pgid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except (PermissionError, OSError):
+            return True
+
+    if killpg is not None:
+        try:
+            killpg(pgid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            if leader_alive:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+    if leader_alive:
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            # 仅杀组长可能留下浏览器/渲染进程等其他同组进程；宽限期后强制清理整个进程组。
+            if killpg is not None:
+                try:
+                    sigkill = getattr(signal, "SIGKILL", None)
+                    if sigkill is not None:
+                        killpg(pgid, sigkill)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            return
+    # 组长已退出（或已被回收）后，进程组里仍可能有孙进程；给宽限期再升级 SIGKILL。
+    if _group_alive():
+        deadline = time.monotonic() + 2
+        while _group_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if _group_alive() and killpg is not None:
+            try:
+                sigkill = getattr(signal, "SIGKILL", None)
+                if sigkill is not None:
+                    killpg(pgid, sigkill)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
 
 
 # 子进程环境白名单：只传递运行必需项与抓取/浏览器明确需要的配置，
@@ -386,12 +550,25 @@ def _browser_once(
         popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         popen_kwargs["start_new_session"] = True
+    proc: subprocess.Popen | None = None
     try:
         with tempfile.TemporaryFile() as stdout_handle, tempfile.TemporaryFile() as stderr_handle:
             try:
                 proc = subprocess.Popen(args, stdout=stdout_handle, stderr=stderr_handle, env=_browser_env(), **popen_kwargs)
             except OSError as exc:
                 return 1, redact_secrets(f"无法启动浏览器抓取器: {exc}")
+            if os.name == "nt":
+                job_handle = _attach_windows_job(proc)
+                if job_handle is not None:
+                    try:
+                        proc._smart3w_job_handle = job_handle  # type: ignore[attr-defined]
+                    except Exception:  # noqa: BLE001
+                        _terminate_windows_job(job_handle)
+            else:
+                try:
+                    proc._smart3w_pgid = proc.pid  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001
+                    pass
             wall_deadline = time.monotonic() + max(1, int(timeout)) + 30
             if deadline is not None:
                 wall_deadline = min(wall_deadline, deadline)
@@ -400,13 +577,11 @@ def _browser_once(
                 if rc is not None:
                     break
                 if cancel_event is not None and cancel_event.is_set():
-                    _terminate_process_tree(proc)
                     Path(out_path).unlink(missing_ok=True)
                     if effective_path:
                         Path(effective_path).unlink(missing_ok=True)
                     raise PipelineCancelled()
                 if time.monotonic() >= wall_deadline:
-                    _terminate_process_tree(proc)
                     Path(out_path).unlink(missing_ok=True)
                     if effective_path:
                         Path(effective_path).unlink(missing_ok=True)
@@ -430,6 +605,9 @@ def _browser_once(
                     return 1, redact_secrets(f"保存浏览器渲染结果失败: {exc}")
             return int(rc), redact_secrets(detail)
     finally:
+        # 无论正常退出、非零退出、异常、取消还是超时，都回收整棵进程树（含孤儿孙进程）。
+        if proc is not None:
+            _terminate_process_tree(proc)
         Path(browser_output).unlink(missing_ok=True)
 
 

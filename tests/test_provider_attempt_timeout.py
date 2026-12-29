@@ -168,6 +168,33 @@ def test_attempt_timeout_is_timeout_category_without_cooldown():
     assert store.status("deepseek", ["key-a"])["state"] == "ok"
 
 
+def test_search_budget_exhaustion_is_timeout_without_provider_cooldown():
+    exc = sp.ProviderError(
+        "provider 请求超出本次搜索总时间预算",
+        code="SEARCH_BUDGET_EXCEEDED",
+        retryable=False,
+        category="timeout",
+    )
+    assert health.classify_provider_error(exc) == health.TIMEOUT
+    assert health.cooldown_seconds_for(exc) == 0.0
+    # 即使异常带有 Retry-After，也不能把请求级预算耗尽升级成 provider 冷却。
+    with_retry_after = sp.ProviderError(
+        "provider 请求超出本次搜索总时间预算",
+        code="SEARCH_BUDGET_EXCEEDED",
+        retryable=False,
+        category="timeout",
+        retry_after=30,
+    )
+    assert health.cooldown_seconds_for(with_retry_after) == 0.0
+    store = health.ProviderHealthStore("")
+    info = store.record_failure("deepseek", "key-a", exc)
+    assert info["category"] == "timeout"
+    assert info["cooldown_seconds"] == 0.0
+    assert info["cooldown_until"] is None
+    assert store.cooldown_info("deepseek", "key-a") is None
+    assert store.status("deepseek", ["key-a"])["state"] == "ok"
+
+
 def test_search_external_clamps_request_timeout_to_provider_setting_and_total_budget(monkeypatch):
     for name in (
         "SMART3W_DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY",

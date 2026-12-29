@@ -588,3 +588,110 @@ def test_posix_process_tree_escalates_to_sigkill_on_group_timeout(monkeypatch):
     kill = ("killpg", 5500, signal.SIGKILL)
     fallback = ("proc.kill", 424244)
     assert events.index(term) < events.index(kill) < events.index(fallback) < events.index(("reaped", 424244))
+
+
+def test_browser_nonzero_exit_still_terminates_process_tree(tmp_path, monkeypatch):
+    out, effective, *_ = _paths(tmp_path)
+    terminated: list[int] = []
+
+    class _FakeProc:
+        pid = 424246
+
+        def poll(self):
+            return 1
+
+    monkeypatch.setattr(pipeline, "_terminate_process_tree", lambda proc: terminated.append(proc.pid))
+    monkeypatch.setattr(
+        pipeline, "subprocess",
+        types.SimpleNamespace(Popen=lambda *a, **k: _FakeProc(), CREATE_NEW_PROCESS_GROUP=0),
+    )
+    rc, _detail = pipeline._browser_once(
+        "fetch", "https://example.invalid/", str(out), str(effective),
+        timeout=5, cancel_event=None, deadline=None,
+    )
+    assert rc == 1
+    assert terminated == [424246]
+    assert not out.exists() and not effective.exists()
+
+
+def test_posix_process_tree_kills_remaining_group_after_leader_exit(monkeypatch):
+    events: list[tuple[int, int]] = []
+
+    class _ExitedProc:
+        pid = 424247
+        _smart3w_pgid = 424247
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_killpg(pgid, sig):
+        events.append((pgid, sig))
+        if sig == 0:
+            raise ProcessLookupError
+
+    monkeypatch.setattr(pipeline.os, "name", "posix")
+    monkeypatch.setattr(pipeline.os, "killpg", fake_killpg, raising=False)
+    pipeline._terminate_process_tree(_ExitedProc())
+    assert (424247, signal.SIGTERM) in events
+    assert events[0] == (424247, signal.SIGTERM)
+
+
+def test_windows_job_object_kills_orphaned_grandchild_after_leader_exit(tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("Windows Job Object 专项测试")
+    import ctypes
+    import subprocess as real_subprocess
+    from ctypes import wintypes
+
+    def _alive(pid: int) -> bool:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        code = wintypes.DWORD()
+        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259
+
+    pid_file = tmp_path / "grandchild.pid"
+    leader_code = (
+        "import pathlib, subprocess, sys\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)\n"
+        "pathlib.Path(sys.argv[1]).write_text(str(p.pid), encoding='utf-8')\n"
+    )
+    proc = real_subprocess.Popen(
+        [sys.executable, "-c", leader_code, str(pid_file)],
+        stdout=real_subprocess.DEVNULL, stderr=real_subprocess.DEVNULL,
+        creationflags=getattr(real_subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+    )
+    job = pipeline._attach_windows_job(proc)
+    assert job is not None
+    proc._smart3w_job_handle = job
+    grandchild = None
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not pid_file.exists():
+            time.sleep(0.05)
+        assert pid_file.exists()
+        grandchild = int(pid_file.read_text(encoding="utf-8").strip())
+        proc.wait(timeout=10)
+        assert _alive(grandchild), "组长退出后孙进程应仍在运行（复现孤儿场景）"
+        pipeline._terminate_process_tree(proc)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and _alive(grandchild):
+            time.sleep(0.05)
+        assert not _alive(grandchild)
+    finally:
+        if grandchild is not None and _alive(grandchild):
+            real_subprocess.run(["taskkill", "/F", "/PID", str(grandchild)], capture_output=True, timeout=5)
+        if proc.poll() is None:
+            proc.kill()

@@ -518,12 +518,23 @@ def _resolve_target_for_pinning(url: str) -> tuple[str, tuple[str, ...]]:
     return host, (host,)
 
 
-def _ssrf_check(url: str, *, capture_targets: bool = False) -> UrlPolicyResult:
-    """SSRF 校验核心；capture_targets=True 时返回同一次解析得到的目标地址。"""
+def _ssrf_check(
+    url: str, *, capture_targets: bool = False, allow_private: bool | None = None
+) -> UrlPolicyResult:
+    """SSRF 校验核心；capture_targets=True 时返回同一次解析得到的目标地址。
+
+    allow_private 为 None 时沿用 SMART3W_ALLOW_PRIVATE_IPS；显式传入 True 仅供
+    受控的独立通道（如运维自建的本地 SearXNG）放行私网，不改变全局抓取策略。
+    """
     allow_error = allowed_hosts_error(url)
     if allow_error:
         return UrlPolicyResult(allow_error)
-    if env_flag("SMART3W_ALLOW_PRIVATE_IPS", False):
+    allow_private_enabled = (
+        env_flag("SMART3W_ALLOW_PRIVATE_IPS", False)
+        if allow_private is None
+        else bool(allow_private)
+    )
+    if allow_private_enabled:
         if not capture_targets:
             return UrlPolicyResult(None)
         host, ips = _resolve_target_for_pinning(url)
@@ -618,15 +629,19 @@ def url_shape_error(url: str, max_length: int = 8192) -> str | None:
     return None
 
 
-def url_policy_error(url: str, max_length: int = 8192) -> str | None:
+def url_policy_error(
+    url: str, max_length: int = 8192, *, allow_private: bool | None = None
+) -> str | None:
     """统一 URL 形状 + 主机白名单 + SSRF 校验；MCP 与 HTTP 抓取器共用。"""
     shape_error = url_shape_error(url, max_length=max_length)
     if shape_error:
         return shape_error
-    return _ssrf_check(url).error
+    return _ssrf_check(url, allow_private=allow_private).error
 
 
-def url_policy_result(url: str, max_length: int = 8192) -> UrlPolicyResult:
+def url_policy_result(
+    url: str, max_length: int = 8192, *, allow_private: bool | None = None
+) -> UrlPolicyResult:
     """与 url_policy_error 同规则的校验，并返回本轮策略解析出的目标快照。
 
     仅 url_shape_error 与 _ssrf_check 通过后，resolved_ips 才可能是非空；
@@ -639,7 +654,7 @@ def url_policy_result(url: str, max_length: int = 8192) -> UrlPolicyResult:
     shape_error = url_shape_error(url, max_length=max_length)
     if shape_error:
         return UrlPolicyResult(shape_error)
-    return _ssrf_check(url, capture_targets=True)
+    return _ssrf_check(url, capture_targets=True, allow_private=allow_private)
 
 
 class PolicyRedirectHandler(urllib.request.HTTPRedirectHandler):

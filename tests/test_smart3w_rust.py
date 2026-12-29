@@ -6,7 +6,11 @@ html2md / pdf2md / xlsx2md / csv2md / doctor 以及 off 模式回退。
 
 from __future__ import annotations
 
+import io
+import json
+import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -97,6 +101,39 @@ def test_xlsx_to_markdown(tmp_path):
     assert "## Data" in markdown
     assert "| Name | Value |" in markdown
     assert "| alpha | 42 |" in markdown
+
+
+def test_xlsx_sparse_cells_rejected_before_dense_allocation(tmp_path):
+    """伪造的 dimension 声明不能绕过表格上限，稀疏远端单元格不应触发稠密分配。"""
+    openpyxl = pytest.importorskip("openpyxl")
+    path = tmp_path / "sparse.xlsx"
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Data"
+    sheet["A1"] = "near"
+    sheet["XFD800"] = "far"
+    workbook.save(str(path))
+
+    raw = path.read_bytes()
+    patched = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as source, zipfile.ZipFile(patched, "w") as target:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                text = data.decode("utf-8")
+                start = text.index('<dimension ref="')
+                end = text.index('"', start + len('<dimension ref="'))
+                data = (text[:start] + '<dimension ref="A1:A1"' + text[end + 1:]).encode("utf-8")
+            target.writestr(info, data)
+
+    exe = smart3w_rust.binary_path()
+    proc = subprocess.run(
+        [str(exe), "xlsx2md"], input=patched.getvalue(), capture_output=True, timeout=15
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["ok"] is False
+    assert payload["error"].startswith("xlsx table too large:"), payload
+    assert "(800 rows x 16384 cols)" in payload["error"], payload
 
 
 def test_csv_to_markdown():

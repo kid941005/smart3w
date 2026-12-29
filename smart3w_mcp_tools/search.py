@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import cast
 
 from smart3w_activity import activity_call, record_engine
+from smart3w_auth import current_owner
 from smart3w_mcp_tools._server import srv
 from smart3w_provider_config import effective_searxng_instance, search_routing_signature
 from smart3w_result_meta import attach_result_meta
@@ -57,6 +58,7 @@ def _attach_search_content(
 
     succeeded = reused
     if fetch_jobs:
+        owner = current_owner()
         deadline = srv.request_deadline(
             get_runtime_setting("request_budget_seconds", srv.MAX_REQUEST_BUDGET_SECONDS)
         )
@@ -87,6 +89,7 @@ def _attach_search_content(
                     use_cache=True,
                     respect_robots=True,
                     deadline=page_deadline,
+                    owner=owner,
                 )
                 futures[future] = (index, row)
             for future in as_completed(futures):

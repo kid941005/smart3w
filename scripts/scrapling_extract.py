@@ -22,6 +22,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from smart3w_browser_proxy import BrowserPolicyProxy  # noqa: E402
 from smart3w_url_utils import url_policy_error, url_shape_error  # noqa: E402
 
 _ALLOWED_NON_HTTP_SCHEMES = ("data", "blob", "about")
@@ -162,9 +163,11 @@ def main(argv: list[str] | None = None) -> int:
     request_guard, websocket_guard = _make_guards()
 
     def _page_setup(page) -> None:
-        page.route("**/*", request_guard)
+        # context 级路由同时覆盖点击打开的新页面/弹窗；page.route 只覆盖当前页。
+        target = getattr(page, "context", None) or page
+        target.route("**/*", request_guard)
         try:
-            page.route_web_socket("**/*", websocket_guard)
+            target.route_web_socket("**/*", websocket_guard)
         except Exception:  # noqa: BLE001 - 老版本 Playwright 无 WS 路由时降级为仅 HTTP 守卫
             pass
 
@@ -177,32 +180,40 @@ def main(argv: list[str] | None = None) -> int:
         "block_ads": False,
         "dns_over_https": False,
         "page_setup": _page_setup,
+        # service worker 请求不经过 page.route；默认阻断，保持策略守卫完整。
+        "additional_args": {"service_workers": "block"},
     }
     if args.wait_ms > 0:
         kwargs["wait"] = int(args.wait_ms)
-    if args.proxy:
-        kwargs["proxy"] = args.proxy
-
+    policy_proxy = None
     try:
-        if args.kind == "stealthy":
-            kwargs.update(
-                {
-                    "solve_cloudflare": bool(args.solve_cloudflare),
-                    "block_webrtc": False,
-                    "allow_webgl": True,
-                    "hide_canvas": False,
-                }
-            )
-            response = StealthyFetcher.fetch(args.url, **kwargs)
-        else:
-            response = DynamicFetcher.fetch(args.url, **kwargs)
+        with BrowserPolicyProxy(upstream_proxy=args.proxy or "") as policy_proxy:
+            kwargs["proxy"] = {"server": policy_proxy.url}
+            if args.kind == "stealthy":
+                kwargs.update(
+                    {
+                        "solve_cloudflare": bool(args.solve_cloudflare),
+                        "block_webrtc": False,
+                        "allow_webgl": True,
+                        "hide_canvas": False,
+                    }
+                )
+                response = StealthyFetcher.fetch(args.url, **kwargs)
+            else:
+                response = DynamicFetcher.fetch(args.url, **kwargs)
 
-        output_path = Path(args.output)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        Convertor.write_content_to_file(response, str(output_path))
-        _write_effective(args.effective_url, str(getattr(response, "url", "") or args.url))
-        return 0
+            output_path = Path(args.output)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            Convertor.write_content_to_file(response, str(output_path))
+            _write_effective(args.effective_url, str(getattr(response, "url", "") or args.url))
+            if policy_proxy.denied:
+                print(f"请求被安全策略拒绝: {policy_proxy.denied[0]}", file=sys.stderr)
+                return 2
+            return 0
     except Exception as exc:  # noqa: BLE001
+        if policy_proxy is not None and policy_proxy.denied:
+            print(f"请求被安全策略拒绝: {policy_proxy.denied[0]}", file=sys.stderr)
+            return 2
         print(f"抓取失败: {exc}", file=sys.stderr)
         return 1
 

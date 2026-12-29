@@ -19,6 +19,9 @@ pdf-extract = "0.12"
 calamine = { version = "0.38", features = ["dates"] }
 csv = "1"
 chrono = "0.4"
+
+[dev-dependencies]
+# 仅用于构造最小 XLSX 回归样本；生产解析不再直接读取 zip。
 zip = { version = "2.5", default-features = false, features = ["deflate"] }
 
 [profile.release]

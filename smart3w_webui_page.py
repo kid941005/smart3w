@@ -198,6 +198,7 @@ a{color:inherit}
 .shell{max-width:1160px;margin:0 auto;padding:8px 24px 36px}
 .banner{margin:12px 0 0;padding:12px 15px;border-radius:12px;font-size:12.5px;line-height:1.7;border:1px solid transparent;word-break:break-word}
 .banner-warning{background:var(--warn-soft);border-color:#ecd2a3;color:#77470c}
+.banner-info{background:#eaf4f1;border-color:#b9dcd3;color:#0f5a4f}
 /* Hero */
 .hero{
   position:relative;
@@ -557,6 +558,7 @@ a{color:inherit}
   </header>
   <main class="shell">
     <div id="config-banner" class="banner banner-warning" role="alert" hidden></div>
+    <div id="role-banner" class="banner banner-info" role="status" hidden></div>
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
         <p class="eyebrow">SEARCH ROUTING</p>
@@ -692,6 +694,8 @@ a{color:inherit}
   var runtimeStatus = document.getElementById('runtime-status');
   var runtimeChip = document.getElementById('runtime-chip');
   var runtimeResetBtn = document.getElementById('runtime-reset-btn');
+  var runtimeSaveBtn = document.getElementById('runtime-save-btn');
+  var roleBanner = document.getElementById('role-banner');
   var quotaList = document.getElementById('quota-list');
   var quotaRefreshBtn = document.getElementById('quota-refresh-btn');
   var quotaStatus = document.getElementById('quota-status');
@@ -712,6 +716,10 @@ a{color:inherit}
 
   function safeClass(value) {
     return String(value == null ? '' : value).replace(/[^a-z0-9_-]/gi, '');
+  }
+
+  function canManageUi() {
+    return !!(App.data && App.data.can_manage);
   }
 
   function showToast(message, kind) {
@@ -872,6 +880,7 @@ a{color:inherit}
       return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>';
     }).join('');
     strategySelect.value = selected;
+    strategySelect.disabled = !data.can_manage;
     document.getElementById('strategy-source').textContent = data.strategy.source === 'webui' ? 'WebUI 覆盖' : '跟随环境变量';
     document.getElementById('strategy-note').textContent = strategyNote(data);
     var effective = '';
@@ -915,19 +924,21 @@ a{color:inherit}
   function renderKeyItem(p, k) {
     var resultKey = p.name + ':' + k.fingerprint;
     var testing = !!App.testing[resultKey];
+    var ro = App.data && App.data.can_manage ? '' : ' disabled';
     var health = k.health || {};
     var healthChip = '<span class="chip chip-ready">就绪</span>';
     if (health.status === 'cooling') {
       var secs = Math.max(0, Math.round(Number(health.retry_after_seconds || 0)));
       healthChip = '<span class="chip chip-cooling">冷却中' + (secs > 0 ? ' · ' + secs + 's' : '') + '</span>';
     }
-    var remove = k.removable
+    var remove = (k.removable && !ro)
       ? '<button type="button" class="link-btn danger" data-action="delete-key" data-provider="' + esc(p.name) + '" data-fingerprint="' + esc(k.fingerprint) + '">移除</button>'
       : '';
-    return '<div class="key-item"><div class="key-row"><code class="key-mask">' + esc(k.masked || '••••••••') + '</code><span class="key-source">' + esc(k.source_label || k.source || '') + '</span>' + healthChip + '<span class="key-actions"><button type="button" class="link-btn" data-action="test-key" data-provider="' + esc(p.name) + '" data-fingerprint="' + esc(k.fingerprint) + '"' + (testing ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试此密钥') + '</button>' + remove + '</span></div>' + renderTestPanel(resultKey, 'compact') + '</div>';
+    return '<div class="key-item"><div class="key-row"><code class="key-mask">' + esc(k.masked || '••••••••') + '</code><span class="key-source">' + esc(k.source_label || k.source || '') + '</span>' + healthChip + '<span class="key-actions"><button type="button" class="link-btn" data-action="test-key" data-provider="' + esc(p.name) + '" data-fingerprint="' + esc(k.fingerprint) + '"' + (testing || ro ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试此密钥') + '</button>' + remove + '</span></div>' + renderTestPanel(resultKey, 'compact') + '</div>';
   }
 
   function renderProviderBody(p, data) {
+    var ro = data.can_manage ? '' : ' disabled';
     var inner = '';
     if (p.supports_keys) {
       var envNames = (p.key_envs || []).slice(0, 2).join(' / ') || '服务商标准环境变量';
@@ -944,22 +955,22 @@ a{color:inherit}
       var draft = App.drafts[p.name] || '';
       var addForm = '<form class="add-key-form" data-provider="' + esc(p.name) + '" autocomplete="off" novalidate>' +
         '<label class="sr-only" for="key-input-' + safeClass(p.name) + '">添加 ' + esc(p.label) + ' API Key</label>' +
-        '<input class="key-input" id="key-input-' + safeClass(p.name) + '" name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴新的 ' + esc(p.label) + ' API Key" data-draft="' + esc(p.name) + '" value="' + esc(draft) + '">' +
-        '<button type="submit" class="btn btn-primary btn-small btn-add">保存到 WebUI</button></form>';
+        '<input class="key-input" id="key-input-' + safeClass(p.name) + '" name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴新的 ' + esc(p.label) + ' API Key" data-draft="' + esc(p.name) + '" value="' + esc(draft) + '"' + ro + '>' +
+        '<button type="submit" class="btn btn-primary btn-small btn-add"' + ro + '>保存到 WebUI</button></form>';
       inner += '<div class="keys-head"><p class="keys-title">API Keys · ' + (p.keys || []).length + '</p><span class="keys-hint">环境变量中的密钥优先读取，且不能在 WebUI 中移除</span></div>' +
         empty + '<div class="key-list">' + keyHtml + '</div>' + addForm;
     } else {
       var sx = data.searxng || {};
       var sxValue = typeof sx.effective === 'string' ? sx.effective : '';
       var sxSource = { webui: 'WebUI 配置', env: '环境变量 SEARXNG_INSTANCE', default: '默认地址' }[sx.source] || '默认地址';
-      var sxResetDisabled = sx.source === 'webui' ? '' : ' disabled';
+      var sxResetDisabled = sx.source === 'webui' && data.can_manage ? '' : ' disabled';
       inner += '<div class="searxng-config">' +
         '<div class="keys-head"><p class="keys-title">搜索实例地址</p><span class="keys-hint">保存后用于后续搜索、连通性测试与后台抓取，无需重启</span></div>' +
         '<div class="searxng-current"><span class="searxng-source">当前生效 · ' + esc(sxSource) + '</span><code>' + esc(sxValue) + '</code></div>' +
         '<form class="searxng-form" autocomplete="off" novalidate>' +
           '<label class="sr-only" for="searxng-instance-input">SearXNG 实例地址</label>' +
-          '<input class="key-input" id="searxng-instance-input" name="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://127.0.0.1:8080 或 https://search.example.com" value="' + esc(sxValue) + '">' +
-          '<button type="submit" class="btn btn-primary btn-small">保存地址</button>' +
+          '<input class="key-input" id="searxng-instance-input" name="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://127.0.0.1:8080 或 https://search.example.com" value="' + esc(sxValue) + '"' + ro + '>' +
+          '<button type="submit" class="btn btn-primary btn-small"' + ro + '>保存地址</button>' +
           '<button type="button" class="btn btn-outline btn-small" data-action="reset-searxng"' + sxResetDisabled + '>恢复跟随环境变量</button>' +
         '</form>' +
         '<p class="searxng-note">无需 API Key。支持 http:// 或 https:// 基地址。WebUI 保存的地址优先于 <code>SEARXNG_INSTANCE</code>；取消保存后重新跟随环境变量，环境变量未设置时使用默认地址。</p>' +
@@ -970,15 +981,16 @@ a{color:inherit}
     var anonymousTest = '';
     if (p.keyless) {
       var anonymousTesting = !!App.testing[p.name + ':' + p.anonymous_fingerprint];
-      anonymousTest = '<button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '" data-fingerprint="' + esc(p.anonymous_fingerprint) + '"' + (anonymousTesting ? ' disabled' : '') + '>' + (anonymousTesting ? '测试中…' : '测试匿名免 Key 档') + '</button>';
+      anonymousTest = '<button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '" data-fingerprint="' + esc(p.anonymous_fingerprint) + '"' + (anonymousTesting || ro ? ' disabled' : '') + '>' + (anonymousTesting ? '测试中…' : '测试匿名免 Key 档') + '</button>';
     }
-    inner += '<div class="provider-footer"><span class="footer-hint">' + footerHint + '</span><button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '"' + (testing ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试连通性') + '</button>' + anonymousTest + '</div>';
+    inner += '<div class="provider-footer"><span class="footer-hint">' + footerHint + '</span><button type="button" class="btn btn-outline btn-small run-test" data-action="test-provider" data-provider="' + esc(p.name) + '"' + (testing || ro ? ' disabled' : '') + '>' + (testing ? '测试中…' : '测试连通性') + '</button>' + anonymousTest + '</div>';
     inner += renderTestPanel(p.name, '');
     if (p.keyless) inner += renderTestPanel(p.name + ':' + p.anonymous_fingerprint, '');
     return '<div class="provider-body">' + inner + '</div>';
   }
 
   function renderProvider(p, index, data) {
+    var ro = data.can_manage ? '' : ' disabled';
     var chips = [];
     if (p.free) chips.push('<span class="chip chip-free">★ 免费来源</span>');
     if (!p.enabled) chips.push('<span class="chip chip-disabled">已停用</span>');
@@ -988,14 +1000,14 @@ a{color:inherit}
     if (p.docs_url) {
       meta += '<a class="docs-link" href="' + esc(p.docs_url) + '" target="_blank" rel="noopener noreferrer">官方文档 ↗</a>';
     }
-    var enabledToggle = '<label class="switch"><input type="checkbox" data-change="enabled" data-provider="' + esc(p.name) + '" aria-label="启用 ' + esc(p.label) + '"' + (p.enabled ? ' checked' : '') + '><span class="slider" aria-hidden="true"></span><span>启用</span></label>';
-    var freeToggle = '<label class="switch free-switch"><input type="checkbox" data-change="free" data-provider="' + esc(p.name) + '" aria-label="将 ' + esc(p.label) + ' 标记为免费来源"' + (p.free ? ' checked' : '') + '><span class="slider" aria-hidden="true"></span><span>免费</span></label>';
-    var upDisabled = index === 0 ? ' disabled' : '';
-    var downDisabled = index === data.providers.length - 1 ? ' disabled' : '';
+    var enabledToggle = '<label class="switch"><input type="checkbox" data-change="enabled" data-provider="' + esc(p.name) + '" aria-label="启用 ' + esc(p.label) + '"' + (p.enabled ? ' checked' : '') + ro + '><span class="slider" aria-hidden="true"></span><span>启用</span></label>';
+    var freeToggle = '<label class="switch free-switch"><input type="checkbox" data-change="free" data-provider="' + esc(p.name) + '" aria-label="将 ' + esc(p.label) + ' 标记为免费来源"' + (p.free ? ' checked' : '') + ro + '><span class="slider" aria-hidden="true"></span><span>免费</span></label>';
+    var upDisabled = index === 0 || !data.can_manage ? ' disabled' : '';
+    var downDisabled = index === data.providers.length - 1 || !data.can_manage ? ' disabled' : '';
     return '<article class="provider-card' + (p.enabled ? '' : ' is-disabled') + '" data-provider="' + esc(p.name) + '" aria-label="' + esc(p.label) + '，当前第 ' + (index + 1) + ' 位">' +
       '<div class="provider-head">' +
         '<div class="provider-identity">' +
-          '<span class="drag-grip" draggable="true" title="拖拽调整顺序" aria-hidden="true"></span>' +
+          '<span class="drag-grip" draggable="' + (data.can_manage ? 'true' : 'false') + '" title="拖拽调整顺序" aria-hidden="true"></span>' +
           '<span class="monogram tone-' + safeClass(p.accent) + '" aria-hidden="true">' + esc(p.monogram) + '</span>' +
           '<div class="provider-info">' +
             '<div class="title-row"><span class="rank">#' + String(index + 1).padStart(2, '0') + '</span><h3>' + esc(p.label) + '</h3>' + chips.join('') + '</div>' +
@@ -1029,8 +1041,8 @@ a{color:inherit}
     }
     if (quotaStatus) quotaStatus.textContent = '登录后显示搜索额度。';
     if (quotaRefreshBtn) {
-      quotaRefreshBtn.disabled = false;
-      quotaRefreshBtn.textContent = '刷新额度';
+      quotaRefreshBtn.disabled = !canManageUi();
+      quotaRefreshBtn.textContent = canManageUi() ? '刷新额度' : '只读账号';
     }
   }
 
@@ -1312,6 +1324,7 @@ a{color:inherit}
     if (!quotaList || !quotaStatus || !quotaBanner || !App.data) return;
     var quota = App.data.local_quota;
     var usage = App.usage;
+    var canManage = !!App.data.can_manage;
     if (quota && quota.readable === false) {
       quotaBanner.hidden = false;
       quotaBanner.classList.add('is-error');
@@ -1334,14 +1347,18 @@ a{color:inherit}
       if (quota) statusParts.push('本地测算更新于 ' + formatQuotaTime(quota.generated_at));
       if (!usage) statusParts.push('官方实际尚未查询');
       if (!statusParts.length) statusParts.push('尚未读取搜索额度');
-      quotaStatus.textContent = statusParts.join(' · ') + '（浏览器本地时间）';
+      quotaStatus.textContent = statusParts.join(' · ') + '（浏览器本地时间）' + (canManage ? '' : ' · 只读账号仅显示本地测算，官方额度刷新需要管理员 token');
+    }
+    if (quotaRefreshBtn && !App.quotaRefreshing) {
+      quotaRefreshBtn.disabled = !canManage;
+      quotaRefreshBtn.textContent = canManage ? '刷新额度' : '只读账号';
     }
     var rows = buildQuotaRows(quota, usage);
     quotaList.innerHTML = rows.length ? rows.map(renderQuotaCard).join('') : '<p class="quota-empty">暂无额度数据。</p>';
   }
 
   async function refreshQuota() {
-    if (!App.data || App.quotaRefreshing) return;
+    if (!App.data || App.quotaRefreshing || !canManageUi()) return;
     App.quotaRefreshing = true;
     App.quotaError = '';
     var requestId = ++App.quotaRequest;
@@ -1368,8 +1385,8 @@ a{color:inherit}
       if (requestId === App.quotaRequest) {
         App.quotaRefreshing = false;
         if (quotaRefreshBtn) {
-          quotaRefreshBtn.disabled = false;
-          quotaRefreshBtn.textContent = '刷新额度';
+          quotaRefreshBtn.disabled = !canManageUi();
+          quotaRefreshBtn.textContent = canManageUi() ? '刷新额度' : '只读账号';
         }
         renderQuota();
       }
@@ -1390,6 +1407,7 @@ a{color:inherit}
       runtimeChip.textContent = "使用环境变量/内置默认";
       runtimeStatus.textContent = "暂无可用运行期设置";
       runtimeResetBtn.disabled = true;
+      runtimeSaveBtn.disabled = true;
       return;
     }
     runtimeFields.innerHTML = groups.map(function (group) {
@@ -1401,7 +1419,7 @@ a{color:inherit}
         var cls = f.source === "webui" ? " is-webui" : "";
         var id = "runtime-" + safeClass(f.key);
         return '<div class="runtime-field"><div class="runtime-field-head"><label for="' + id + '">' + esc(f.label) + '</label><span class="runtime-source' + cls + '">' + esc(source) + '</span></div>' +
-          '<div class="runtime-input-row"><input class="runtime-input" id="' + id + '" type="number" inputmode="numeric" step="1" min="' + esc(String(f.min)) + '" max="' + esc(String(f.max)) + '" value="' + esc(display) + '" data-runtime-key="' + esc(f.key) + '" aria-describedby="runtime-desc-' + safeClass(f.key) + '"><span class="runtime-unit">' + esc(f.unit) + '</span></div>' +
+          '<div class="runtime-input-row"><input class="runtime-input" id="' + id + '" type="number" inputmode="numeric" step="1" min="' + esc(String(f.min)) + '" max="' + esc(String(f.max)) + '" value="' + esc(display) + '" data-runtime-key="' + esc(f.key) + '" aria-describedby="runtime-desc-' + safeClass(f.key) + '"' + (data.can_manage ? '' : ' disabled') + '><span class="runtime-unit">' + esc(f.unit) + '</span></div>' +
           '<p class="runtime-desc" id="runtime-desc-' + safeClass(f.key) + '">' + esc(f.description) + '</p>' +
           '<div class="runtime-meta">范围 ' + esc(String(f.min)) + '–' + esc(String(f.max)) + ' ' + esc(f.unit) + ' · 当前生效值 ' + esc(String(f.value)) + '</div></div>';
       }).join("");
@@ -1410,12 +1428,13 @@ a{color:inherit}
     runtimeChip.textContent = overrides ? ("WebUI 覆盖 " + overrides + " 项") : "全部使用环境变量/内置默认";
     runtimeStatus.textContent = overrides ? ("已保存 " + overrides + " 项覆盖；其余字段跟随环境变量或默认值。") : "当前无 WebUI 覆盖，全部跟随环境变量/内置默认。";
     runtimeStatus.classList.toggle("has-override", !!overrides);
-    runtimeResetBtn.disabled = !overrides || !!App.busy;
+    runtimeResetBtn.disabled = !data.can_manage || !overrides || !!App.busy;
+    runtimeSaveBtn.disabled = !data.can_manage || !!App.busy;
   }
 
   async function saveRuntimeSettings(ev) {
     if (ev) ev.preventDefault();
-    if (!App.data || App.busy) return;
+    if (!App.data || App.busy || !canManageUi()) return;
     var fields = (App.data.runtime && App.data.runtime.fields) || [];
     var byKey = {};
     fields.forEach(function (f) { byKey[f.key] = f; });
@@ -1455,7 +1474,7 @@ a{color:inherit}
   }
 
   async function resetRuntimeSettings() {
-    if (!App.data || App.busy) return;
+    if (!App.data || App.busy || !canManageUi()) return;
     var fields = (App.data.runtime && App.data.runtime.fields) || [];
     var updates = {};
     fields.forEach(function (f) { if (f.override !== null && f.override !== undefined) updates[f.key] = null; });
@@ -1490,6 +1509,15 @@ a{color:inherit}
       banner.hidden = true;
       banner.textContent = '';
     }
+    if (roleBanner) {
+      if (data.can_manage) {
+        roleBanner.hidden = true;
+        roleBanner.textContent = '';
+      } else {
+        roleBanner.textContent = '当前为只读账号：可查看配置、指标与本地测算；修改全局配置、密钥、SearXNG 地址、连通性测试与官方额度查询需要管理员 token。';
+        roleBanner.hidden = false;
+      }
+    }
     var providers = data.providers || [];
     var enabledCount = providers.filter(function (p) { return p.enabled; }).length;
     var freeCount = providers.filter(function (p) { return p.free; }).length;
@@ -1518,7 +1546,7 @@ a{color:inherit}
       var grip = card.querySelector('.drag-grip');
       if (!grip) return;
       grip.addEventListener('dragstart', function (ev) {
-        if (App.busy) { ev.preventDefault(); return; }
+        if (App.busy || !canManageUi()) { ev.preventDefault(); return; }
         App.dragName = card.dataset.provider || '';
         card.classList.add('is-dragging');
         if (ev.dataTransfer) {
@@ -1532,7 +1560,7 @@ a{color:inherit}
         App.dragName = null;
       });
       card.addEventListener('dragover', function (ev) {
-        if (!App.dragName || card.dataset.provider === App.dragName) return;
+        if (!canManageUi() || !App.dragName || card.dataset.provider === App.dragName) return;
         ev.preventDefault();
         if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
         clearDragMarks();
@@ -1551,7 +1579,7 @@ a{color:inherit}
         var source = App.dragName || (ev.dataTransfer ? ev.dataTransfer.getData('text/plain') : '');
         var target = card.dataset.provider || '';
         App.dragName = null;
-        if (!source || source === target || App.busy) return;
+        if (!source || source === target || App.busy || !canManageUi()) return;
         var rect = card.getBoundingClientRect();
         var after = ev.clientY > rect.top + rect.height / 2;
         moveRelative(source, target, after);
@@ -1560,7 +1588,7 @@ a{color:inherit}
   }
 
   function moveRelative(source, target, after) {
-    if (!App.data || App.busy) return;
+    if (!App.data || App.busy || !canManageUi()) return;
     var names = App.data.order.slice();
     var from = names.indexOf(source);
     if (from < 0) return;
@@ -1575,7 +1603,7 @@ a{color:inherit}
 
   async function mutate(path, body, opts) {
     opts = opts || {};
-    if (App.busy) return null;
+    if (App.busy || !canManageUi()) return null;
     App.busy = true;
     try {
       var res = await api(path, { method: opts.method || 'POST', body: body });
@@ -1619,7 +1647,7 @@ a{color:inherit}
 
   async function runTest(name, fingerprint) {
     var key = name + (fingerprint ? ':' + fingerprint : '');
-    if (App.testing[key] || !App.data) return;
+    if (App.testing[key] || !App.data || !canManageUi()) return;
     App.testing[key] = true;
     delete App.results[key];
     render();
@@ -1731,6 +1759,7 @@ a{color:inherit}
   providerList.addEventListener('change', function (ev) {
     var input = ev.target.closest('input[data-change]');
     if (!input || !App.data) return;
+    if (!canManageUi()) { render(); return; }
     if (App.busy) { render(); return; }
     var name = input.dataset.provider || '';
     var p = (App.data.providers || []).find(function (item) { return item.name === name; });
@@ -1756,6 +1785,7 @@ a{color:inherit}
   });
 
   providerList.addEventListener('submit', function (ev) {
+    if (!canManageUi()) { ev.preventDefault(); render(); return; }
     var searxngForm = ev.target.closest('form.searxng-form');
     if (searxngForm) {
       ev.preventDefault();
@@ -1774,6 +1804,7 @@ a{color:inherit}
 
   strategySelect.addEventListener('change', function () {
     if (!App.data) return;
+    if (!canManageUi()) { render(); return; }
     if (App.busy) { render(); return; }
     var value = strategySelect.value;
     mutate('/api/default-provider', { value: value }, {

@@ -20,7 +20,7 @@
 | 🎓 **学术检索** | OpenAlex / Crossref / arXiv / Europe PMC：多源论文搜索（RRF 合并）、作品、引用、参考文献与开放获取全文 |
 | 🩺 **Provider 健康管理** | 外部 provider 故障分类、按 key/服务冷却、多 key 轮换与可选持久化；追加日志与组提交降低写盘延迟 |
 | 📄 **网页抓取** | MCP 路径默认进程内管线（Python HTTP → curl → scrapling → stealthy）；压缩启用的 smart 质量门控自动升级浏览器；同 URL 并发单飞、ETag / Last-Modified 条件请求与 304 复用、抖动重试 |
-| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui`（或 `/ui/`）管理页：用现有 token 登录，可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到统一的“搜索剩余额度”面板，逐卡标注实际值与测算值，以及只计数的抓取缓存/回源指标 |
+| **搜索 API 控制台（WebUI）** | HTTP 模式内置 `/ui`（或 `/ui/`）管理页：用现有 token 登录；单 token 或配置管理员 token 时可设置 SearXNG 主实例地址、排序、启停、标记免费来源、将默认搜索设为单源策略或显式多源融合、调整运行期数量/缓存/超时、管理密钥、真实测试连通性，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到统一的“搜索剩余额度”面板，逐卡标注实际值与测算值，以及只计数的抓取缓存/回源指标；多 token 未指定管理员时其余 token 只读 |
 | 📚 **文档解析** | PDF / Word / Excel / PowerPoint / CSV 自动转 Markdown；PDF 低文字/扫描页可选 tesseract OCR（OCR 文本重建段落、多栏与表格）；DOCX 保留超链接、列表、代码块、页眉页脚、批注脚注、合并与嵌套表格，修订删除用删除线保留 |
 | ⚡ **Rust 加速** | 可选 sidecar 二进制加速 HTML→Markdown / PDF / XLSX / CSV，缺失或失败自动回退纯 Python |
 | 🧾 **搜索即读** | 可选直接读取前 N 条搜索结果的正文 |
@@ -273,9 +273,10 @@ Tavily、Exa、Firecrawl 与 AnySearch 支持匿名免 Key 档（`KEYLESS_PROVID
 
 HTTP 模式（`streamable-http`）内置浏览器控制台，地址 `http://<host>:<port>/ui`（或 `/ui/`；访问根地址 `http://<host>:<port>/` 会以 307 跳转到 `/ui`；`/ui` 与 `/ui/` 都直接返回同一登录/控制台页面，不做斜杠重定向；stdio 模式不提供 WebUI）。页面与 `/mcp` 共享同一份运行时配置；管理搜索 provider、SearXNG 主实例地址与运行期设置，将各来源的官方剩余额度、本地免费额度测算与不可查说明合并到同一个“搜索剩余额度”面板并逐卡标注数据来源（本地账本只是测算，不是官方实时余额），不会修改环境变量里已有的密钥。
 
-- **登录与会话**：浏览器打开 `/ui` 或 `/ui/`，输入现有的 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 之一即可登录；控制台权限等同于持有该 token。登录成功后使用内存会话 Cookie（`Path=/ui`、`HttpOnly`、`SameSite=Strict`，HTTPS 请求带 `Secure`），密钥不会通过 Cookie 或 URL 传递。重启服务会清空登录会话，但磁盘上的 provider 配置保留。管理 API 也接受 `Authorization: Bearer <token>`；写请求需要页面的 `X-Smart3W-UI: 1` 请求头，这是页面自动发送的 CSRF 防护，正常浏览器操作无需手动设置。
+- **登录与会话**：浏览器打开 `/ui` 或 `/ui/`，输入现有的 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` / `SMART3W_ADMIN_TOKEN` / `SMART3W_ADMIN_TOKENS` 之一即可登录。登录成功后使用内存会话 Cookie（`Path=/ui`、`HttpOnly`、`SameSite=Strict`，HTTPS 请求带 `Secure`），密钥不会通过 Cookie 或 URL 传递。重启服务会清空登录会话，但磁盘上的 provider 配置保留。管理 API 也接受 `Authorization: Bearer <token>`；写请求需要页面的 `X-Smart3W-UI: 1` 请求头，这是页面自动发送的 CSRF 防护，正常浏览器操作无需手动设置。
+- **控制台角色（管理员 / 只读）**：只有管理员 token 可修改全局配置、增删密钥、保存 SearXNG 地址、运行连通性/匿名测试、查询官方用量或保存/清除运行期设置；非管理员 token 仍可登录并查看配置、指标与本地测算，页面显示只读提示并禁用写控件，后端对写接口返回 403 `FORBIDDEN`。管理员判定优先级：显式 `SMART3W_ADMIN_TOKEN` / `SMART3W_ADMIN_TOKENS`（可不在 MCP token 列表中）> `SMART3W_AUTH_TOKEN`（若已设置且在 token 列表中）> 仅配置单个 token 时该 token 自动为管理员；配置多个 token 但未指定管理员时默认全部只读（fail-closed）。仅本机开发的 `SMART3W_ALLOW_INSECURE=1` 无 token 模式视为管理员。`SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 中的非管理员 token 仍可正常调用 `/mcp`。
 - **调整调用顺序**：拖动卡片或用上移/下移按钮重排全部 9 个来源（SearXNG、DeepSeek、Tavily、Brave、Exa、Firecrawl、元宝、豆包、AnySearch）；顺序保存在配置中，不只是页面本地状态。
-- **SearXNG 地址**：在 SearXNG 卡片编辑主实例地址（仅 `http://` / `https://`，拒绝 userinfo、query/fragment 与非法端口；保存时去掉首尾空白和尾部 `/`）。保存会写入配置并在下一次搜索、连通性测试与 `doctor --check-search` 生效；“恢复跟随环境变量”只清除 WebUI 覆盖。优先级：调用方显式传入的实例地址 > WebUI 保存值 > `SEARXNG_INSTANCE` > 内置默认占位地址。备用实例 `SEARXNG_INSTANCES` 仍由环境变量提供，WebUI 暂不管理。
+- **SearXNG 地址**：在 SearXNG 卡片编辑主实例地址（仅 `http://` / `https://`，拒绝 userinfo、query/fragment 与非法端口；保存时去掉首尾空白和尾部 `/`）。保存会写入配置并在下一次搜索、连通性测试与 `doctor --check-search` 生效；“恢复跟随环境变量”只清除 WebUI 覆盖。优先级：调用方显式传入的实例地址 > WebUI 保存值 > `SEARXNG_INSTANCE` > 内置默认占位地址。备用实例 `SEARXNG_INSTANCES` 仍由环境变量提供，WebUI 暂不管理。**SSRF 防护**：保存阶段只做形状校验；实际搜索/连通性测试/`doctor --check-search` 的每一次请求（含每一跳重定向）都会解析并校验目标地址，默认拒绝私网、回环、链路本地（含云元数据 `169.254.169.254`）等保留地址，直连时固定本轮解析出的 IP 防止 DNS 重绑定。确需访问内网可信 SearXNG 时显式设置 `SMART3W_ALLOW_PRIVATE_SEARXNG=1`（仅放行 SearXNG 目标，不放开抓取/其他搜索的私网拦截；`SMART3W_ALLOW_PRIVATE_IPS=1` 也会放行）。
 - **启停与免费声明**：每个卡片可启用/停用；可把任一来源标记为“免费”。标记由用户自行声明，Smart3W 不探测套餐、价格或剩余额度，也不验证上游免费资格。
 - **默认策略（单源 / 多源可选）**：可选“跟随环境变量”（不保存覆盖，仍读取 `SMART3W_SEARCH_PROVIDER`）或单源策略 `free` 免费优先、`priority` 按卡片顺序、`auto` 自动按查询特征、仅优先单个 provider；也可将默认搜索设为显式多源融合：`multi`（均衡，最多 3 个来源）或 `deep`（深度，最多 6 个来源）。选择多源后，MCP 调用未显式传 `provider` 时默认并发融合；`fusion_mode` 仍可在 `balanced` / `deep` 间覆盖档位。多源按优先级链选择来源，已启用且配置了 API Key 的来源会使用认证档并可能消耗额度；想免费优先请选择单源 `free`，或显式传 `provider="free"`。默认不保存覆盖时仍跟随环境变量（缺省为 SearXNG 单源），不会自动切换成多源。MCP 调用显式传 `provider` 时始终以该参数为准（即使 WebUI 默认为多源，也可显式传 `provider="searxng"` 等走单源）；`provider` 留空时优先使用 WebUI 保存的默认策略，其次才是环境变量与 `searxng`。单源与多源切换会改变路由签名，避免命中旧搜索缓存。
   - `priority`：严格选卡片顺序中第一个已启用且配置完整的来源；停用或既无 key 又无匿名档的来源直接被跳过（不算运行中回退）。首个可用来源请求失败后落到下一个来源，才返回 `fallback_used=true`。
@@ -544,8 +545,10 @@ $env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
 |------|--------|------|
 | `SMART3W_HOST` | `127.0.0.1` | MCP HTTP 监听地址（仅 streamable-http 生效）。默认仅本机；容器镜像与 Compose 同样默认 `127.0.0.1` |
 | `SMART3W_AUTH_TOKEN` | 空 | HTTP 模式必填：静态 Bearer token 集合（至少 16 字符；stdio 模式不需要）。未配置时 streamable-http 服务 fail-closed 拒绝启动。配置后 `/mcp` 请求需带 `Authorization: Bearer <token>`；`/ui` 登录页公开、用同一 token 登录换取内存会话 Cookie（管理 API 也接受 Bearer）；`/healthz` 无需鉴权 |
-| `SMART3W_AUTH_TOKENS` | 空 | 多个 Bearer token（逗号分隔）；每个 token 映射为独立 owner，后台任务与浏览器 profile 相互隔离 |
-| `SMART3W_AUTH_RATE_LIMIT` | `600` | 每个 token（显式不安全模式下为 `local`）每分钟请求数上限；MCP 与 WebUI 业务 API 共用每个 owner 的配额，超限返回 HTTP 429 与 `Retry-After`。登录另有按 IP 计算的限流 |
+| `SMART3W_AUTH_TOKENS` | 空 | 多个 Bearer token（逗号分隔）；每个 token 映射为独立 owner，后台任务与浏览器 profile 相互隔离。WebUI 中多 token 且未指定管理员时默认只读（fail-closed） |
+| `SMART3W_ADMIN_TOKEN` | 空 | 可选的 WebUI 管理员 token（至少 16 字符）；自动并入可用 token 列表，但不要求出现在 `SMART3W_AUTH_TOKEN(S)` 中。管理员可修改全局配置/密钥/运行期设置并查询官方用量；未设置时见上文角色判定优先级 |
+| `SMART3W_ADMIN_TOKENS` | 空 | 可选的多个 WebUI 管理员 token（逗号分隔），语义同 `SMART3W_ADMIN_TOKEN` |
+| `SMART3W_AUTH_RATE_LIMIT` | `600` | 每个 token（显式不安全模式下为 `local`）每分钟请求数上限；MCP 与 WebUI 业务 API 共用每个 owner 的配额，超限返回 HTTP 429 与 `Retry-After`。登录限流分桶：无效 token 按来源 IP 计数（防爆破），有效 token 按 owner 计数（反代共享 IP 时匿名失败不会锁住管理员登录） |
 | `SMART3W_ALLOW_INSECURE` | `0` | 仅限本机开发的逃生阀：设为 `1` 时允许在未配置 token 的情况下启动 HTTP 服务并匿名放行（仍限流）；会记录告警，切勿在公网或共享环境使用 |
 | `SMART3W_PYTHON` | 空（使用 `python3`） | `fetch.sh` 调用的 Python 解释器；MCP 服务会自动传入当前解释器 |
 | `SMART3W_CHROME` | 空（自动探测）；Docker 镜像 `/opt/google/chrome/chrome` | `fetch` / `stealthy` 使用的 Chrome 可执行文件路径 |
@@ -634,6 +637,7 @@ $env:SMART3W_PYTHON=(Resolve-Path '.venv\Scripts\python.exe').Path
 | `SMART3W_ROBOTS_UA` | Smart3W UA | 检查 robots.txt 时使用的 User-Agent |
 | `SMART3W_MIN_INTERVAL` | `0.2` | 同一域名两次请求的最小间隔（秒） |
 | `SMART3W_ALLOW_PRIVATE_IPS` | `0` | 是否放行内网/保留地址（SSRF 防护；`1` 关闭拦截，仅限内网可信环境） |
+| `SMART3W_ALLOW_PRIVATE_SEARXNG` | `0` | 仅放行 SearXNG 目标的私网/回环地址（用于自建内网 SearXNG），不放开抓取与其他搜索的私网拦截；默认 `0` 时 SearXNG 搜索、重定向与连通性测试均拦截私网目标 |
 | `SMART3W_ALLOWED_HOSTS` | 空 | 可选主机白名单，逗号分隔；支持精确域名、IP 和 `*.example.com`。设置后只允许白名单主机 |
 | `SMART3W_PROXY_URL` | 空 | 显式出口代理，优先于标准代理变量；同时用于抓取（Python HTTP、curl、scrapling）、外部/学术搜索 provider、SearXNG 搜索及其回退、Sitemap 与 robots.txt。支持 `http://`、`https://`、`socks5h://`；SOCKS 仅用于 httpx/curl 路径，`urllib` 路径仅支持 HTTP(S) 代理 |
 | `SMART3W_TRUST_PROXY_DNS` | `0` | 设为 `1` 时，未被 `NO_PROXY` 命中的主机名交由代理侧解析；必须同时配置 `SMART3W_PROXY_URL`，且代理必须实施出口白名单 |
@@ -771,9 +775,9 @@ Authorization: Bearer <SMART3W_AUTH_TOKEN>
 ```
 
 `/healthz` 无需鉴权，返回 `{"status":"ok","version":"..."}`，可用于探活；`GET/HEAD /` 也无需鉴权，返回 307 并跳转到 `/ui`（仅根路径的只读跳转，其他方法与路径不豁免鉴权）；`/mcp` 缺失/错误 token 返回 401（未配置 token 时同样返回 401，且服务不会在该配置下启动），超限返回 429 与 `Retry-After`。
-`/ui/` 的登录页与其静态资源公开以便输入 token；`/ui/api/login` 用任一有效 token 换取内存会话 Cookie，其余 `/ui/api/*` 需要有效会话（或 Bearer），由控制台校验 Cookie、CSRF 头与按 token/owner 的限流。控制台可修改搜索配置与使用密钥，权限等同管理员，请像保护 token 一样保护它；公网部署建议用 VPN、网络白名单、SSO 或 WAF 限制 `/ui` 访问，而 `/mcp` 仍保留 Bearer。
+`/ui/` 的登录页与其静态资源公开以便输入 token；`/ui/api/login` 用任一有效 token 换取内存会话 Cookie，其余 `/ui/api/*` 需要有效会话（或 Bearer），由控制台校验 Cookie、CSRF 头与按 token/owner 的限流。只有管理员 token（见上文角色判定）可修改搜索配置、密钥、运行期设置、执行连通性测试或查询官方用量；非管理员 token 仅可查看配置、指标与本地测算，写接口返回 403。请像保护管理员 token 一样保护它；公网部署建议用 VPN、网络白名单、SSO 或 WAF 限制 `/ui` 访问，而 `/mcp` 仍保留 Bearer。
 多个 token 通过 `SMART3W_AUTH_TOKENS` 配置时，每个 token 对应独立 owner：
-后台任务列表/取消、`smart3w_interact` 的 profile 以及 WebUI 的同一 token 会话都按 owner 隔离，互不可见。
+后台任务列表/取消、`smart3w_interact` 的 profile 以及 WebUI 的同一 token 会话都按 owner 隔离，互不可见。WebUI 写权限按管理员 token 控制：显式 `SMART3W_ADMIN_TOKEN(S)` > `SMART3W_AUTH_TOKEN` > 单 token 自动管理员；多 token 且未指定管理员时默认只读。
 
 Nginx 示例（静态 Token 用 `map` 比较，生产可换成 auth_request / JWT 校验）：
 
@@ -977,6 +981,16 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 
 ## 📝 更新日志
 
+### 未发布（2.27.x 安全修复）
+
+- **XLSX 稀疏单元格 OOM（P1-1）**：Rust 文档转换不再信任工作表 `<dimension>` 声明，改为流式遍历实际非空单元格并按行列跨度预检；伪造小 dimension、远端超大坐标（如 `XFD1048576`）的极小 XLSX 在稠密分配前被拒绝，返回 `xlsx table too large`。
+- **浏览器出站策略代理（P1-2 / P2-1 / P2-3）**：`smart3w_interact` 与 scrapling 浏览器抓取统一经本机随机端口策略代理出站，每个 CONNECT / 明文 HTTP 请求按同一次 URL 策略解析结果固定连接 IP，阻止校验后 DNS 重绑定；scrapling 同时在 context 级别拦截路由与 WebSocket 并禁用 Service Worker（弹窗同受约束），上游 HTTP 代理支持凭据认证且明文 HTTP 走绝对形式转发；Windows 用 Job Object、POSIX 用进程组回收浏览器孙进程。
+- **抓取缓存租户隔离（P1-4）**：内存/持久抓取缓存键与条目增加 owner 与 `respect_robots`，`cache_search` 只检索当前 owner 的条目（旧条目仅 `local` 可见）；同步抓取、`crawl`/`extract`/`map`/`search` 读正文与后台任务线程均透传或恢复调用者 owner，防止跨 token 读取缓存正文或合并单飞。
+- **搜索预算耗尽不再误冷却（P1-5）**：`SEARCH_BUDGET_EXCEEDED` 与单次 `PROVIDER_TIMEOUT` 仍记录失败事实，但不再写入 provider/key 冷却，避免外层共享总预算耗尽后把正常来源冷却 20 秒。
+- **WebUI 管理员角色（P1-3）**：新增 `SMART3W_ADMIN_TOKEN` / `SMART3W_ADMIN_TOKENS` 与管理员/只读角色。此前任一有效 token 登录 `/ui` 即可修改全局配置、密钥与 SearXNG 地址；现在仅管理员 token 可写（写接口统一 403 `FORBIDDEN`），其余 token 只读且前端禁用写控件并显示只读提示。管理员判定优先级：显式管理员 token > `SMART3W_AUTH_TOKEN` > 单 token 自动管理员；多 token 未指定管理员时 fail-closed 全部只读；`SMART3W_ALLOW_INSECURE=1` 本地无 token 模式视为管理员。
+- **SearXNG SSRF 防护（P1-3）**：SearXNG 搜索（含备用实例与回退）、连通性测试与 `doctor --check-search` 现在对每一跳目标执行 URL 策略校验：默认拒绝私网/回环/链路本地/云元数据地址，直连时固定本轮解析出的 IP 防止 DNS 重绑定，并限制响应大小与超时；确需内网 SearXNG 时用独立开关 `SMART3W_ALLOW_PRIVATE_SEARXNG=1` 显式放行，不影响抓取与其他搜索的私网拦截。
+- **登录限流分桶（P2-6）**：无效 token 按来源 IP 计数（防爆破），有效 token 按 owner 计数；反向代理后匿名失败不再耗尽共享 IP 桶锁住管理员登录。
+
 ### 2.27.2
 
 - **根地址跳转管理台**：`GET/HEAD /` 现在返回 `307` 并跳转到 `/ui`，浏览器只访问根地址即可打开登录/控制台页面；仅公开根路径的只读跳转，`/mcp`、`/ui/api/*`、其他路径与 POST 等非 GET/HEAD 请求仍按原规则鉴权。跳转使用相对 `Location: /ui`，在 TLS 终止反向代理后不会降级为 HTTP。
@@ -1113,7 +1127,7 @@ CI 会在 Python 3.10 / 3.11 / 3.12 上运行 lint、单元测试与 Rust sideca
 
 - **搜索（新增 provider）**：新增 Exa Search（`exa`）、Firecrawl v2 Search（`firecrawl`）与腾讯云元宝搜索 SearchPro（`yuanbao`，服务 API KEY Bearer 模式）。三家均接入统一结果字段、本地重排、查询操作符与 provider 健康冷却，支持单 key / 多 key 环境变量；`need_content` 时向上游请求正文（元宝需当前套餐支持 `NeedContent`），无 key 时自动跳过。
 - **搜索（免费优先）**：新增 `provider="free"`（或 `SMART3W_SEARCH_PROVIDER=free`）。按 `SMART3W_SEARCH_FREE_PROVIDERS`（逗号分隔，默认仅 `searxng`）、`fallback` / `SMART3W_SEARCH_FALLBACKS` 的顺序优先尝试，再回退到其余已配置 provider；免费清单由用户声明，不自动探测计费或剩余额度。落到免费清单外 provider 时 `fallback_used=true`；`auto` 不保证免费优先。Docker Compose 透传新增的 provider key 与免费顺序配置，README / SKILL.md / MCP 工具文档同步。
-- **WebUI（搜索 API 控制台，仅 HTTP 模式）**：新增 `/ui/` 自包含管理页与后端 API，复用 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 登录，使用内存会话 Cookie（`HttpOnly`、`SameSite=Strict`、`Path=/ui`，HTTPS 下 `Secure`）与 `X-Smart3W-UI: 1` CSRF 头，登录独立按 IP 限流；外层 Bearer 中间件只把 `/ui` 交给其内部鉴权，`/mcp` 仍强制 Bearer。页面可拖拽/按钮重排全部 7 个来源、启停、设置默认策略（含 `priority` 严格按顺序、`free` 免费优先）、声明免费来源、设置/删除 WebUI 密钥（环境变量密钥只读、页面只显示掩码/指纹）、真实测试各来源或单把密钥的连通性与时延。配置校验后原子写入 `SMART3W_PROVIDER_CONFIG_FILE`（或在现有状态目录下的 `provider_config.json`），下一次搜索即生效；MCP 缓存键加入路由配置签名，避免改序/策略/密钥后命中旧缓存。`priority` 落到后续来源才标 `fallback_used=true`；`free` 的 WebUI 清单（含显式空清单）优先于环境变量。Compose 透传新增 provider key、免费清单与 WebUI 环境变量，README / SKILL.md / MCP 工具说明同步。
+- **WebUI（搜索 API 控制台，仅 HTTP 模式）**：新增 `/ui/` 自包含管理页与后端 API，复用 `SMART3W_AUTH_TOKEN` / `SMART3W_AUTH_TOKENS` 登录，使用内存会话 Cookie（`HttpOnly`、`SameSite=Strict`、`Path=/ui`，HTTPS 下 `Secure`）与 `X-Smart3W-UI: 1` CSRF 头，登录限流按无效 token 来源 IP / 有效 token owner 分桶；外层 Bearer 中间件只把 `/ui` 交给其内部鉴权，`/mcp` 仍强制 Bearer。页面可拖拽/按钮重排全部 7 个来源、启停、设置默认策略（含 `priority` 严格按顺序、`free` 免费优先）、声明免费来源、设置/删除 WebUI 密钥（环境变量密钥只读、页面只显示掩码/指纹）、真实测试各来源或单把密钥的连通性与时延。配置校验后原子写入 `SMART3W_PROVIDER_CONFIG_FILE`（或在现有状态目录下的 `provider_config.json`），下一次搜索即生效；MCP 缓存键加入路由配置签名，避免改序/策略/密钥后命中旧缓存。`priority` 落到后续来源才标 `fallback_used=true`；`free` 的 WebUI 清单（含显式空清单）优先于环境变量。Compose 透传新增 provider key、免费清单与 WebUI 环境变量，README / SKILL.md / MCP 工具说明同步。
 - **验证**：新增 Exa / Firecrawl / 元宝请求与响应映射、错误分类、免费链顺序与 MCP 回退标记、WebUI 会话/CSRF/配置/真实测试接口及路由缓存隔离回归；全量 593 例通过、1 例环境跳过，`ruff check .` 与 `mypy`（29 个源文件）通过。另以隔离的真实本地进程 + Chrome 无头端到端验证登录、排序、策略切换、启停、免费标记、密钥掩码/删除、调用测试、退出及页面重载后的配置持久化（上游为本地临时 fake SearXNG，未消耗真实 API 额度）。
 
 ### 2.15.1

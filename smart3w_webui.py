@@ -389,7 +389,11 @@ async def _mutate_and_build_state(version: str, mutation: Callable[[], Any]) -> 
 
     def run() -> dict[str, Any]:
         mutation()
-        return build_ui_state(version)
+        state = build_ui_state(version)
+        # 能执行到这里的写接口都已通过 _require_admin，回传管理员角色以保持前端状态一致。
+        state["role"] = "admin"
+        state["can_manage"] = True
+        return state
 
     return await run_in_threadpool(run)
 
@@ -442,6 +446,9 @@ class WebUISecurityMiddleware:
             response = _error_response(401, "UI_AUTH_REQUIRED", message)
             await response(scope, receive, send)
             return
+        scope["smart3w_ui_admin"] = bool(
+            owner == OWNER_LOCAL and len(self.registry) == 0 and self.allow_insecure
+        ) or self.registry.is_admin_owner(owner)
         if method not in ("GET", "HEAD", "OPTIONS"):
             ui_header = headers.get(UI_CSRF_HEADER, "").strip()
             if ui_header != UI_CSRF_VALUE:
@@ -498,16 +505,16 @@ def _make_routes(
     def _page(request: Request) -> HTMLResponse:
         return _page_response(version)
 
+    def _require_admin(request: Request) -> None:
+        if not request.scope.get("smart3w_ui_admin"):
+            raise _HTTPProblem(403, "FORBIDDEN", "需要管理员 token 才能修改全局配置或查询用量")
+
     @_api
     async def _login(request: Request) -> Response:
         if request.headers.get(UI_CSRF_HEADER, "").strip() != UI_CSRF_VALUE:
             raise _HTTPProblem(403, "CSRF_REQUIRED", "缺少 X-Smart3W-UI: 1 请求头")
         body = await _read_json_body(request, MAX_LOGIN_BODY)
         client_ip = request.client.host if request.client else "unknown"
-        if login_limiter is not None and not login_limiter.allow("login:" + client_ip):
-            response = _error_response(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试")
-            response.headers["Retry-After"] = "60"
-            return response
         token = body.get("token")
         if not isinstance(token, str) or not token.strip():
             raise _HTTPProblem(400, "INVALID_REQUEST", "请输入访问 Token")
@@ -517,7 +524,17 @@ def _make_routes(
             raise _HTTPProblem(401, "AUTH_REQUIRED", "服务尚未配置 SMART3W_AUTH_TOKEN")
         owner = registry.owner_for(token.strip())
         if owner is None:
+            # 失败尝试按来源 IP 计数，仅用于阻止针对同一来源的暴力枚举；
+            # 有效 token 使用独立 owner 桶，避免匿名失败耗尽管理员登录额度。
+            if login_limiter is not None and not login_limiter.allow("login-ip:" + client_ip):
+                response = _error_response(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试")
+                response.headers["Retry-After"] = "60"
+                return response
             raise _HTTPProblem(401, "INVALID_TOKEN", "Token 无效，请检查后重试")
+        if login_limiter is not None and not login_limiter.allow("login-owner:" + owner):
+            response = _error_response(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试")
+            response.headers["Retry-After"] = "60"
+            return response
         session_token = sessions.create(owner)
         response = JSONResponse({"success": True})
         response.set_cookie(
@@ -549,10 +566,13 @@ def _make_routes(
     @_api
     async def _state(request: Request) -> Response:
         state = await run_in_threadpool(build_ui_state, version)
+        can_manage = bool(request.scope.get("smart3w_ui_admin"))
+        state = {**state, "role": "admin" if can_manage else "viewer", "can_manage": can_manage}
         return JSONResponse(state)
 
     @_api
     async def _order(request: Request) -> Response:
+        _require_admin(request)
         body = await _read_json_body(request)
         order = body.get("order")
         if not isinstance(order, list):
@@ -562,6 +582,7 @@ def _make_routes(
 
     @_api
     async def _default_provider(request: Request) -> Response:
+        _require_admin(request)
         body = await _read_json_body(request)
         value = body.get("value")
         if not isinstance(value, str) or not value.strip():
@@ -571,6 +592,7 @@ def _make_routes(
 
     @_api
     async def _free_providers(request: Request) -> Response:
+        _require_admin(request)
         body = await _read_json_body(request)
         names = body.get("providers")
         if not isinstance(names, list):
@@ -580,6 +602,7 @@ def _make_routes(
 
     @_api
     async def _searxng_instance(request: Request) -> Response:
+        _require_admin(request)
         body = await _read_json_body(request)
         if "url" not in body:
             raise _HTTPProblem(400, "INVALID_REQUEST", "缺少 url 字段")
@@ -591,6 +614,7 @@ def _make_routes(
 
     @_api
     async def _runtime_settings(request: Request) -> Response:
+        _require_admin(request)
         body = await _read_json_body(request)
         if "updates" not in body:
             raise _HTTPProblem(400, "INVALID_REQUEST", "缺少 updates 字段")
@@ -602,6 +626,7 @@ def _make_routes(
 
     @_api
     async def _provider_usage(request: Request) -> Response:
+        _require_admin(request)
         # 仅查询官方只读用量/余额端点；结果不包含密钥明文，不写入任何缓存或搜索状态。
         await _read_json_body(request)
         usage = await run_in_threadpool(query_all_usage)
@@ -609,6 +634,7 @@ def _make_routes(
 
     @_api
     async def _provider_enabled(request: Request) -> Response:
+        _require_admin(request)
         name = _require_provider_name(request.path_params.get("provider"))
         body = await _read_json_body(request)
         enabled = body.get("enabled")
@@ -619,6 +645,7 @@ def _make_routes(
 
     @_api
     async def _add_key(request: Request) -> Response:
+        _require_admin(request)
         name = _require_provider_name(request.path_params.get("provider"))
         if name == SEARXNG:
             raise _HTTPProblem(400, "KEY_NOT_APPLICABLE", "SearXNG 不使用 API Key")
@@ -645,6 +672,7 @@ def _make_routes(
 
     @_api
     async def _delete_key(request: Request) -> Response:
+        _require_admin(request)
         name = _require_provider_name(request.path_params.get("provider"))
         if name == SEARXNG:
             raise _HTTPProblem(400, "KEY_NOT_APPLICABLE", "SearXNG 不使用 API Key")
@@ -654,6 +682,7 @@ def _make_routes(
 
     @_api
     async def _test_provider(request: Request) -> Response:
+        _require_admin(request)
         name = _require_provider_name(request.path_params.get("provider"))
         body = await _read_json_body(request)
         fingerprint = body.get("fingerprint", "")

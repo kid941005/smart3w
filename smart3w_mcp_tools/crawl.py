@@ -3,6 +3,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from smart3w_auth import current_owner
 from smart3w_mcp_tools._server import srv
 from smart3w_runtime_settings import get_runtime_setting
 
@@ -27,8 +28,11 @@ def _crawl_site(
     path_exclude: str,
     job: dict | None = None,
     concurrency: int = 3,
+    owner: str | None = None,
 ) -> dict[str, object]:
     """从 seed_url 开始按层有界并行 BFS；每页先取原始 HTML 发现链接，再压缩正文。"""
+    if owner is None:
+        owner = current_owner()
     cancel_event = job.get("cancel_event") if job is not None else None
 
     def _cancelled() -> bool:
@@ -66,6 +70,7 @@ def _crawl_site(
             respect_robots=respect_robots,
             cancel_event=cancel_event,
             deadline=deadline,
+            owner=owner,
         )
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="smart3w-bfs") as pool:
@@ -263,6 +268,7 @@ def smart3w_crawl(
     """
     if timeout is None:
         timeout = get_runtime_setting("fetch_timeout", srv.DEFAULT_TIMEOUT)
+    owner = current_owner()
     recursive_requested = max_depth is not None and max_depth > 0
     if max_depth is None:
         max_depth = get_runtime_setting("crawl_max_depth", 1)
@@ -334,6 +340,7 @@ def smart3w_crawl(
                     path_exclude,
                     job,
                     concurrency,
+                    owner,
                 ),
                 daemon=True,
                 name=f"smart3w-crawl-{job['job_id'][:8]}",
@@ -373,6 +380,7 @@ def smart3w_crawl(
             path_exclude,
             None,
             concurrency,
+            owner,
         )
 
     if not url_list or len(url_list) > 100:
@@ -451,6 +459,7 @@ def smart3w_crawl(
                     use_cache=True,
                     respect_robots=respect_robots,
                     deadline=deadline,
+                    owner=owner,
                 )
             except Exception as exc:  # 单个 URL 的意外错误不应中断整批
                 result = {

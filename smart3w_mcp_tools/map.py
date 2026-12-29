@@ -1,6 +1,7 @@
 # 由 mcp_server.py 拆分出的 MCP 工具实现；通过 srv 动态访问 mcp_server 的全局对象，保持可测性。
 from urllib.parse import urlsplit
 
+from smart3w_auth import current_owner
 from smart3w_mcp_tools._server import srv
 from smart3w_provider_config import effective_searxng_instance
 
@@ -51,6 +52,7 @@ def smart3w_map(
         一个 URL 都没发现时 success=False、complete=False、error_code=MAP_FAILED。
     """
     seed = url.strip() if isinstance(url, str) else ""
+    owner = current_owner()
     url_error = srv._validate_http_url(seed)
     if url_error:
         return {
@@ -169,6 +171,7 @@ def smart3w_map(
             0,
             use_cache=True,
             respect_robots=False,
+            owner=owner,
         )
         if robots.get("success"):
             sitemap_roots.extend(srv.parse_robots_sitemaps(robots.get("content", ""), origin))
@@ -204,6 +207,7 @@ def smart3w_map(
             0,
             use_cache=True,
             respect_robots=respect_robots,
+            owner=owner,
         )
         if fetched.get("success"):
             # 首页抓取成功时站点根 URL 本身也计入，避免没有 sitemap/站内链接的站点返回空结果

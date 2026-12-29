@@ -47,6 +47,47 @@ def test_read_auth_tokens_merges_and_dedupes():
     assert auth.read_auth_tokens({}) == []
 
 
+def test_read_auth_tokens_merges_explicit_admin_tokens():
+    admin = "a" * 32
+    viewer = "b" * 32
+    env = {
+        "SMART3W_AUTH_TOKENS": viewer,
+        "SMART3W_ADMIN_TOKEN": admin,
+        "SMART3W_ADMIN_TOKENS": admin + "," + viewer,
+    }
+    assert auth.read_admin_tokens(env) == [admin, viewer]
+    assert auth.read_auth_tokens(env) == [viewer, admin]
+
+
+def test_resolve_admin_tokens_priority_and_fail_closed():
+    admin = "a" * 32
+    viewer = "b" * 32
+    other = "c" * 32
+    # 多 token 未配置管理员：默认无管理员（只读）。
+    assert auth.resolve_admin_tokens([admin, viewer], {}) == []
+    # 显式管理员优先，即使配置了 SMART3W_AUTH_TOKEN。
+    env = {"SMART3W_ADMIN_TOKENS": admin, "SMART3W_AUTH_TOKEN": viewer}
+    assert auth.resolve_admin_tokens([admin, viewer], env) == [admin]
+    # 显式管理员 token 不在已认证列表时不生效。
+    assert auth.resolve_admin_tokens([viewer], {"SMART3W_ADMIN_TOKEN": other}) == []
+    # 旧单 SMART3W_AUTH_TOKEN 兼容为管理员。
+    assert auth.resolve_admin_tokens([admin, viewer], {"SMART3W_AUTH_TOKEN": admin}) == [admin]
+    # 仅一个 token（即使来自列表）自动为管理员。
+    assert auth.resolve_admin_tokens([viewer], {}) == [viewer]
+
+
+def test_token_registry_admin_role_is_explicit_and_defaults_to_single_token():
+    admin = "a" * 32
+    viewer = "b" * 32
+    single = auth.TokenRegistry([viewer])
+    assert single.is_admin_token(viewer) and not single.is_admin_token(admin)
+    multi = auth.TokenRegistry([viewer, admin])
+    assert not multi.is_admin_token(viewer) and not multi.is_admin_token(admin)
+    explicit = auth.TokenRegistry([viewer, admin], admin_tokens=[admin])
+    assert explicit.is_admin_token(admin) and not explicit.is_admin_token(viewer)
+    assert not explicit.is_admin_token("")
+
+
 def test_validate_tokens_rejects_short_token():
     auth.validate_tokens([])
     auth.validate_tokens([GOOD_TOKEN])

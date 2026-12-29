@@ -20,6 +20,8 @@ import warnings
 import xml.etree.ElementTree as ET
 from typing import TypedDict
 
+import httpx
+
 from smart3w_activity import ActivityCall, activity_call, current_activity, record_engine
 from smart3w_dates import normalize_published_at
 from smart3w_fusion import (
@@ -29,6 +31,7 @@ from smart3w_fusion import (
     run_fusion,
     select_fusion_providers,
 )
+from smart3w_pinned_transport import OutboundPinningError, _build_pinned_transport
 from smart3w_provider_config import DEFAULT_SEARXNG_INSTANCE, effective_searxng_instance
 from smart3w_provider_health import classify_provider_error, get_provider_health_store
 from smart3w_query import parse_query
@@ -56,7 +59,9 @@ from smart3w_url_utils import (
     PolicyRedirectHandler,
     env_flag,
     normalize_url,
+    proxy_for_url,
     url_policy_error,
+    url_policy_result,
     url_shape_error,
     urllib_explicit_proxy_handler,
 )
@@ -128,11 +133,43 @@ def _open_sitemap(req):
     return opener.open(req, timeout=SITEMAP_TIMEOUT)
 
 
+def _searxng_allow_private() -> bool:
+    """SearXNG 私网放行开关：全局抓取放行或独立 SearXNG 通道放行任一开启即可。"""
+    return env_flag("SMART3W_ALLOW_PRIVATE_IPS", False) or env_flag(
+        "SMART3W_ALLOW_PRIVATE_SEARXNG", False
+    )
+
+
+def _searxng_policy(url: str):
+    return url_policy_result(url, max_length=65536, allow_private=_searxng_allow_private())
+
+
+class _BufferedSearchResponse:
+    """_open_search 返回的内存响应；保持 read()/context manager/headers/url 约定。"""
+
+    def __init__(self, body: bytes, headers: dict[str, str], url: str, status_code: int = 200):
+        self._body = body
+        self.headers = headers
+        self.url = url
+        self.status_code = status_code
+
+    def read(self, amt: int | None = None) -> bytes:
+        if amt is None or amt < 0:
+            return self._body
+        return self._body[:amt]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 class _SearchRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """SearXNG 重定向处理器：只校验 URL 形状与协议，不拦截私网实例。"""
+    """SearXNG 重定向处理器：逐跳执行完整 URL 策略（含私网拦截/独立放行）。"""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        blocked = url_shape_error(newurl, max_length=65536)
+        blocked = _searxng_policy(newurl).error
         if blocked:
             raise urllib.error.HTTPError(
                 newurl, 403, f"搜索重定向目标被拒绝: {blocked}", headers, fp
@@ -141,18 +178,80 @@ class _SearchRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def _open_search(req, timeout=SEARCH_TIMEOUT):
-    """用带 URL 形状校验的 opener 打开 SearXNG 请求（不做私网拦截）。"""
-    proxy_handler = urllib_explicit_proxy_handler()
-    opener = urllib.request.build_opener(
-        _SearchRedirectHandler(),
-        urllib.request.HTTPSHandler(context=_ssl_context()),
-        *([proxy_handler] if proxy_handler is not None else []),
-    )
+    """打开 SearXNG 请求：逐跳 URL 策略 + 直连固定已校验 IP，禁止静默重解析。
+
+    默认拦截私网/保留地址（防止 WebUI 配置或查询参数把服务端变成内网探针）；
+    运维自建本地 SearXNG 时可设置 SMART3W_ALLOW_PRIVATE_SEARXNG=1（或全局
+    SMART3W_ALLOW_PRIVATE_IPS=1）显式放行。直连且 SMART3W_DNS_PIN 开启时，
+    策略判定与实际 TCP 连接共用同一次 DNS 解析结果。代理路径由代理解析。
+    """
     try:
         requested = float(timeout)
     except (TypeError, ValueError):
         requested = float(SEARCH_TIMEOUT)
-    return opener.open(req, timeout=max(1.0, min(float(SEARCH_TIMEOUT), requested)))
+    total = max(1.0, min(float(SEARCH_TIMEOUT), requested))
+    deadline = time.monotonic() + total
+    try:
+        current = req.full_url
+    except AttributeError:
+        current = str(req)
+    headers = {str(key): str(value) for key, value in req.header_items()}
+    headers.setdefault("User-Agent", USER_AGENT)
+    max_redirects = 10
+    for _hop in range(max_redirects + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"搜索请求超时（>{total:.1f}s）")
+        proxy = proxy_for_url(current)
+        verify = env_flag("SMART3W_SSL_VERIFY", True)
+        pin_direct = proxy is None and env_flag("SMART3W_DNS_PIN", True)
+        policy = _searxng_policy(current)
+        if policy.error:
+            raise ValueError(f"搜索目标被拒绝: {policy.error}")
+        timeout_obj = httpx.Timeout(remaining, connect=min(remaining, 10.0))
+        if pin_direct:
+            if not policy.host or not policy.resolved_ips:
+                raise OutboundPinningError(
+                    "策略放行但本轮未解析出可固定的 IP，拒绝未固定的 SearXNG 直连: "
+                    f"{current}（如确需关闭固定请显式设置 SMART3W_DNS_PIN=0）"
+                )
+            transport = _build_pinned_transport(policy.host, policy.resolved_ips, verify=verify)
+            client = httpx.Client(
+                follow_redirects=False,
+                timeout=timeout_obj,
+                trust_env=False,
+                transport=transport,
+                headers=headers,
+            )
+        else:
+            client = httpx.Client(
+                follow_redirects=False,
+                timeout=timeout_obj,
+                trust_env=False,
+                proxy=proxy,
+                verify=verify,
+                headers=headers,
+            )
+        with client:
+            with client.stream("GET", current, headers=headers) as response:
+                if response.status_code in (301, 302, 303, 307, 308):
+                    location = response.headers.get("location")
+                    if not location:
+                        raise ValueError(f"搜索重定向缺少 Location: {current}")
+                    current = urllib.parse.urljoin(str(response.url), location)
+                    continue
+                response.raise_for_status()
+                chunks: list[bytes] = []
+                size = 0
+                for chunk in response.iter_bytes():
+                    size += len(chunk)
+                    if size > MAX_SEARCH_BYTES:
+                        raise ValueError(f"搜索响应超过上限 {MAX_SEARCH_BYTES} 字节")
+                    chunks.append(chunk)
+                return _BufferedSearchResponse(
+                    b"".join(chunks), dict(response.headers), str(response.url), response.status_code
+                )
+    raise ValueError("搜索重定向次数过多")
 
 
 _MARKDOWN_IMAGE_PART_RE = re.compile(

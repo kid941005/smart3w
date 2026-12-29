@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from smart3w_browser_proxy import BrowserPolicyProxy
 from smart3w_url_utils import env_flag, proxy_url, ssrf_blocked, url_policy_error, url_shape_error
 
 MAX_ACTIONS = 50
@@ -325,7 +326,7 @@ def _proxy_config():
         config["password"] = pwd
     return config
 
-def _launch_browser(playwright, timeout_ms: float | None = None):
+def _launch_browser(playwright, timeout_ms: float | None = None, proxy_server: BrowserPolicyProxy | None = None):
     args = ["--disable-dev-shm-usage", "--disable-gpu", "--disable-blink-features=AutomationControlled"]
     if env_flag("SMART3W_BROWSER_NO_SANDBOX", False) or (
         os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0
@@ -337,9 +338,13 @@ def _launch_browser(playwright, timeout_ms: float | None = None):
     }
     if timeout_ms is not None:
         kwargs["timeout"] = timeout_ms
-    proxy = _proxy_config()
-    if proxy:
-        kwargs["proxy"] = proxy
+    if proxy_server is not None:
+        # 浏览器只使用本地策略代理；每个 CONNECT/HTTP 请求都按同一次校验的 IP 固定连接。
+        kwargs["proxy"] = {"server": proxy_server.url}
+    else:
+        proxy = _proxy_config()
+        if proxy:
+            kwargs["proxy"] = proxy
     chrome = find_chrome()
     if chrome:
         kwargs["executable_path"] = chrome
@@ -614,8 +619,14 @@ def run_interaction(
     result: dict[str, object] = {}
 
     try:
-        with sync_playwright() as playwright:
-            browser = _launch_browser(playwright, timeout_ms=_remaining_timeout_ms(deadline))
+        with sync_playwright() as playwright, BrowserPolicyProxy(
+            on_block=blocked_errors.append
+        ) as policy_proxy:
+            browser = _launch_browser(
+                playwright,
+                timeout_ms=_remaining_timeout_ms(deadline),
+                proxy_server=policy_proxy,
+            )
             try:
                 context = browser.new_context(
                     storage_state=state,

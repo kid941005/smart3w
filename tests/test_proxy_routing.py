@@ -6,6 +6,7 @@ import json
 import sys
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -151,8 +152,7 @@ def test_request_json_direct_when_no_proxy_configured(monkeypatch):
     assert captured["trust_env"] is False
 
 
-@pytest.mark.parametrize("opener_name", ["sitemap", "search"])
-def test_core_openers_install_explicit_proxy_handler(monkeypatch, opener_name):
+def test_core_sitemap_opener_installs_explicit_proxy_handler(monkeypatch):
     monkeypatch.setenv("SMART3W_PROXY_URL", "http://explicit.test:8080")
     captured = {}
     sentinel = object()
@@ -168,10 +168,7 @@ def test_core_openers_install_explicit_proxy_handler(monkeypatch, opener_name):
 
     monkeypatch.setattr(core.urllib.request, "build_opener", fake_build_opener)
     req = urllib.request.Request("https://searx.example.com/search?q=test")
-    if opener_name == "sitemap":
-        result = core._open_sitemap(req)
-    else:
-        result = core._open_search(req, timeout=5)
+    result = core._open_sitemap(req)
     assert result is sentinel
     proxy_handlers = [h for h in captured["handlers"] if isinstance(h, urllib.request.ProxyHandler)]
     assert len(proxy_handlers) == 1
@@ -179,6 +176,56 @@ def test_core_openers_install_explicit_proxy_handler(monkeypatch, opener_name):
         "http": "http://explicit.test:8080",
         "https": "http://explicit.test:8080",
     }
+
+
+def test_core_search_opener_uses_httpx_proxy_without_env_parsing(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+        url = "https://searx.example.com/search?q=test"
+
+        def raise_for_status(self):
+            return None
+
+        def iter_bytes(self):
+            yield b'{"results": []}'
+
+    class FakeStream:
+        def __enter__(self):
+            return FakeResponse()
+
+        def __exit__(self, *exc):
+            return False
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def stream(self, method, url, **kwargs):
+            captured["method"] = method
+            captured["url"] = url
+            return FakeStream()
+
+    monkeypatch.setenv("SMART3W_PROXY_URL", "socks5h://explicit.test:1080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://standard.test:8080")
+    monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
+    monkeypatch.setattr(core.httpx, "Client", FakeClient)
+    monkeypatch.setattr(core, "_searxng_policy", lambda url: SimpleNamespace(error=None))
+    req = urllib.request.Request("https://searx.example.com/search?q=test")
+    with core._open_search(req, timeout=5) as response:
+        assert response.read() == b'{"results": []}'
+    assert captured["proxy"] == "socks5://explicit.test:1080"
+    assert captured["trust_env"] is False
+    assert captured["follow_redirects"] is False
+    assert "transport" not in captured
 
 
 def test_robots_checker_installs_explicit_proxy_handler(monkeypatch):

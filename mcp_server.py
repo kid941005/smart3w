@@ -28,6 +28,9 @@ from smart3w_auth import (
     allow_insecure_enabled,
     current_owner,
     read_auth_tokens,
+    reset_owner,
+    resolve_admin_tokens,
+    set_owner,
     validate_tokens,
 )
 from smart3w_budget import ByteBudget, request_deadline  # noqa: F401 - ByteBudget 供 smart3w_mcp_tools 经 srv 使用
@@ -761,7 +764,7 @@ class _InflightFetch:
         self.cancelled = False
 
 
-_FETCH_INFLIGHT: dict[tuple[str, str, bool, bool], _InflightFetch] = {}
+_FETCH_INFLIGHT: dict[tuple[str, bool, str, str, bool, bool], _InflightFetch] = {}
 _FETCH_INFLIGHT_LOCK = threading.Lock()
 _FETCH_EPHEMERAL_KEYS = frozenset(
     {"cached", "cache_age", "cache_source", "revalidated", "not_modified", "coalesced"}
@@ -788,12 +791,15 @@ def _run_fetch_file(
     cancel_event: threading.Event | None = None,
     accept_html: bool | None = None,
     deadline: float | None = None,
+    owner: str | None = None,
 ) -> dict:
     """抓取一个 URL：检查 robots.txt、按域名限速、查缓存，最后返回窗口切片结果。
 
     accept_html=None 时按 compress 推导：不压缩（原始内容）需要 HTML，
     压缩为 Markdown 时允许服务端内容协商返回 Markdown。
     """
+    if owner is None:
+        owner = current_owner()
     if cancel_event is not None and cancel_event.is_set():
         raise FetchCancelledError("抓取已取消")
     if deadline is None:
@@ -823,7 +829,8 @@ def _run_fetch_file(
     if cancel_event is not None and cancel_event.is_set():
         raise FetchCancelledError("抓取已取消")
 
-    cache_key = (normalize_url(url), mode, compress, accept_html)
+    # 缓存键与单飞键包含租户和 robots 设置：不同 owner 或不同 robots 策略绝不共享结果。
+    cache_key = (owner, bool(respect_robots), normalize_url(url), mode, compress, accept_html)
     # -1 表示按全局 TTL（SMART3W_CACHE_TTL，默认 300s）判定新鲜度；
     # 缓存本身保留 7 天，只用于支持显式 max_age_seconds 的大值。
     effective_max_age = float(
@@ -998,7 +1005,7 @@ def _run_fetch_file(
                         cache_copy = _cacheable_fetch_result(fetched)
                         FETCH_CACHE.put(cache_key, cache_copy)
                         if store is not None:
-                            store.put(cache_key, cache_copy)
+                            store.put(cache_key, cache_copy, owner=owner)
                 except Exception as cache_exc:  # noqa: BLE001 - 缓存故障不能影响已成功的抓取
                     logging.getLogger("smart3w").warning("抓取缓存写入失败，已忽略: %s", redact_secrets(str(cache_exc)))
                 flight.result = fetched
@@ -1224,6 +1231,8 @@ def _run_job(job: dict, target, *args, **kwargs) -> None:
         job["status"] = "running"
         job["started_at"] = time.time()
         _persist_jobs_locked()
+    # 后台线程不继承请求的 ContextVar：显式恢复任务 owner，避免回落到本地命名空间。
+    owner_token = set_owner(str(job.get("owner") or OWNER_LOCAL))
     try:
         result = target(*args, **kwargs)
         failed = isinstance(result, dict) and result.get("success") is False
@@ -1250,6 +1259,8 @@ def _run_job(job: dict, target, *args, **kwargs) -> None:
             job["error"] = redact_secrets(str(exc))
             job["finished_at"] = time.time()
             _persist_jobs_locked()
+    finally:
+        reset_owner(owner_token)
 
 
 # 注意：任务状态在 main() 启动时加载（_load_jobs），避免 import 阶段产生文件副作用。
@@ -1304,7 +1315,7 @@ def _auth_registry() -> TokenRegistry:
     """读取并校验鉴权配置；未配置 token 时返回空表，由启动流程 fail-closed。"""
     tokens = read_auth_tokens()
     validate_tokens(tokens)
-    return TokenRegistry(tokens)
+    return TokenRegistry(tokens, admin_tokens=resolve_admin_tokens(tokens))
 
 
 def main(argv: list[str] | None = None) -> None:

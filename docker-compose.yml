@@ -17,7 +17,8 @@ services:
       # 这里只保留无法在 WebUI 设置的基础设施参数。其余项已内置安全默认值。
       # 搜索 API Key、SearXNG 地址、调用顺序、免费来源、启停与默认策略：
       # 全部在 /ui/ 控制台设置并保存到挂载的 ./smart3w_data；无需写进 Compose 或 .env。
-      # 鉴权 token（必填，至少 16 个字符）：放在本机 .env 或部署平台密钥中，勿提交仓库。
+      # 鉴权 token（必填，至少 16 个字符）：直接写入本机 compose 文件或部署平台密钥中，勿提交仓库；不用 .env。
+      # WebUI 管理员可用 SMART3W_ADMIN_TOKEN(S) 单独指定；多 token 未指定管理员时其余 token 只读。
       SMART3W_AUTH_TOKEN: ${SMART3W_AUTH_TOKEN:-}
       # host 网络下监听地址：127.0.0.1 仅本机/反向代理，0.0.0.0 监听所有网卡
       SMART3W_HOST: ${SMART3W_HOST:-127.0.0.1}

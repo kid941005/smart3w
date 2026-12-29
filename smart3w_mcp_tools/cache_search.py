@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 
+from smart3w_auth import OWNER_LOCAL, current_owner
 from smart3w_fulltext import (
     DEFAULT_SNIPPET_CHARS,
     ENGINE,
@@ -97,6 +98,15 @@ def smart3w_cache_search(
     entries = snapshot.get("entries")
     if not isinstance(entries, dict):
         entries = {}
+    # 全文检索只遍历当前租户的条目：缓存键与条目 owner 双保险，计数也不暴露其他租户。
+    # 旧版本条目没有 owner 字段，仅归本地（stdio/单机）命名空间；HTTP token owner 不可见。
+    owner = current_owner()
+    entries = {
+        key: entry
+        for key, entry in entries.items()
+        if isinstance(entry, dict)
+        and (entry.get("owner") if entry.get("owner") is not None else OWNER_LOCAL) == owner
+    }
     try:
         outcome = search_entries(
             entries,

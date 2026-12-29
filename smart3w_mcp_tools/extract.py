@@ -3,6 +3,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from smart3w_auth import current_owner
 from smart3w_mcp_tools._server import srv
 from smart3w_runtime_settings import get_runtime_setting
 
@@ -32,6 +33,7 @@ def smart3w_extract(
     """
     if timeout is None:
         timeout = get_runtime_setting("fetch_timeout", srv.DEFAULT_TIMEOUT)
+    owner = current_owner()
     if isinstance(schema, str):
         try:
             schema = json.loads(schema)
@@ -108,6 +110,7 @@ def smart3w_extract(
                 use_cache=True,
                 respect_robots=respect_robots,
                 deadline=deadline,
+                owner=owner,
             )
         except srv.FetchError as exc:
             return {"url": url, "success": False, "error": str(exc), "error_code": exc.error_code}
