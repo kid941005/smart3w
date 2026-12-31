@@ -1581,13 +1581,13 @@ def _search_web_impl(
 ):
     """统一搜索入口：provider 链 + 查询操作符 + 时间过滤能力 + 可选多源融合。
 
-    provider 留空时按 WebUI 默认策略、SMART3W_SEARCH_PROVIDER、searxng 的优先级解析；
+    provider 留空时按 WebUI 默认策略、SMART3W_SEARCH_PROVIDER、multi 的优先级解析；
     传 auto 按查询特征选择；传 priority 按 WebUI 卡片顺序选择首个可用来源；
     传 free 先使用 WebUI 免费清单（否则 SMART3W_SEARCH_FREE_PROVIDERS，默认 searxng），
     并自动追加匿名免 key 档来源，再按 fallback 及其余卡片顺序回退；
     WebUI 默认策略可设为单源（free/priority/auto/单个 provider 等）或显式多源（multi/deep）；
     provider 留空时使用该默认，显式 provider 始终优先。传 multi（或 balanced/deep 简写，或默认 multi/deep）
-    按优先级链并发融合多个来源并用 fusion_mode 选档；未保存默认时仍跟随环境变量/单源 searxng。
+    按优先级链并发融合多个来源并用 fusion_mode 选档；未保存默认且未设置环境变量时默认 multi。
     第三方 provider 的 key 可来自环境变量或 WebUI 配置；支持匿名档的 provider 无 key 时
     自动走匿名档，free 模式对所有双档 provider 显式使用匿名档，绝不跨档重试。
     time_range 还支持自定义相对时长 <数字><h|d|w|mo|y>；时间过滤为近似或不支持时在
@@ -2399,6 +2399,7 @@ def _search_web_impl(
             "success": True,
             "provider": used_provider,
             "engine": used_provider,
+            "providers_succeeded": [used_provider],
             "results": results,
             "result_count": len(results),
             "access_mode": used_mode,
@@ -2532,11 +2533,12 @@ def search_web(
 def cmd_search(
     query, count, instance, language="", time_range="", categories="", safesearch=0, engines="", include_raw=False
 ):
-    """CLI 入口：搜索并输出纯 JSON；返回是否成功，供 CLI 设置退出码。"""
+    """CLI 入口：SearXNG 搜索并输出纯 JSON；返回是否成功，供 CLI 设置退出码。"""
     result = search_web(
         query,
         count,
         instance,
+        provider="searxng",
         language=language,
         time_range=time_range,
         categories=categories,

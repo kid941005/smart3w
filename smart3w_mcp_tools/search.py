@@ -15,6 +15,7 @@ from smart3w_provider_config import (
     effective_searxng_instance,
     search_routing_signature,
 )
+from smart3w_rank import to_public_response
 from smart3w_result_meta import attach_result_meta
 from smart3w_runtime_settings import get_runtime_setting, runtime_settings_digest
 from smart3w_time_capabilities import validate_time_range
@@ -349,6 +350,8 @@ def _smart3w_search_impl(
     need_content: bool = False,
     include_raw: bool = False,
     fusion_mode: str = "balanced",
+    response_mode: str = "compact",
+    max_total_chars: int = 20000,
 ) -> dict[str, object]:
     """Search the web via 可切换 provider（SearXNG / DeepSeek / Tavily / Brave / Exa / Firecrawl / 元宝 / 豆包 / AnySearch），并支持显式多源并发融合。
 
@@ -381,6 +384,11 @@ def _smart3w_search_impl(
         include_raw: 为 true 时每条 SearXNG 结果附带 raw（上游原始对象），默认 false
         fusion_mode: provider=multi（或 balanced/deep 简写、WebUI 默认策略为 multi）时的融合档位：balanced=最多 3 个来源，
             deep=最多 6 个来源；默认 balanced。WebUI 默认策略为 deep 时固定深度档。预算由 WebUI 运行设置 fusion_search_budget_seconds 控制。
+        response_mode: 返回体视图：compact（MCP 默认，仅保留检索必需字段与显式 trust 标记）、
+            full（保留全部既有字段）、debug（完整诊断视图，目前包含 full 的全部字段）。
+            此参数只影响返回前裁剪，不进入搜索缓存键；同一缓存可服务三种视图。
+        max_total_chars: compact 返回的整体 JSON 字符预算，默认 20000；超出时按排名截掉尾部整条结果，
+            并以 truncated=true、has_more=true 标明。full/debug 不受该预算裁剪。
 
     Returns:
         dict: {success, query, provider, engine, instance, params, results,
@@ -405,6 +413,7 @@ def _smart3w_search_impl(
     fallback = fallback.strip() if isinstance(fallback, str) else fallback
     intent = intent.strip() if isinstance(intent, str) else intent
     fusion_mode = fusion_mode.strip().lower() if isinstance(fusion_mode, str) else fusion_mode
+    response_mode = response_mode.strip().lower() if isinstance(response_mode, str) else response_mode
     if time_range is not None and not isinstance(time_range, str):
         time_range = None
     if count is None:
@@ -510,6 +519,24 @@ def _smart3w_search_impl(
             "results": [],
             "result_count": 0,
             "error": "intent 必须是长度不超过 2000 的字符串",
+            "error_code": "INVALID_ARGUMENT",
+        }
+    if not isinstance(response_mode, str) or response_mode not in ("compact", "full", "debug"):
+        return {
+            "success": False,
+            "query": query,
+            "results": [],
+            "result_count": 0,
+            "error": "response_mode 必须是 compact、full 或 debug",
+            "error_code": "INVALID_ARGUMENT",
+        }
+    if not srv._is_int(max_total_chars) or max_total_chars < 200 or max_total_chars > 1000000:
+        return {
+            "success": False,
+            "query": query,
+            "results": [],
+            "result_count": 0,
+            "error": "max_total_chars 必须是 200-1000000 的整数",
             "error_code": "INVALID_ARGUMENT",
         }
     if not isinstance(need_content, bool):
@@ -642,6 +669,8 @@ def smart3w_search(
     need_content: bool = False,
     include_raw: bool = False,
     fusion_mode: str = "balanced",
+    response_mode: str = "compact",
+    max_total_chars: int = 20000,
 ) -> dict[str, object]:
     started = time.perf_counter()
     with activity_call(query, owner=current_owner()) as activity:
@@ -661,10 +690,22 @@ def smart3w_search(
             need_content=need_content,
             include_raw=include_raw,
             fusion_mode=fusion_mode,
+            response_mode=response_mode,
+            max_total_chars=max_total_chars,
         )
         activity.finish_from_result(result)
     latency_ms = (time.perf_counter() - started) * 1000.0
-    return attach_result_meta(result, latency_ms=latency_ms)
+    enriched = attach_result_meta(result, latency_ms=latency_ms)
+    effective_read_top = enriched.get("read_top", 0)
+    normalized_mode = response_mode.strip().lower() if isinstance(response_mode, str) else "compact"
+    if normalized_mode not in ("compact", "full", "debug"):
+        normalized_mode = "compact"
+    return to_public_response(
+        enriched,
+        normalized_mode,
+        read_top=effective_read_top if isinstance(effective_read_top, int) and not isinstance(effective_read_top, bool) else 0,
+        max_total_chars=max_total_chars if isinstance(max_total_chars, int) and not isinstance(max_total_chars, bool) else 20000,
+    )
 
 
 # functools.wraps 会复制被包装函数的名称；MCP 以函数 __name__ 注册工具，

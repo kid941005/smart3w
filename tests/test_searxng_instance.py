@@ -52,14 +52,14 @@ def test_search_web_uses_webui_instance_over_env_and_honors_explicit(state_env, 
         return _fake_searxng_result()
 
     monkeypatch.setattr(core, "_search_searxng", fake_searxng)
-    first = core.search_web("q", count=1)
+    first = core.search_web("q", count=1, provider="searxng")
     assert first["success"] is True and first["provider"] == "searxng"
     assert seen == ["https://webui-search.example.com/searx"]
-    explicit = core.search_web("q", count=1, instance="https://explicit-search.example.com")
+    explicit = core.search_web("q", count=1, instance="https://explicit-search.example.com", provider="searxng")
     assert explicit["success"] is True
     assert seen[-1] == "https://explicit-search.example.com"
     cfg.set_searxng_instance(None)
-    fallback = core.search_web("q", count=1)
+    fallback = core.search_web("q", count=1, provider="searxng")
     assert fallback["success"] is True
     assert seen[-1] == "https://env-search.example.com"
 
@@ -150,7 +150,7 @@ def test_mcp_search_uses_saved_instance_immediately_and_isolates_cache(state_env
     monkeypatch.setattr(core, "_search_searxng", fake_searxng)
     query = "mcp-search-dynamic-searxng-instance-cache-regression"
 
-    first = srv.smart3w_search(query, count=1)
+    first = srv.smart3w_search(query, count=1, response_mode="full", provider="searxng")
     assert first["success"] is True
     assert first["instance"] == env_instance
     assert first["results"][0]["title"] == f"result from {env_instance}"
@@ -158,7 +158,7 @@ def test_mcp_search_uses_saved_instance_immediately_and_isolates_cache(state_env
     assert seen == [env_instance]
 
     cfg.set_searxng_instance(saved_instance + "/")
-    second = srv.smart3w_search(query, count=1)
+    second = srv.smart3w_search(query, count=1, response_mode="full", provider="searxng")
     assert second["success"] is True
     assert second["instance"] == saved_instance
     assert second["results"][0]["title"] == f"result from {saved_instance}"
@@ -166,14 +166,14 @@ def test_mcp_search_uses_saved_instance_immediately_and_isolates_cache(state_env
     assert seen == [env_instance, saved_instance]
 
     # 同一保存地址的重复查询仍可命中缓存，且不会再次访问上游。
-    third = srv.smart3w_search(query, count=1)
+    third = srv.smart3w_search(query, count=1, response_mode="full", provider="searxng")
     assert third["cached"] is True
     assert third["instance"] == saved_instance
     assert seen == [env_instance, saved_instance]
 
     cfg.set_searxng_instance(None)
     reset_query = query + "-after-reset"
-    fourth = srv.smart3w_search(reset_query, count=1)
+    fourth = srv.smart3w_search(reset_query, count=1, response_mode="full", provider="searxng")
     assert fourth["success"] is True
     assert fourth["instance"] == env_instance
     assert fourth.get("cached") is not True

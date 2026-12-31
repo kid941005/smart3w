@@ -352,13 +352,13 @@ def test_mcp_search_forwards_include_raw_and_isolates_cache(monkeypatch):
         }
 
     monkeypatch.setattr(mcp_server, "search_web", fake_search)
-    plain = mcp_server.smart3w_search("cache-raw-key", 1)
-    raw = mcp_server.smart3w_search("cache-raw-key", 1, include_raw=True)
+    plain = mcp_server.smart3w_search("cache-raw-key", 1, response_mode="full")
+    raw = mcp_server.smart3w_search("cache-raw-key", 1, include_raw=True, response_mode="full")
     assert calls == [False, True]
     assert raw.get("cached") is not True
     assert plain["pages_fetched"] == 1  # 成功路径的翻页元信息原样返回
-    assert mcp_server.smart3w_search("cache-raw-key", 1)["cached"] is True
-    assert mcp_server.smart3w_search("cache-raw-key", 1, include_raw=True)["cached"] is True
+    assert mcp_server.smart3w_search("cache-raw-key", 1, response_mode="full")["cached"] is True
+    assert mcp_server.smart3w_search("cache-raw-key", 1, include_raw=True, response_mode="full")["cached"] is True
     assert calls == [False, True]
     assert mcp_server.smart3w_search("q", 1, include_raw="yes")["error_code"] == "INVALID_ARGUMENT"
 

@@ -201,6 +201,146 @@ def run_evaluation(
 
 
 # ---------------------------------------------------------------------------
+# Agent 搜索固定回归用例（压电风扇）
+# ---------------------------------------------------------------------------
+
+def _result_texts(payload: Mapping[str, Any]) -> list[str]:
+    rows = payload.get('results') if isinstance(payload, Mapping) else None
+    if not isinstance(rows, list):
+        return []
+    return [' '.join(str(row.get(k) or '') for k in ('title', 'snippet')).casefold() for row in rows if isinstance(row, Mapping)]
+
+
+def evaluate_compact_output(compact: Mapping[str, Any], full: Mapping[str, Any], case: Mapping[str, Any]) -> dict[str, Any]:
+    """同一次搜索的 compact/full 投影必须同 URL、同顺序，且 compact 在字符预算内。"""
+    compact_value = compact.get('results')
+    full_value = full.get('results')
+    compact_rows: list[Any] = compact_value if isinstance(compact_value, list) else []
+    full_rows: list[Any] = full_value if isinstance(full_value, list) else []
+    compact_urls = [row.get('url') for row in compact_rows if isinstance(row, Mapping)]
+    full_urls = [row.get('url') for row in full_rows if isinstance(row, Mapping)]
+    chars = len(json.dumps(compact, ensure_ascii=False, separators=(',', ':')))
+    minimum = int(case.get('min_results', 10))
+    threshold = int(case.get('compact_max_chars', 12000))
+    checks = {
+        'compact_success': bool(compact.get('success')) and bool(full.get('success')),
+        'compact_within_budget': chars <= threshold,
+        'compact_result_count_matches': len(compact_rows) == len(full_rows) and len(compact_rows) >= minimum,
+        'compact_same_urls_in_order': compact_urls == full_urls and len(compact_urls) >= minimum,
+        'compact_no_content_without_read_top': all(not row.get('content') for row in compact_rows if isinstance(row, Mapping)),
+    }
+    return {'passed': all(checks.values()), 'compact_chars': chars, 'threshold': threshold, 'result_count': len(compact_rows), 'checks': checks}
+
+
+def evaluate_event_folding(payload: Mapping[str, Any], case: Mapping[str, Any]) -> dict[str, Any]:
+    """同一融资事件保留一条，duplicates 准确报告折叠数；其他事件/厂商不受影响。"""
+    event = case.get('same_event') or {}
+    terms = [str(term).casefold() for term in event.get('title_must_include', [])]
+    raw_rows = payload.get('results')
+    rows: list[Any] = raw_rows if isinstance(raw_rows, list) else []
+    matched = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        title = str(row.get('title') or '').casefold()
+        if all(term in title for term in terms):
+            matched.append(row)
+    folded = sum(int(row.get('duplicates') or 0) for row in matched)
+    checks = {
+        'event_present': bool(matched),
+        'event_kept_once': len(matched) == 1,
+        'folded_count_matches': len(matched) == 1 and folded == int(event.get('folded_count', 2)),
+    }
+    return {'passed': all(checks.values()), 'kept': len(matched), 'folded': folded, 'checks': checks}
+
+
+def evaluate_provider_coverage(payload: Mapping[str, Any], expected: Mapping[str, Any], *, provider: str) -> dict[str, Any]:
+    """强制单源命中指定厂商；默认多源须实际多源成功且带来单源没有的国内厂商。"""
+    texts = _result_texts(payload)
+    haystack = '\n'.join(texts)
+    groups = []
+    for aliases in expected.get('title_any', []):
+        groups.append(any(str(alias).casefold() in haystack for alias in aliases))
+    checks: dict[str, bool] = {
+        'success': bool(payload.get('success')),
+        'provider_requested_matches': str(payload.get('provider_requested') or '').casefold() == provider,
+        'required_companies_present': bool(groups) and all(groups),
+    }
+    if provider == 'deepseek':
+        checks['single_provider_used'] = payload.get('provider') == 'deepseek' and list(payload.get('providers_succeeded') or []) == ['deepseek']
+    return {'passed': all(checks.values()), 'checks': checks, 'company_groups_found': sum(groups), 'company_groups_total': len(groups)}
+
+
+def evaluate_multi_gain(multi: Mapping[str, Any], single: Mapping[str, Any], case: Mapping[str, Any]) -> dict[str, Any]:
+    """多源结果需至少新增一个单源未出现的国内厂商，且不能只是回显请求标签。"""
+    multi_text = '\n'.join(_result_texts(multi))
+    single_text = '\n'.join(_result_texts(single))
+    terms = [str(term) for term in case.get('multi_extra_domestic_terms', [])]
+    extras = [term for term in terms if term.casefold() in multi_text and term.casefold() not in single_text]
+    succeeded = list(multi.get('providers_succeeded') or [])
+    checks = {
+        'multi_success': bool(multi.get('success')) and bool(single.get('success')),
+        'multi_requested': multi.get('provider_requested') == 'multi',
+        'multi_actually_fused': multi.get('provider') in ('fusion', 'multi') and len([p for p in succeeded if p]) >= 2,
+        'extra_domestic_coverage': len(extras) >= int(case.get('multi_min_extra_domestic', 1)),
+    }
+    return {'passed': all(checks.values()), 'extras': extras, 'providers_succeeded': succeeded, 'checks': checks}
+
+
+def evaluate_agent_outputs(outputs: Mapping[str, Mapping[str, Any]], cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """汇总一次真实运行的输出；缺请求、上游失败或任一验收点未满足都判失败。"""
+    results: list[dict[str, Any]] = []
+    for case in cases:
+        provider = str(case.get('provider', 'deepseek'))
+        single = outputs.get('deepseek_compact') or {}
+        single_full = outputs.get('deepseek_full') or {}
+        default = outputs.get('default_compact') or {}
+        default_full = outputs.get('default_full') or {}
+        cli_single = evaluate_compact_output(single, single_full, case)
+        cli_default = evaluate_compact_output(default, default_full, case)
+        coverage_single = evaluate_provider_coverage(single, case.get('single_provider_expect') or {}, provider=provider)
+        coverage_multi = evaluate_provider_coverage(default, case.get('multi_provider_expect') or {}, provider='multi')
+        gain = evaluate_multi_gain(default, single, case)
+        folding = evaluate_event_folding(single, case)
+        folding_default = evaluate_event_folding(default, case)
+        checks = {
+            'compact_deepseek': cli_single['passed'],
+            'compact_default_multi': cli_default['passed'],
+            'deepseek_coverage': coverage_single['passed'],
+            'default_multi_coverage': coverage_multi['passed'],
+            'multi_extra_domestic': gain['passed'],
+            'deepseek_event_folding': folding['passed'],
+            'default_multi_event_folding': folding_default['passed'],
+        }
+        results.append({
+            'id': case['id'], 'query': case['query'], 'passed': all(checks.values()), 'checks': checks,
+            'compact_deepseek': cli_single, 'compact_default_multi': cli_default,
+            'deepseek_coverage': coverage_single, 'default_multi_coverage': coverage_multi,
+            'multi_extra_domestic': gain,
+            'deepseek_event_folding': folding, 'default_multi_event_folding': folding_default,
+        })
+    return {'passed': bool(results) and all(item['passed'] for item in results), 'cases': results}
+
+
+def load_agent_cases(path: str | Path | None = None) -> list[dict[str, Any]]:
+    dataset_path = Path(path) if path else Path(__file__).resolve().with_name('eval') / 'agent_search_cases.json'
+    try:
+        payload = json.loads(dataset_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'无法读取智能体搜索用例 {dataset_path}: {exc}') from exc
+    cases = payload.get('cases') if isinstance(payload, dict) else None
+    if not isinstance(cases, list) or not cases:
+        raise ValueError('智能体搜索用例缺少非空 cases 数组')
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get('id'), str) or not case['id'].strip():
+            raise ValueError('每个智能体搜索用例必须有 id')
+        if not isinstance(case.get('query'), str) or not case['query'].strip():
+            raise ValueError(f"用例 {case['id']} 缺少 query")
+        if not isinstance(case.get('same_event'), dict) or not case['same_event'].get('title_must_include'):
+            raise ValueError(f"用例 {case['id']} 缺少 same_event 规则")
+    return cases
+
+# ---------------------------------------------------------------------------
 # 分级相关性排序评估（nDCG@k / MRR / Hit@k）与多 run 对比
 # ---------------------------------------------------------------------------
 

@@ -34,6 +34,7 @@ from smart3w_cache_metrics import snapshot as cache_metrics_snapshot
 from smart3w_fetch_cache import PersistentFetchCache
 from smart3w_fetch_utils import DEFAULT_CACHE_SIZE
 from smart3w_provider_config import (
+    DEFAULT_SEARCH_PROVIDER,
     DEFAULT_SEARXNG_INSTANCE,
     PROVIDER_NAMES,
     SEARXNG,
@@ -345,7 +346,9 @@ def build_ui_state(version: str = "") -> dict[str, Any]:
     else:
         free_source = "default"
     free_list = free_provider_chain() if not config_error else list(config.get("free_order") or [SEARXNG])
-    env_provider = (os.environ.get("SMART3W_SEARCH_PROVIDER") or SEARXNG).strip().lower() or SEARXNG
+    env_provider = (
+        os.environ.get("SMART3W_SEARCH_PROVIDER") or DEFAULT_SEARCH_PROVIDER
+    ).strip().lower() or DEFAULT_SEARCH_PROVIDER
     webui_default = config.get("default_provider")
     strategy_mode = str(webui_default) if webui_default else env_provider
     raw_env_instance = (os.environ.get("SEARXNG_INSTANCE") or "").strip()

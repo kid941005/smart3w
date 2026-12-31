@@ -581,7 +581,7 @@ def test_state_reports_defaults_metadata_and_environment_free_source(make_ui, mo
     assert state["version"] == __version__ and state["config_error"] == ""
     assert state["order"] == DEFAULT_ORDER and state["order_source"] == "default"
     assert state["free"] == {"providers": ["searxng"], "source": "default", "env_value": ""}
-    assert state["strategy"] == {"mode": "searxng", "source": "env", "env_provider": "searxng", "webui_default": None}
+    assert state["strategy"] == {"mode": "multi", "source": "env", "env_provider": "multi", "webui_default": None}
     assert [item["name"] for item in state["providers"]] == DEFAULT_ORDER
     for item in state["providers"]:
         assert item["enabled"] is True and item["label"] and item["docs_url"].startswith("https://")
@@ -693,7 +693,7 @@ def test_default_provider_modes_env_reset_and_validation(make_ui, monkeypatch):
     response = client.post("/ui/api/default-provider", json={"value": "env"}, headers=CSRF)
     assert response.status_code == 200, response.text
     strategy = response.json()["state"]["strategy"]
-    assert strategy["source"] == "env" and strategy["webui_default"] is None and strategy["mode"] == "searxng"
+    assert strategy["source"] == "env" and strategy["webui_default"] is None and strategy["mode"] == "multi"
     client.post("/ui/api/default-provider", json={"value": "free"}, headers=CSRF)
     monkeypatch.setenv("SMART3W_SEARCH_PROVIDER", "tavily")
     env_state = client.get("/ui/api/state").json()

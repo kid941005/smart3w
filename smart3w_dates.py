@@ -39,6 +39,33 @@ _META_KEYS = (
 _JSON_KEYS = ("datepublished", "datecreated", "uploaddate", "publicationdate", "releasedate")
 _DATE_ONLY_RE = re.compile(r"^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$")
 _CHINESE_DATE_RE = re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}):(\d{2})(?::(\d{2}))?)?$")
+# Search titles occasionally carry the publication date even when the provider
+# does not expose a machine-readable date.  Only complete, calendar-valid dates
+# are accepted (the ranges below deliberately exclude versions such as 1.2.3
+# and arbitrary digit runs inside identifiers).
+_TITLE_DATE_PATTERNS = (
+    re.compile(r"(?<!\d)((?:19|20)\d{2})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)"),
+    re.compile(r"(?<!\d)((?:19|20)\d{2})年(\d{1,2})月(\d{1,2})日"),
+)
+
+
+def published_at_from_title(title: Any) -> tuple[str, str] | None:
+    """Extract an explicit calendar date from a result title.
+
+    Returns ``(normalized_date, "title")`` or ``None``.  This is intentionally
+    narrower than page metadata extraction: relative dates (``昨天``), ambiguity
+    and invented dates are not guessed.  Callers retain any provider-supplied
+    ``published_at`` and use this only as a fallback.
+    """
+    if not isinstance(title, str) or not title.strip():
+        return None
+    for pattern in _TITLE_DATE_PATTERNS:
+        for match in pattern.finditer(title[:500]):
+            year, month, day = match.groups()
+            normalized = normalize_published_at(f"{int(year):04d}-{int(month):02d}-{int(day):02d}")
+            if normalized:
+                return normalized, "title"
+    return None
 
 
 def _format_datetime(dt: datetime, date_only: bool = False) -> str:

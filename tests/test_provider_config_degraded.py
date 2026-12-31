@@ -104,8 +104,8 @@ def test_degraded_config_search_result_is_not_cached(tmp_path, monkeypatch):
 
     monkeypatch.setattr(mcp_server, "search_web", fake_search)
     try:
-        first = mcp_server.smart3w_search("p2-11-degraded-cache", 3)
-        second = mcp_server.smart3w_search("p2-11-degraded-cache", 3)
+        first = mcp_server.smart3w_search("p2-11-degraded-cache", 3, response_mode="full")
+        second = mcp_server.smart3w_search("p2-11-degraded-cache", 3, response_mode="full")
         assert first["success"] is True and first["config_degraded"] is True
         assert second.get("cached") is not True
         assert calls == ["p2-11-degraded-cache", "p2-11-degraded-cache"]

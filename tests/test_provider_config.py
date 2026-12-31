@@ -126,7 +126,8 @@ def test_resolve_requested_provider_precedence(config_env, monkeypatch):
     assert cfg.resolve_requested_provider("auto") == "auto"
     cfg.set_default_provider("env")
     monkeypatch.delenv("SMART3W_SEARCH_PROVIDER")
-    assert cfg.resolve_requested_provider("") == "searxng"
+    assert cfg.resolve_requested_provider("") == "multi"
+    assert cfg.search_routing_signature("") == cfg.search_routing_signature("multi")
 
 
 @pytest.mark.parametrize("bad", ["", "   ", "has space", "tab\tkey", "line\nkey", "nul\x00key", "x" * 8193])

@@ -151,11 +151,11 @@ def test_search_default_count_read_top_and_ttl(runtime_env, monkeypatch):
         }
     )
     try:
-        out = srv.smart3w_search("hello")
+        out = srv.smart3w_search("hello", response_mode="full")
         assert out["success"] is True
         assert captured[-1]["count"] == 23
         assert puts[-1]["ttl"] == 180
-        out2 = srv.smart3w_search("hello", count=7, time_range="day")
+        out2 = srv.smart3w_search("hello", count=7, time_range="day", response_mode="full")
         assert out2["success"] is True
         assert captured[-1]["count"] == 7
         assert puts[-1]["ttl"] == 33
@@ -170,7 +170,7 @@ def test_search_default_count_read_top_and_ttl(runtime_env, monkeypatch):
                 "observed_read_top": read_top,
             },
         )
-        out3 = srv.smart3w_search("hello2")
+        out3 = srv.smart3w_search("hello2", response_mode="full")
         assert out3["observed_read_top"] == 2
     finally:
         monkeypatch.setattr(srv, "search_web", original_search_web)

@@ -62,6 +62,12 @@ def _walk(value: Any, inherited_source: str = "") -> Any:
         return [_walk(item, inherited_source) for item in value]
     if not isinstance(value, dict):
         return value
+    # Search result rows carry an explicit marker instead of inline wrapper
+    # tags. They are already untrusted data; wrapping their title/snippet in
+    # place would inflate the payload and corrupt the data fields. Consumers
+    # that render these rows must wrap each marked row exactly once.
+    if value.get("trust") == "untrusted":
+        return dict(value)
     source = _source_for(value, inherited_source)
     out: dict[str, Any] = {}
     for key, item in value.items():

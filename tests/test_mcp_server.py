@@ -462,7 +462,7 @@ def test_search_read_top_attaches_content(monkeypatch):
         }
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
-    result = mcp_server.smart3w_search("q", read_top=1, content_max_chars=50)
+    result = mcp_server.smart3w_search("q", read_top=1, content_max_chars=50, response_mode="full")
 
     assert result["results"][0]["content"] == "正文"
     assert result["results"][0]["content_truncated"] is False
@@ -486,7 +486,7 @@ def test_search_read_top_records_fetch_failure(monkeypatch):
         "_run_fetch_file",
         lambda *args, **kwargs: {"success": False, "error": "boom", "error_code": "FETCH_FAILED"},
     )
-    result = mcp_server.smart3w_search("q", read_top=1)
+    result = mcp_server.smart3w_search("q", read_top=1, response_mode="full")
 
     assert result["results"][0]["content"] == ""
     assert result["results"][0]["read_error"] == "boom"
@@ -515,7 +515,7 @@ def test_search_read_top_caps_each_fetch_and_runs_in_parallel(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "_run_fetch_file", fake_fetch)
     started = time.monotonic()
-    result = mcp_server.smart3w_search("read-top-budget", count=5, read_top=5)
+    result = mcp_server.smart3w_search("read-top-budget", count=5, read_top=5, response_mode="full")
     elapsed = time.monotonic() - started
 
     assert result["read_succeeded"] == 5

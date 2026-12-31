@@ -24,6 +24,9 @@ from smart3w_provider_meta import EXTERNAL_PROVIDER_ORDER, PROVIDER_NAMES, SEARX
 from smart3w_runtime_settings import RuntimeSettingsError, normalize_runtime_settings
 
 DEFAULT_FREE_PROVIDERS = (SEARXNG,)
+# Omitted provider now means balanced multi-source fusion (up to three healthy
+# sources).  Explicit providers, priority/free/auto remain unchanged.
+DEFAULT_SEARCH_PROVIDER = "multi"
 DEFAULT_SEARXNG_INSTANCE = "https://searxng.example.com:59826"
 MAX_SEARXNG_INSTANCE_CHARS = 2048
 CONFIG_VERSION = 1
@@ -480,7 +483,7 @@ def effective_priority_order(config: dict[str, Any] | None = None) -> list[str]:
 
 
 def resolve_requested_provider(provider: str = "") -> str:
-    """显式 provider 优先；否则 WebUI 默认策略覆盖环境变量，最后回退 searxng。
+    """显式 provider 优先；否则 WebUI 默认策略覆盖环境变量，最后回退 multi。
 
     WebUI 默认策略中的 multi/deep 分别启用均衡（最多 3 个来源）与深度
     （最多 6 个来源）并发融合；其余模式仍只采用首个可用来源的结果。
@@ -491,7 +494,7 @@ def resolve_requested_provider(provider: str = "") -> str:
     override = load_provider_config(strict=False).get("default_provider")
     if isinstance(override, str) and override.strip():
         return override.strip().lower()
-    return (os.environ.get("SMART3W_SEARCH_PROVIDER") or SEARXNG).strip().lower()
+    return canonical_provider(os.environ.get("SMART3W_SEARCH_PROVIDER") or DEFAULT_SEARCH_PROVIDER)
 
 
 def search_routing_signature(provider: str = "") -> str:
@@ -513,9 +516,9 @@ def search_routing_signature(provider: str = "") -> str:
         if isinstance(override, str) and override.strip():
             requested = canonical_provider(override)
         else:
-            requested = canonical_provider(os.environ.get("SMART3W_SEARCH_PROVIDER") or SEARXNG)
+            requested = canonical_provider(os.environ.get("SMART3W_SEARCH_PROVIDER") or DEFAULT_SEARCH_PROVIDER)
             if not requested:
-                requested = SEARXNG
+                requested = DEFAULT_SEARCH_PROVIDER
     payload = {
         "requested": requested,
         "config": routing_config,

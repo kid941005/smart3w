@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "description": "智能体搜索固定回归用例：压电风扇。真实运行依赖上游结果变化，预期厂商来自 2026-12-31 基线；离线测试使用夹具，不把夹具当实时结果。",
+  "baseline": {
+    "version": "2.28.0",
+    "provider": "deepseek",
+    "payload_chars": 41446,
+    "results": 10,
+    "note": "用户提供的改造前基线：rank_breakdown 等诊断字段随每条结果返回；锐盟融资3条同事件，瑞声标题含日期但没有 published_at。"
+  },
+  "cases": [
+    {
+      "id": "piezo-fan-agent-search",
+      "query": "压电风扇",
+      "note": "默认 compact 预算、同事件折叠、强制 DeepSeek 厂商覆盖、默认多源额外国内厂商覆盖。",
+      "min_results": 10,
+      "compact_max_chars": 12000,
+      "provider": "deepseek",
+      "same_event": {
+        "identity": "锐盟半导体融资报道",
+        "folded_count": 2,
+        "title_must_include": [
+          "锐盟",
+          "融资"
+        ],
+        "baseline_titles": [
+          "锐盟半导体完成数千万元融资",
+          "锐盟半导体完成数千万元A轮融资_新浪财经",
+          "锐盟半导体完成数千万元A轮融资-36氪"
+        ],
+        "must_not_merge": [
+          "锐盟半导体完成新一轮融资"
+        ]
+      },
+      "single_provider_expect": {
+        "title_any": [
+          [
+            "瑞声"
+          ],
+          [
+            "锐盟"
+          ],
+          [
+            "xMEMS",
+            "XMEMs"
+          ]
+        ]
+      },
+      "multi_provider_expect": {
+        "title_any": [
+          [
+            "瑞声"
+          ],
+          [
+            "锐盟"
+          ],
+          [
+            "xMEMS",
+            "XMEMs"
+          ]
+        ]
+      },
+      "multi_extra_domestic_terms": [
+        "汉得利",
+        "奥迪威",
+        "恒脉微",
+        "蚂蚁动力",
+        "汇通西电"
+      ],
+      "multi_min_extra_domestic": 1
+    }
+  ]
+}

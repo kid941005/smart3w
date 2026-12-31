@@ -30,7 +30,7 @@ def test_search_web_searxng_outputs_unified_contract(monkeypatch):
         }
 
     monkeypatch.setattr(core, "_search_searxng", fake_searxng)
-    out = core.search_web("site:example.com rust async", count=5)
+    out = core.search_web("site:example.com rust async", count=5, provider="searxng")
 
     assert out["success"] is True
     assert out["provider"] == "searxng"

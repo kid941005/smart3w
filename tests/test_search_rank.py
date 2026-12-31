@@ -137,7 +137,7 @@ def test_dedupe_merges_near_duplicates_and_providers():
     assert merged[0]["providers"] == ["deepseek", "tavily"]
 
 
-def test_dedupe_reranks_only_merged_targets(monkeypatch):
+def test_dedupe_ranks_event_cluster_then_reranks_selected_representative(monkeypatch):
     original_rank_result = rank_mod.rank_result
     calls = []
 
@@ -167,9 +167,9 @@ def test_dedupe_reranks_only_merged_targets(monkeypatch):
     assert len(merged) == 2
     assert calls == [
         "https://a.example/post",
-        "https://c.example/database",
         "https://b.example/post",
         "https://a.example/post",
+        "https://c.example/database",
     ]
 
 

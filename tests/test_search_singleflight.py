@@ -89,7 +89,7 @@ def test_concurrent_cold_misses_coalesce_to_one_upstream_and_cache(monkeypatch):
 
     def call(index: int) -> None:
         try:
-            results[index] = mcp_server.smart3w_search(query, 3)
+            results[index] = mcp_server.smart3w_search(query, 3, response_mode="full")
         except BaseException as exc:  # noqa: BLE001 - 记录后在测试中断言
             errors[index] = exc
 
@@ -109,7 +109,7 @@ def test_concurrent_cold_misses_coalesce_to_one_upstream_and_cache(monkeypatch):
     assert search_mod._SEARCH_FLIGHTS == {}
 
     # 成功后结果已进缓存：后续请求直接命中，不再调用上游。
-    hit = mcp_server.smart3w_search(query, 3)
+    hit = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert hit["cached"] is True
     assert len(calls) == 1
 
@@ -119,7 +119,7 @@ def test_concurrent_cold_misses_coalesce_to_one_upstream_and_cache(monkeypatch):
     results[0]["results"][0]["title"] = "mutated"
     assert results[1]["results"][0]["title"] == "t"
     assert hit["results"][0]["title"] == "t"
-    again = mcp_server.smart3w_search(query, 3)
+    again = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert again["results"][0]["title"] == "t"
 
 
@@ -144,7 +144,7 @@ def test_upstream_failure_shared_not_cached_and_retry_works(monkeypatch):
 
     def call(index: int) -> None:
         try:
-            results[index] = mcp_server.smart3w_search(query, 3)
+            results[index] = mcp_server.smart3w_search(query, 3, response_mode="full")
         except BaseException as exc:  # noqa: BLE001
             errors[index] = exc
 
@@ -166,11 +166,11 @@ def test_upstream_failure_shared_not_cached_and_retry_works(monkeypatch):
     assert search_mod._SEARCH_FLIGHTS == {}
 
     # 失败不写缓存：下一次调用真正重试并成功。
-    retry = mcp_server.smart3w_search(query, 3)
+    retry = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert retry["success"] is True
     assert "cached" not in retry
     assert len(calls) == 2
-    hit = mcp_server.smart3w_search(query, 3)
+    hit = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert hit["cached"] is True
     assert len(calls) == 2
 
@@ -195,7 +195,7 @@ def test_non_dict_upstream_result_shared_as_failure_and_not_cached(monkeypatch):
 
     def call(index: int) -> None:
         try:
-            results[index] = mcp_server.smart3w_search(query, 3)
+            results[index] = mcp_server.smart3w_search(query, 3, response_mode="full")
         except BaseException as exc:  # noqa: BLE001
             errors[index] = exc
 
@@ -216,7 +216,7 @@ def test_non_dict_upstream_result_shared_as_failure_and_not_cached(monkeypatch):
         assert "非对象 JSON" in result["error"]
     assert search_mod._SEARCH_FLIGHTS == {}
 
-    retry = mcp_server.smart3w_search(query, 3)
+    retry = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert retry["success"] is True
     assert len(calls) == 2
 
@@ -247,7 +247,7 @@ def test_low_confidence_coalesces_but_never_enters_cache(monkeypatch):
 
     def call(index: int) -> None:
         try:
-            results[index] = mcp_server.smart3w_search(query, 3)
+            results[index] = mcp_server.smart3w_search(query, 3, response_mode="full")
         except BaseException as exc:  # noqa: BLE001
             errors[index] = exc
 
@@ -266,7 +266,7 @@ def test_low_confidence_coalesces_but_never_enters_cache(monkeypatch):
     assert search_mod._SEARCH_FLIGHTS == {}
 
     # 低置信度结果不缓存：下一调用重新走上游，且不作为 cached 命中返回。
-    again = mcp_server.smart3w_search(query, 3)
+    again = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert again["success"] is True
     assert "cached" not in again
     assert len(calls) == 2
@@ -295,7 +295,7 @@ def test_base_exception_still_wakes_followers_and_cleans_flight(monkeypatch):
 
     def call(index: int) -> None:
         try:
-            results[index] = mcp_server.smart3w_search(query, 3)
+            results[index] = mcp_server.smart3w_search(query, 3, response_mode="full")
         except BaseException as exc:  # noqa: BLE001
             errors[index] = exc
 
@@ -318,7 +318,7 @@ def test_base_exception_still_wakes_followers_and_cleans_flight(monkeypatch):
         assert "中断" in result["error"]
     assert search_mod._SEARCH_FLIGHTS == {}
 
-    retry = mcp_server.smart3w_search(query, 3)
+    retry = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert retry["success"] is True
     assert len(calls) == 2
 
@@ -346,7 +346,7 @@ def test_cache_write_exception_propagates_to_leader_and_releases_waiters(monkeyp
 
     def call(index: int) -> None:
         try:
-            results[index] = mcp_server.smart3w_search(query, 3)
+            results[index] = mcp_server.smart3w_search(query, 3, response_mode="full")
         except BaseException as exc:  # noqa: BLE001
             errors[index] = exc
 
@@ -373,10 +373,10 @@ def test_cache_write_exception_propagates_to_leader_and_releases_waiters(monkeyp
 
     # 缓存写入恢复后，后续调用重新请求上游并正常写入缓存。
     monkeypatch.setattr(mcp_server.SEARCH_CACHE, "put", real_put)
-    retry = mcp_server.smart3w_search(query, 3)
+    retry = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert retry["success"] is True
     assert len(calls) == 2
-    hit = mcp_server.smart3w_search(query, 3)
+    hit = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert hit["cached"] is True
     assert len(calls) == 2
 
@@ -394,7 +394,7 @@ def test_deadline_failure_returns_search_failed_without_upstream(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "search_web", fake_search)
     monkeypatch.setattr(mcp_server, "request_deadline", broken_deadline)
-    result = mcp_server.smart3w_search(query, 3)
+    result = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert result["success"] is False
     assert result["error_code"] == "SEARCH_FAILED"
     assert "deadline boom" in result["error"]
@@ -425,7 +425,7 @@ def test_different_cache_keys_run_in_parallel(monkeypatch):
 
     def call(query: str) -> None:
         try:
-            results[query] = mcp_server.smart3w_search(query, 3)
+            results[query] = mcp_server.smart3w_search(query, 3, response_mode="full")
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
@@ -497,7 +497,7 @@ def test_coalesced_callers_get_isolated_read_top_enrichment(monkeypatch):
     def call(index: int) -> None:
         read_top, max_chars = specs[index]
         try:
-            results[index] = mcp_server.smart3w_search(query, 2, read_top=read_top, content_max_chars=max_chars)
+            results[index] = mcp_server.smart3w_search(query, 2, read_top=read_top, content_max_chars=max_chars, response_mode="full")
         except BaseException as exc:  # noqa: BLE001
             errors[index] = exc
 
@@ -537,19 +537,19 @@ def test_coalesced_callers_get_isolated_read_top_enrichment(monkeypatch):
 
     # 缓存里保存的是未注入正文的基础结果，leader 的 read_top 补充没有污染缓存。
     # need_content=True + read_top=0 与 read_top>0 共享 want_content 缓存键，但不做正文注入。
-    hit_plain = mcp_server.smart3w_search(query, 2, need_content=True)
+    hit_plain = mcp_server.smart3w_search(query, 2, need_content=True, response_mode="full")
     assert hit_plain["cached"] is True
     assert all("content" not in row for row in hit_plain["results"])
     assert len(calls) == 1
 
     # 缓存命中按本次调用的 read_top/content_max_chars 独立补充，且不反向写入缓存。
-    hit_two = mcp_server.smart3w_search(query, 2, read_top=2, content_max_chars=5)
+    hit_two = mcp_server.smart3w_search(query, 2, read_top=2, content_max_chars=5, response_mode="full")
     assert hit_two["cached"] is True
     assert [row["content"] for row in hit_two["results"]] == ["body-", "body-"]
     hit_two["results"][0]["content"] = "tampered-cache"
-    hit_two_again = mcp_server.smart3w_search(query, 2, read_top=2, content_max_chars=5)
+    hit_two_again = mcp_server.smart3w_search(query, 2, read_top=2, content_max_chars=5, response_mode="full")
     assert [row["content"] for row in hit_two_again["results"]] == ["body-", "body-"]
-    hit_plain_again = mcp_server.smart3w_search(query, 2, need_content=True)
+    hit_plain_again = mcp_server.smart3w_search(query, 2, need_content=True, response_mode="full")
     assert hit_plain_again["cached"] is True
     assert all("content" not in row for row in hit_plain_again["results"])
     assert len(calls) == 1
@@ -565,7 +565,7 @@ def test_cache_hit_bypasses_flight_and_returns_isolated_copies(monkeypatch):
         return payload
 
     monkeypatch.setattr(mcp_server, "search_web", fake_search)
-    first = mcp_server.smart3w_search(query, 3)
+    first = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert first["success"] is True
     assert "cached" not in first
     assert len(calls) == 1
@@ -578,7 +578,7 @@ def test_cache_hit_bypasses_flight_and_returns_isolated_copies(monkeypatch):
     def call(index: int) -> None:
         try:
             barrier.wait(timeout=5)
-            results[index] = mcp_server.smart3w_search(query, 3)
+            results[index] = mcp_server.smart3w_search(query, 3, response_mode="full")
         except BaseException as exc:  # noqa: BLE001
             errors[index] = exc
 
@@ -593,7 +593,7 @@ def test_cache_hit_bypasses_flight_and_returns_isolated_copies(monkeypatch):
     assert len({id(result["results"][0]) for result in results if result is not None}) == caller_count
     results[0]["results"][0]["title"] = "mutated"
     assert results[1]["results"][0]["title"] == "t"
-    assert mcp_server.smart3w_search(query, 3)["results"][0]["title"] == "t"
+    assert mcp_server.smart3w_search(query, 3, response_mode="full")["results"][0]["title"] == "t"
 
 
 def test_late_follower_rechecks_cache_after_leader_populated_it(monkeypatch):
@@ -627,7 +627,7 @@ def test_late_follower_rechecks_cache_after_leader_populated_it(monkeypatch):
 
     def follower() -> None:
         try:
-            follower_results.append(mcp_server.smart3w_search(query, 3))
+            follower_results.append(mcp_server.smart3w_search(query, 3, response_mode="full"))
         except BaseException as exc:  # noqa: BLE001
             follower_errors.append(exc)
 
@@ -635,7 +635,7 @@ def test_late_follower_rechecks_cache_after_leader_populated_it(monkeypatch):
     thread.start()
     assert follower_checked.wait(5), "late follower did not reach initial cache check"
 
-    leader_result = mcp_server.smart3w_search(query, 3)
+    leader_result = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert leader_result["success"] is True
     assert "cached" not in leader_result
     assert len(calls) == 1
@@ -674,7 +674,7 @@ def test_follower_waits_only_until_its_own_deadline(monkeypatch):
         if deadline_seconds is not None:
             token = smart3w_budget.set_deadline(deadline_seconds)
         try:
-            output.append(mcp_server.smart3w_search(query, 3))
+            output.append(mcp_server.smart3w_search(query, 3, response_mode="full"))
         except BaseException as exc:  # noqa: BLE001
             output.append(exc)
         finally:
@@ -710,7 +710,7 @@ def test_follower_waits_only_until_its_own_deadline(monkeypatch):
     assert len(calls) == 1
     # leader 随后完成并写缓存，flight 表保持干净。
     assert search_mod._SEARCH_FLIGHTS == {}
-    hit = mcp_server.smart3w_search(query, 3)
+    hit = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert hit["cached"] is True
     assert len(calls) == 1
 
@@ -731,8 +731,8 @@ def test_only_boolean_true_low_confidence_skips_cache(monkeypatch):
         return payload
 
     monkeypatch.setattr(mcp_server, "search_web", fake_search)
-    first = mcp_server.smart3w_search(query, 3)
-    second = mcp_server.smart3w_search(query, 3)
+    first = mcp_server.smart3w_search(query, 3, response_mode="full")
+    second = mcp_server.smart3w_search(query, 3, response_mode="full")
     assert first["success"] is True
     assert second["success"] is True
     assert second.get("cached") is True

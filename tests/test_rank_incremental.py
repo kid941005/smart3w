@@ -18,26 +18,6 @@ class _FrozenDateTime(datetime):
         return _FIXED_NOW if tz is None else _FIXED_NOW.astimezone(tz)
 
 
-def _legacy_dedupe(results, query, intent=""):
-    """优化前的两轮全量 rank_result 参考实现（固定时钟下对照）。"""
-    items = [dict(item) for item in results if isinstance(item, dict) and item.get("url")]
-    for item in items:
-        rank_mod.rank_result(item, query, intent)
-    merged = []
-    for item in items:
-        duplicate = next(
-            (existing for existing in merged if rank_mod._near_duplicate(existing, item)),
-            None,
-        )
-        if duplicate is None:
-            merged.append(item)
-        else:
-            rank_mod._merge_duplicate(duplicate, item)
-    for item in merged:
-        rank_mod.rank_result(item, query, intent)
-    return merged
-
-
 def test_near_duplicate_prefilter_matches_sequence_matcher_at_boundaries():
     rng = random.Random(20261226)
     for _ in range(400):
@@ -122,7 +102,7 @@ def test_dedupe_caches_features_and_skips_them_for_url_duplicates(monkeypatch):
     assert calls == []
 
 
-def test_dedupe_recomputes_cached_features_after_merge_changes_source(monkeypatch):
+def test_dedupe_precluster_replaces_weak_same_url_title_before_incremental_pass(monkeypatch):
     monkeypatch.setattr(rank_mod, "datetime", _FrozenDateTime)
     calls = []
     original = rank_mod._near_duplicate_features
@@ -163,9 +143,11 @@ def test_dedupe_recomputes_cached_features_after_merge_changes_source(monkeypatc
     assert merged[0]["url"] == improved["url"]
     assert merged[0]["title"] == improved["title"]
     assert merged[1]["url"] == unrelated["url"]
-    assert calls.count(old["title"]) == 1
+    # 同一规范化 URL 在事件预聚类阶段已合并；旧的弱标题不进入增量文本特征。
+    assert calls.count(old["title"]) == 0
     assert calls.count(improved["title"]) == 2
-    assert len(calls) == 4
+    assert len(calls) == 3
+    assert merged[0]["duplicates"] == 2
 
 
 def test_dedupe_preserves_second_pass_provider_rounding(monkeypatch):
@@ -306,10 +288,15 @@ def _make_corpus(seed):
     return items, rng.choice(_QUERIES), rng.choice(["", "tutorial", "docs"])
 
 
-def test_dedupe_matches_frozen_legacy_double_pass_corpus(monkeypatch):
+def test_dedupe_corpus_reports_all_folded_rows_without_inflating_on_repeat(monkeypatch):
     monkeypatch.setattr(rank_mod, "datetime", _FrozenDateTime)
     for seed in range(35):
         items, query, intent = _make_corpus(seed)
-        expected = _legacy_dedupe(copy.deepcopy(items), query, intent)
         actual = dedupe_results(copy.deepcopy(items), query, intent)
-        assert actual == expected, f"parity mismatch for seed {seed}"
+        valid = [item for item in items if isinstance(item, dict) and item.get("url")]
+        folded = sum(row.get("duplicates", 0) + 1 for row in actual)
+        assert folded == len(valid), f"fold count seed {seed}"
+        # 对已含 duplicates 的结果再次归并时，折叠数只能守恒，不能重复累加旧计数。
+        again = dedupe_results(copy.deepcopy(actual), query, intent)
+        folded_again = sum(row.get("duplicates", 0) + 1 for row in again)
+        assert folded_again == len(valid), f"repeat changed folded total for seed {seed}"

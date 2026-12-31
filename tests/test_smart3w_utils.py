@@ -258,7 +258,7 @@ def test_search_web_rejects_bool_safesearch():
 
 def test_search_web_handles_non_string_instance(monkeypatch):
     monkeypatch.setenv("SEARXNG_INSTANCE", "not-a-url")
-    result = core.search_web("q", 5, 123)
+    result = core.search_web("q", 5, 123, provider="searxng")
     assert result["success"] is False
 
 

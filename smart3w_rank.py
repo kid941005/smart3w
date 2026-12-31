@@ -9,13 +9,17 @@ summary/content/published_at/engines/providers 字段计算多语言相关性、
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
+import unicodedata
 import urllib.parse
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 
+from smart3w_dates import published_at_from_title
+from smart3w_fusion import canonicalize_url
 from smart3w_query import ParsedQuery, matches_result
 from smart3w_search_quality import (
     analyze_consensus,
@@ -593,6 +597,12 @@ def summarize(result: dict, max_chars: int = 800) -> str:
 
 def rank_result(result: dict, query: str, intent: str = "", now: datetime | None = None) -> dict:
     """原地补齐统一字段并计算 rerank_score（0-3），返回同一对象。"""
+    if not result.get("published_at"):
+        # Provider metadata always wins; titles are only a conservative fallback
+        # for an explicit calendar date and retain provenance for auditing.
+        from_title = published_at_from_title(result.get("title"))
+        if from_title is not None:
+            result["published_at"], result["published_at_source"] = from_title
     if not result.get("summary"):
         result["summary"] = summarize(result)
     authority = result.get("authority")
@@ -769,6 +779,13 @@ def _settle_provider_fields(result: dict) -> None:
 
 
 def _merge_duplicate(target: dict, extra: dict) -> None:
+    # Additional rows folded into this survivor, including rows already folded
+    # into either operand, so re-finalizing is idempotent and auditable.
+    def _folded(item: dict) -> int:
+        value = item.get("duplicates")
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+    target["duplicates"] = _folded(target) + _folded(extra) + 1
     target_engines = target.get("engines")
     extra_engines = extra.get("engines")
     engines = set(target_engines if isinstance(target_engines, list) else [])
@@ -846,48 +863,207 @@ def _merge_duplicate(target: dict, extra: dict) -> None:
         target["engine"] = extra["engine"]
 
 
+_TITLE_SOURCE_SPLIT_RE = re.compile(r"\s+[-–—]\s+|\s*[|｜_]\s*")
+_TITLE_NUMBER_RE = re.compile(r"\d+(?:\.\d+)*")
+_TITLE_PUNCT_RE = re.compile(r"[\W_]+", re.UNICODE)
+_EVENT_TITLE_MIN_CHARS = 4
+_EVENT_TITLE_SIMILARITY_MIN_CHARS = 10
+_EVENT_TITLE_DICE_THRESHOLD = 0.82
+
+
+def _event_url_key(url: object) -> str | None:
+    """Canonical URL key for event grouping, not for display rewriting.
+
+    Builds on the fusion URL canonicalizer (lowercase host, fragment removal,
+    tracking parameters and sorted query) and additionally unifies mobile/www/
+    AMP host aliases, AMP path suffixes and AMP-only query flags.
+    """
+    canonical = canonicalize_url(url)
+    if canonical is None:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(canonical)
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower()
+    changed = True
+    while changed:
+        changed = False
+        for prefix in ("www.", "m.", "amp."):
+            if host.startswith(prefix) and host.count(".") >= 2:
+                host = host[len(prefix) :]
+                changed = True
+                break
+    if not host:
+        return None
+    host_part = f"[{host}]" if ":" in host else host
+    netloc = host_part if parsed.port is None else f"{host_part}:{parsed.port}"
+    path = parsed.path or "/"
+    while True:
+        lowered = path.lower()
+        if lowered.endswith("/amp") and len(path) > len("/amp"):
+            path = path[: -len("/amp")] or "/"
+            continue
+        break
+    params = [
+        (key, value)
+        for key, value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        if key.lower() not in {"amp", "amp_js_v", "usqp"}
+    ]
+    query = urllib.parse.urlencode(sorted(params))
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, path, query, ""))
+
+
+@dataclass(frozen=True, slots=True)
+class _EventTitleFeatures:
+    key: str
+    bigrams: Counter[str]
+    numbers: frozenset[str]
+
+
+def _event_title_features(title: object) -> _EventTitleFeatures:
+    if not isinstance(title, str):
+        return _EventTitleFeatures("", Counter(), frozenset())
+    text = unicodedata.normalize("NFKC", title).strip()
+    # Drop leading source labels and trailing site suffixes before comparing;
+    # never rewrite the title carried by the result itself.
+    text = re.sub(r"^[【\[][^】\]]{1,24}[】\]]\s*", "", text)
+    parts = [part.strip() for part in _TITLE_SOURCE_SPLIT_RE.split(text) if part.strip()]
+    first = parts[0] if parts else ""
+    candidate_prefix = unicodedata.normalize("NFKC", first).casefold()
+    # Numbers belong to the descriptive title too: "Transports - Model Context
+    # Protocol (2025-03-26)" carries its version after a dash, not in the short
+    # leading segment. Only drop a short trailing site label such as "36氪".
+    number_parts = parts[:-1] if len(parts) > 1 and len(parts[-1]) <= 12 else parts
+    number_text = unicodedata.normalize("NFKC", " ".join(number_parts)).casefold()
+    numbers = frozenset(_TITLE_NUMBER_RE.findall(number_text))
+    full_key = _TITLE_PUNCT_RE.sub("", unicodedata.normalize("NFKC", text).casefold())
+    prefix_key = _TITLE_PUNCT_RE.sub("", candidate_prefix)
+    key = prefix_key if len(prefix_key) >= _EVENT_TITLE_MIN_CHARS else full_key
+    bigrams: Counter[str] = Counter(key[index : index + 2] for index in range(max(0, len(key) - 1)))
+    return _EventTitleFeatures(key, bigrams, numbers)
+
+
+def _event_titles_match(left: _EventTitleFeatures, right: _EventTitleFeatures) -> bool:
+    """Conservative title clustering for the same event.
+
+    Requires a substantive normalized title, compatible numbers (so product
+    versions and years are not conflated), then either an exact/containment
+    match or character-bigram Dice similarity >= 0.82 for substantive titles.
+    Very short titles only merge on exact match. Borderline matches are
+    declined rather than folding distinct stories; URL equality and the
+    existing text near-duplicate pass still apply.
+    """
+    if not left.key or not right.key:
+        return False
+    if left.numbers and right.numbers and left.numbers != right.numbers:
+        return False
+    # An undated title must not be folded into a dated specification merely
+    # because shared words match, while trailing source-label digits ("36氪")
+    # on one side must not block the same-event title match.
+    changed_numbers = left.numbers ^ right.numbers
+    if any(len(token) == 4 and token.isdigit() for token in changed_numbers):
+        return False
+    if left.key == right.key:
+        return True
+    if (
+        len(left.key) < _EVENT_TITLE_SIMILARITY_MIN_CHARS
+        or len(right.key) < _EVENT_TITLE_SIMILARITY_MIN_CHARS
+    ):
+        return False
+    short, long = sorted((left.key, right.key), key=len)
+    if short in long:
+        return len(short) >= max(_EVENT_TITLE_SIMILARITY_MIN_CHARS, int(len(long) * 0.5))
+    total = sum(left.bigrams.values()) + sum(right.bigrams.values())
+    if total == 0:
+        return False
+    overlap = sum((left.bigrams & right.bigrams).values())
+    return 2.0 * overlap / total >= _EVENT_TITLE_DICE_THRESHOLD
+
+
 def dedupe_results(results: list[dict], query: str, intent: str = "") -> list[dict]:
-    """近重复合并；保留首次出现顺序，分数在合并后重算。"""
+    """Cluster events, then rerank survivors.
+
+    Membership is decided before reranking from canonical URLs and title
+    similarity only, so scores cannot split one event across providers. Each
+    cluster retains its highest-scoring row; duplicates reports how many rows
+    it folded. A final near-duplicate pass handles mirrors with different
+    titles but near-identical substantive text.
+    """
     items = [dict(item) for item in results if isinstance(item, dict) and item.get("url")]
+    clusters: list[list[dict]] = []
+    url_keys: list[str | None] = []
+    title_features: list[list[_EventTitleFeatures]] = []
     for item in items:
-        rank_result(item, query, intent)
-    merged: list[dict] = []
-    features: list[_NearDuplicateFeatures | None] = []
-    needs_rerank: list[bool] = []
-    for item in items:
-        item_url = item.get("url")
-        item_features: _NearDuplicateFeatures | None = None
+        event_url = _event_url_key(item.get("url"))
+        title = _event_title_features(item.get("title"))
         duplicate_index: int | None = None
-        for index, existing in enumerate(merged):
-            if existing.get("url") and existing.get("url") == item_url:
+        for index, _existing in enumerate(clusters):
+            if event_url is not None and event_url == url_keys[index]:
                 duplicate_index = index
                 break
-            if item_features is None:
-                item_features = _near_duplicate_features(item)
-            existing_features = features[index]
-            if existing_features is None:
-                existing_features = _near_duplicate_features(existing)
-                features[index] = existing_features
-            if _fingerprints_near(existing_features, item_features):
+            if any(_event_titles_match(existing_title, title) for existing_title in title_features[index]):
                 duplicate_index = index
                 break
         if duplicate_index is None:
-            merged.append(item)
-            features.append(item_features)
-            needs_rerank.append(False)
-            continue
-        duplicate = merged[duplicate_index]
-        _merge_duplicate(duplicate, item)
-        needs_rerank[duplicate_index] = True
-        duplicate_features = features[duplicate_index]
-        if duplicate_features is not None and _fingerprint_source(duplicate) != duplicate_features.source:
-            features[duplicate_index] = None
-    for index, item in enumerate(merged):
-        if needs_rerank[index]:
-            rank_result(item, query, intent)
+            clusters.append([item])
+            url_keys.append(event_url)
+            title_features.append([title])
         else:
-            _settle_provider_fields(item)
-    return merged
+            clusters[duplicate_index].append(item)
+
+    # Membership is fixed; score every row to select the best representative.
+    merged: list[dict] = []
+    for cluster in clusters:
+        for item in cluster:
+            rank_result(item, query, intent)
+        winner_index = max(range(len(cluster)), key=lambda i: (cluster[i].get("rerank_score") or 0.0, -i))
+        winner = cluster[winner_index]
+        if len(cluster) > 1:
+            for index, item in enumerate(cluster):
+                if index != winner_index:
+                    _merge_duplicate(winner, item)
+            rank_result(winner, query, intent)
+        else:
+            _settle_provider_fields(winner)
+        merged.append(winner)
+
+    # Mirrors with unrelated titles but near-identical text merge after
+    # reranking, preserving the incremental feature cache for this pass.
+    post: list[dict] = []
+    features: list[_NearDuplicateFeatures | None] = []
+    post_needs_rerank: list[bool] = []
+    for index, item in enumerate(merged):
+        item_features: _NearDuplicateFeatures | None = None
+        near_duplicate_index: int | None = None
+        for existing_index, existing in enumerate(post):
+            if existing.get("url") and existing.get("url") == item.get("url"):
+                near_duplicate_index = existing_index
+                break
+            if item_features is None:
+                item_features = _near_duplicate_features(item)
+            existing_features = features[existing_index]
+            if existing_features is None:
+                existing_features = _near_duplicate_features(existing)
+                features[existing_index] = existing_features
+            if _fingerprints_near(existing_features, item_features):
+                near_duplicate_index = existing_index
+                break
+        if near_duplicate_index is None:
+            post.append(item)
+            features.append(item_features)
+            post_needs_rerank.append(False)
+            continue
+        duplicate = post[near_duplicate_index]
+        _merge_duplicate(duplicate, item)
+        post_needs_rerank[near_duplicate_index] = True
+        duplicate_features = features[near_duplicate_index]
+        if duplicate_features is not None and _fingerprint_source(duplicate) != duplicate_features.source:
+            features[near_duplicate_index] = None
+    for index, item in enumerate(post):
+        if post_needs_rerank[index]:
+            rank_result(item, query, intent)
+    return post
 
 
 def select_diverse(results: list[dict], count: int, max_per_domain: int = 2) -> list[dict]:
@@ -948,3 +1124,114 @@ def finalize_results(
         )
     )
     return select_diverse(deduped, count)
+
+
+PUBLIC_RESPONSE_MODES = ("compact", "full", "debug")
+_COMPACT_SNIPPET_CHARS = 300
+
+
+def _compact_snippet(result: dict) -> str:
+    value = result.get("snippet") or result.get("summary") or result.get("content") or ""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if len(text) <= _COMPACT_SNIPPET_CHARS:
+        return text
+    return text[: _COMPACT_SNIPPET_CHARS - 1].rstrip() + "…"
+
+
+def to_public_result(result: dict, mode: str = "compact", *, index: int = 0, read_top: int = 0) -> dict:
+    """Project one ranked result to the agent-facing contract without mutating it.
+
+    ``compact`` keeps only retrieval fields and an explicit untrusted marker.
+    ``full`` and ``debug`` retain every existing field for compatibility; callers
+    decide how to render content marked ``trust == "untrusted"`` rather than
+    receiving boundary tags embedded inside data fields.
+    """
+    if mode not in PUBLIC_RESPONSE_MODES:
+        raise ValueError(f"unsupported response mode: {mode}")
+    if not isinstance(result, dict):
+        return {}
+    if mode != "compact":
+        full_out = dict(result)
+        full_out["trust"] = "untrusted"
+        return full_out
+
+    out: dict = {}
+    for key in ("title", "url", "site_name", "published_at", "provider"):
+        value = result.get(key)
+        if isinstance(value, str) and value.strip():
+            out[key] = value
+    snippet = _compact_snippet(result)
+    if snippet:
+        out["snippet"] = snippet
+    score = result.get("rerank_score")
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        out["rerank_score"] = score
+    duplicates = result.get("duplicates")
+    if isinstance(duplicates, int) and not isinstance(duplicates, bool) and duplicates > 0:
+        out["duplicates"] = duplicates
+    content = result.get("content")
+    if index < read_top and isinstance(content, str) and content:
+        out["content"] = content
+    out["trust"] = "untrusted"
+    return out
+
+
+def _json_chars(value: object) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+def to_public_response(
+    result: dict,
+    mode: str = "compact",
+    *,
+    read_top: int = 0,
+    max_total_chars: int = 20000,
+) -> dict:
+    """Shape the complete MCP search response after caching/content enrichment.
+
+    Budget enforcement applies to compact responses and drops whole trailing
+    results in rank order. It never leaves silent gaps: ``truncated`` and
+    ``has_more`` are always present so the caller can request a larger budget or
+    a narrower search.
+    """
+    if mode not in PUBLIC_RESPONSE_MODES:
+        raise ValueError(f"unsupported response mode: {mode}")
+    data = result if isinstance(result, dict) else {}
+    raw_results = data.get("results")
+    rows = raw_results if isinstance(raw_results, list) else []
+    if mode != "compact":
+        out = dict(data)
+        out["results"] = [to_public_result(row, mode) for row in rows if isinstance(row, dict)]
+        return out
+
+    public_rows = [to_public_result(row, mode, index=index, read_top=read_top) for index, row in enumerate(rows) if isinstance(row, dict)]
+    out = {
+        "success": bool(data.get("success")),
+        "query": data.get("query", ""),
+        "provider": data.get("provider", ""),
+        "result_count": len(public_rows),
+        "results": public_rows,
+        "cached": bool(data.get("cached", False)),
+        "cache_age_seconds": data.get("cache_age_seconds"),
+        "low_confidence": bool(data.get("low_confidence", False)),
+        "truncated": False,
+        "has_more": bool(data.get("has_more", False)),
+        "response_mode": mode,
+    }
+    for key in ("provider_requested", "providers_succeeded"):
+        if key in data:
+            out[key] = data[key]
+    if not data.get("success"):
+        for key in ("error", "error_code"):
+            if key in data:
+                out[key] = data[key]
+    # Callers may ask for max_total_chars smaller than the compact envelope;
+    # remove rows first, then report truncation honestly if even [] cannot fit.
+    while public_rows and _json_chars(out) > max_total_chars:
+        public_rows.pop()
+        out["result_count"] = len(public_rows)
+        out["truncated"] = True
+        out["has_more"] = True
+    return out

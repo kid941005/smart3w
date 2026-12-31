@@ -124,7 +124,7 @@ def test_core_fusion_success_marks_fusion_engine(monkeypatch):
 
 
 def test_mcp_search_validation_failure_carries_result_meta():
-    out = mcp_server.smart3w_search("", count=5)
+    out = mcp_server.smart3w_search("", count=5, response_mode="full")
 
     assert out["success"] is False
     assert out["error_code"] == "INVALID_ARGUMENT"
@@ -153,8 +153,8 @@ def test_mcp_search_success_and_cache_hit_carry_result_meta(monkeypatch):
         lambda *a, **k: calls.append(a) or payload,
     )
 
-    first = mcp_server.smart3w_search("meta-cache-probe", 5)
-    second = mcp_server.smart3w_search("meta-cache-probe", 5)
+    first = mcp_server.smart3w_search("meta-cache-probe", 5, response_mode="full")
+    second = mcp_server.smart3w_search("meta-cache-probe", 5, response_mode="full")
 
     assert len(calls) == 1
     assert first["success"] is True
